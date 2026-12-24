@@ -23,6 +23,13 @@
     public static int i(...);
 }
 
+# Keep Credential Manager, Google ID, Google Identity Sign-In & Firebase Auth in release builds
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-keep class com.google.android.gms.auth.api.identity.** { *; }
+-keep class com.google.android.gms.auth.api.signin.** { *; }
+-keep class com.google.firebase.auth.** { *; }
+
 # Preserve line numbers for crash diagnostics while hiding source filenames
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

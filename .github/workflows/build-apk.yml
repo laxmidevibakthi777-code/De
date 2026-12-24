@@ -86,6 +86,14 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
           test -s debug.keystore
+          DEBUG_SHA1="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -m1 'SHA1:' | sed 's/.*SHA1:[[:space:]]*//')"
+          echo "Debug APK SHA-1: ${DEBUG_SHA1}"
+          {
+            echo "### Debug APK Signing Fingerprint"
+            echo "- Package ID: \`com.desiride\`"
+            echo "- Debug SHA-1: \`${DEBUG_SHA1}\`"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Restore google-services.json (if provided via secret)
         env:

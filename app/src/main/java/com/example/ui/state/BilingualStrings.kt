@@ -451,6 +451,40 @@ interface LocalizedCopy {
   val searchStopTitle: String
   val pickStopPinButton: String
   val viaStopsHeader: String
+  // Google Sign-In diagnostics & classic fallback
+  val authClassicGoogleButton: String
+  val authCancelDiagnosticHint: String
+  val authSha1MismatchTitle: String
+  val authSha1CopyButton: String
+  val authSha1CopiedToast: String
+  val authDeveloperErrorDetail: String
+  val authNetworkErrorDetail: String
+  val authConsentErrorDetail: String
+  val authRetryHint: String
+  // Automatic Phone OTP verification fallback
+  val authUsePhoneButton: String
+  val phoneFallbackBannerTitle: String
+  val phoneFallbackTitle: String
+  val phoneFallbackSubtitle: String
+  val phoneFallbackHintButton: String
+  val phoneFallbackSendOtpButton: String
+  val phoneFallbackSendingOtpLabel: String
+  val phoneFallbackOtpTitle: String
+  val phoneFallbackOtpSubtitlePrefix: String
+  val phoneFallbackOtpPlaceholder: String
+  val phoneFallbackVerifyOtpButton: String
+  val phoneFallbackVerifyingOtpLabel: String
+  val phoneFallbackResendOtpButton: String
+  val phoneFallbackResendInPrefix: String
+  val phoneFallbackChangeNumberButton: String
+  val phoneFallbackBackToGoogleButton: String
+  val phoneFallbackInvalidPhoneError: String
+  val phoneFallbackInvalidOtpError: String
+  val phoneFallbackNotEnabledError: String
+  val phoneFallbackQuotaExceededError: String
+  val phoneFallbackSha1Error: String
+  val phoneFallbackCodeSentToast: String
+  val phoneFallbackVerifiedToast: String
 
   fun stopoverFeeSummary(stopCount: Int, totalStopFee: Int, feePerStop: Int): String =
     if (language == AppLanguage.HINDI) {
@@ -867,6 +901,46 @@ private object HindiCopy : LocalizedCopy {
   override val searchStopTitle = "स्टॉप स्थान"
   override val pickStopPinButton = "स्टॉप चुनें"
   override val viaStopsHeader = "रास्ते के स्टॉप"
+  override val authClassicGoogleButton = "क्लासिक Google लॉगिन आज़माएं"
+  override val authCancelDiagnosticHint =
+    "Google लॉगिन पूरा नहीं हो सका। नीचे क्लासिक Google लॉगिन आज़माएं या ऐप का SHA-1 जांचें।"
+  override val authSha1MismatchTitle = "ऐप फ़िंगरप्रिंट (SHA-1) विवरण"
+  override val authSha1CopyButton = "SHA-1 कॉपी करें"
+  override val authSha1CopiedToast = "SHA-1 कॉपी हो गया!"
+  override val authDeveloperErrorDetail =
+    "Google Sign-In कॉन्फ़िगरेशन एरर (कोड 10 / 28444): इस APK का SHA-1 Firebase Console में नहीं जुड़ा है।"
+  override val authNetworkErrorDetail =
+    "Google सर्वर से कनेक्शन नहीं हो सका। इंटरनेट जांचें और फिर प्रयास करें।"
+  override val authConsentErrorDetail =
+    "Google लॉगिन विफल (कोड 12500): Firebase में Google Sign-In और Support Email जांचें।"
+  override val authRetryHint = "पैकेज ID: com.desiride"
+  override val authUsePhoneButton = "मोबाइल नंबर (OTP) से लॉगिन करें"
+  override val phoneFallbackBannerTitle =
+    "Google लॉगिन पूरा नहीं हुआ — अब आप मोबाइल नंबर OTP से जारी रख सकते हैं।"
+  override val phoneFallbackTitle = "मोबाइल नंबर सत्यापन"
+  override val phoneFallbackSubtitle = "अपना 10 अंकों का भारतीय मोबाइल नंबर दर्ज करें। हम SMS द्वारा 6 अंकों का OTP भेजेंगे।"
+  override val phoneFallbackHintButton = "सिम से नंबर चुनें"
+  override val phoneFallbackSendOtpButton = "OTP भेजें"
+  override val phoneFallbackSendingOtpLabel = "OTP भेजा जा रहा है..."
+  override val phoneFallbackOtpTitle = "OTP दर्ज करें"
+  override val phoneFallbackOtpSubtitlePrefix = "6 अंकों का कोड इस नंबर पर भेजा गया:"
+  override val phoneFallbackOtpPlaceholder = "6 अंकों का OTP"
+  override val phoneFallbackVerifyOtpButton = "OTP सत्यापित करें"
+  override val phoneFallbackVerifyingOtpLabel = "सत्यापित किया जा रहा है..."
+  override val phoneFallbackResendOtpButton = "OTP दोबारा भेजें"
+  override val phoneFallbackResendInPrefix = "दोबारा भेजें"
+  override val phoneFallbackChangeNumberButton = "नंबर बदलें"
+  override val phoneFallbackBackToGoogleButton = "Google लॉगिन पर वापस जाएं"
+  override val phoneFallbackInvalidPhoneError = "कृपया सही 10 अंकों का भारतीय मोबाइल नंबर (6–9 से शुरू) दर्ज करें।"
+  override val phoneFallbackInvalidOtpError = "कृपया पूरा 6 अंकों का OTP दर्ज करें।"
+  override val phoneFallbackNotEnabledError =
+    "Firebase में Phone Auth अभी चालू नहीं है। Firebase Console → Authentication → Sign-in method → Phone को Enable करें।"
+  override val phoneFallbackQuotaExceededError =
+    "बहुत अधिक OTP अनुरोध हो चुके हैं। कृपया कुछ समय बाद फिर प्रयास करें।"
+  override val phoneFallbackSha1Error =
+    "इस APK का SHA-1 / SHA-256 फ़िंगरप्रिंट Firebase में रजिस्टर नहीं है। नीचे से SHA-1 कॉपी करके जोड़ें।"
+  override val phoneFallbackCodeSentToast = "OTP सफलतापूर्वक भेज दिया गया!"
+  override val phoneFallbackVerifiedToast = "मोबाइल नंबर सत्यापित हो गया!"
 }
 
 private object EnglishCopy : LocalizedCopy {
@@ -1255,6 +1329,46 @@ private object EnglishCopy : LocalizedCopy {
   override val searchStopTitle = "Via-Stop"
   override val pickStopPinButton = "Confirm Stop"
   override val viaStopsHeader = "Via Stops"
+  override val authClassicGoogleButton = "Try Classic Google Sign-In"
+  override val authCancelDiagnosticHint =
+    "Google Sign-In did not complete. Try Classic Google Sign-In below or verify this APK's SHA-1."
+  override val authSha1MismatchTitle = "App Signing SHA-1 Details"
+  override val authSha1CopyButton = "Copy SHA-1"
+  override val authSha1CopiedToast = "SHA-1 copied!"
+  override val authDeveloperErrorDetail =
+    "Google Sign-In config error (code 10 / 28444): This APK's SHA-1 fingerprint is not registered in Firebase Console."
+  override val authNetworkErrorDetail =
+    "Could not reach Google servers. Check your internet connection and retry."
+  override val authConsentErrorDetail =
+    "Google Sign-In failed (code 12500): Check Google provider & Support Email in Firebase Console."
+  override val authRetryHint = "Package ID: com.desiride"
+  override val authUsePhoneButton = "Verify with Mobile Number (OTP)"
+  override val phoneFallbackBannerTitle =
+    "Google Sign-In did not complete — continue with mobile number OTP verification."
+  override val phoneFallbackTitle = "Phone Number Verification"
+  override val phoneFallbackSubtitle = "Enter your 10-digit Indian mobile number. We will send a 6-digit OTP via SMS."
+  override val phoneFallbackHintButton = "Pick SIM Number"
+  override val phoneFallbackSendOtpButton = "Send OTP"
+  override val phoneFallbackSendingOtpLabel = "Sending OTP..."
+  override val phoneFallbackOtpTitle = "Enter OTP Code"
+  override val phoneFallbackOtpSubtitlePrefix = "We sent a 6-digit code to"
+  override val phoneFallbackOtpPlaceholder = "6-digit OTP"
+  override val phoneFallbackVerifyOtpButton = "Verify OTP"
+  override val phoneFallbackVerifyingOtpLabel = "Verifying..."
+  override val phoneFallbackResendOtpButton = "Resend OTP"
+  override val phoneFallbackResendInPrefix = "Resend in"
+  override val phoneFallbackChangeNumberButton = "Change Number"
+  override val phoneFallbackBackToGoogleButton = "Back to Google Sign-In"
+  override val phoneFallbackInvalidPhoneError = "Please enter a valid 10-digit Indian mobile number starting with 6–9."
+  override val phoneFallbackInvalidOtpError = "Please enter the full 6-digit OTP code."
+  override val phoneFallbackNotEnabledError =
+    "Phone Auth is not enabled in Firebase yet. Enable it in Firebase Console → Authentication → Sign-in method → Phone."
+  override val phoneFallbackQuotaExceededError =
+    "Too many OTP requests right now. Please wait a bit and try again."
+  override val phoneFallbackSha1Error =
+    "This APK's SHA-1 / SHA-256 fingerprint is not registered in Firebase Console. Copy the SHA-1 below and add it."
+  override val phoneFallbackCodeSentToast = "OTP sent successfully!"
+  override val phoneFallbackVerifiedToast = "Phone number verified!"
 }
 
 fun localizedCopy(language: AppLanguage): LocalizedCopy =

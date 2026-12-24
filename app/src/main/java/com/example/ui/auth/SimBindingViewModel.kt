@@ -105,6 +105,7 @@ class SimBindingViewModel(
   private val biometricChecker: (Context) -> Boolean = { BiometricHelper.canAuthenticate(it) },
   private val deviceIdProvider: (Context) -> String = { PhoneNumberHintHelper.getDeviceId(it) },
   private val currentUserIdProvider: () -> String? = { null },
+  private val currentUserPhoneProvider: () -> String? = { null },
   private val consentRepository: ConsentGateway? = null,
   private val nowMillisProvider: () -> Long = { System.currentTimeMillis() },
 ) : ViewModel() {
@@ -273,6 +274,8 @@ class SimBindingViewModel(
           }
         }
 
+        val prefilledPhone =
+          PhoneNumberHintHelper.normalizeToTenDigits(currentUserPhoneProvider())
         _uiState.update { state ->
           val nextStage =
             when {
@@ -282,9 +285,19 @@ class SimBindingViewModel(
                 AuthLockStage.STAGE_A_PROFILE_SETUP
               else -> AuthLockStage.STAGE_A_PHONE_HINT
             }
+          val resolvedPhoneInput =
+            if (nextStage == AuthLockStage.STAGE_A_PHONE_HINT &&
+              state.phoneNumberInput.isBlank() &&
+              !prefilledPhone.isNullOrBlank()
+            ) {
+              prefilledPhone
+            } else {
+              state.phoneNumberInput
+            }
           state.copy(
             stage = nextStage,
             boundRecord = if (nextStage == AuthLockStage.UNLOCKED_MAIN_APP) state.boundRecord else null,
+            phoneNumberInput = resolvedPhoneInput,
             canUseBiometric = canBiometric,
             isCloudRestoredAccount = false,
             accountLookupFailed = lookupFailed,
@@ -859,6 +872,7 @@ class SimBindingViewModel(
             simStore = DataStoreSimBindingStore(appContext),
             userRepository = AuthRepository(appContext),
             currentUserIdProvider = { runCatching { Firebase.auth.currentUser?.uid }.getOrNull() },
+            currentUserPhoneProvider = { runCatching { Firebase.auth.currentUser?.phoneNumber }.getOrNull() },
             consentRepository = ConsentRepository(appContext),
           ) as T
         }
