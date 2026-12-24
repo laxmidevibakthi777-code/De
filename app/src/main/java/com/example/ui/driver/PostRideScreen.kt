@@ -29,7 +29,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddLocationAlt
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CurrencyRupee
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
@@ -126,6 +129,11 @@ fun PostRideScreen(
   onStepSeats: (Int) -> Unit,
   onPublishRide: () -> Unit,
   onMyLocationClick: () -> Unit = {},
+  onAddStopClick: () -> Unit = {},
+  onEditStopClick: (Int) -> Unit = {},
+  onEditStopMapPick: (Int) -> Unit = {},
+  onRemoveStopClick: (Int) -> Unit = {},
+  onMoveStopClick: (Int, Int) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -152,7 +160,9 @@ fun PostRideScreen(
 
   val maxSeats = remember(vehicleType) { DriverRideUtils.maxSeatsForVehicle(vehicleType) }
   val suggestedFare =
-    uiState.routeEstimate?.let { DriverRideUtils.suggestedPerSeatFare(vehicleType, it.distanceKm) }
+    uiState.routeEstimate?.let {
+      DriverRideUtils.suggestedPerSeatFare(vehicleType, it.distanceKm, it.stopCount)
+    }
 
   LaunchedEffect(Unit) {
     if (!uiState.hasRealGpsFix && LocationHelper.hasLocationPermission(context)) {
@@ -245,6 +255,75 @@ fun PostRideScreen(
               rowTag = "post_ride_pickup_selector",
               mapTag = "post_ride_pickup_map_button",
             )
+            uiState.intermediateStops.forEachIndexed { index, stop ->
+              Row(
+                modifier = Modifier.fillMaxWidth().testTag("post_ride_via_stop_row_$index"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Box(modifier = Modifier.weight(1f)) {
+                  LocationSelectorRow(
+                    isPickup = false,
+                    label = "${copy.stopLabelPrefix} ${index + 1}",
+                    value = stop.displayName(language),
+                    placeholder = copy.stopPlaceholder,
+                    onClick = { onEditStopClick(index) },
+                    onMapClick = { onEditStopMapPick(index) },
+                    rowTag = "post_ride_via_stop_$index",
+                    mapTag = "post_ride_via_stop_map_$index",
+                    isViaStop = true,
+                  )
+                }
+                if (uiState.intermediateStops.size > 1) {
+                  IconButton(
+                    onClick = { onMoveStopClick(index, index - 1) },
+                    enabled = index > 0,
+                    modifier = Modifier.testTag("post_ride_move_stop_up_$index"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.ArrowUpward,
+                      contentDescription = stringResource(R.string.cd_move_stop_up),
+                      modifier = Modifier.size(18.dp),
+                    )
+                  }
+                  IconButton(
+                    onClick = { onMoveStopClick(index, index + 1) },
+                    enabled = index < uiState.intermediateStops.lastIndex,
+                    modifier = Modifier.testTag("post_ride_move_stop_down_$index"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.ArrowDownward,
+                      contentDescription = stringResource(R.string.cd_move_stop_down),
+                      modifier = Modifier.size(18.dp),
+                    )
+                  }
+                }
+                IconButton(
+                  onClick = { onRemoveStopClick(index) },
+                  modifier = Modifier.testTag("post_ride_remove_stop_$index"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.cd_remove_stop),
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(18.dp),
+                  )
+                }
+              }
+            }
+            OutlinedButton(
+              onClick = onAddStopClick,
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("post_ride_add_stop_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = stringResource(R.string.cd_add_stop),
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(copy.addStopButton, fontWeight = FontWeight.Bold)
+            }
             LocationSelectorRow(
               isPickup = false,
               label = copy.toLabel,
@@ -323,6 +402,7 @@ fun PostRideScreen(
                 userGpsLocation = uiState.userGpsLocation,
                 pickupLocation = uiState.pickupLocation,
                 dropLocation = uiState.dropLocation,
+                intermediateStops = uiState.intermediateStops,
                 routeEstimate = uiState.routeEstimate,
                 matchedRides = emptyList(),
                 language = language,
@@ -339,23 +419,42 @@ fun PostRideScreen(
                 color = VerifiedBadgeBg,
                 modifier = Modifier.fillMaxWidth().testTag("post_ride_route_summary"),
               ) {
-                Row(
+                Column(
                   modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                  verticalAlignment = Alignment.CenterVertically,
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                  Text(
-                    text = copy.routeDurationSummary(route.distanceKm, route.durationMinutes),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = VerifiedBadgeFg,
-                  )
-                  Text(
-                    text = copy.geohashIndexedLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = VerifiedBadgeFg,
-                  )
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Text(
+                      text = copy.routeDurationSummary(route.distanceKm, route.durationMinutes),
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.Bold,
+                      color = VerifiedBadgeFg,
+                    )
+                    Text(
+                      text = copy.geohashIndexedLabel,
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = VerifiedBadgeFg,
+                    )
+                  }
+                  if (route.stopCount > 0) {
+                    Text(
+                      text =
+                        copy.stopoverFeeSummary(
+                          stopCount = route.stopCount,
+                          totalStopFee = route.stopoverFeeRupees(),
+                          feePerStop = VehicleType.STOPOVER_FEE_RUPEES,
+                        ),
+                      style = MaterialTheme.typography.labelMedium,
+                      fontWeight = FontWeight.Bold,
+                      color = VerifiedBadgeFg,
+                      modifier = Modifier.testTag("post_ride_stopover_fee_summary"),
+                    )
+                  }
                 }
               }
             }
@@ -745,6 +844,7 @@ private fun LocationSelectorRow(
   onMapClick: () -> Unit,
   rowTag: String,
   mapTag: String,
+  isViaStop: Boolean = false,
 ) {
   Row(
     modifier = Modifier.fillMaxWidth(),
@@ -769,11 +869,19 @@ private fun LocationSelectorRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         Icon(
-          imageVector = if (isPickup) Icons.Rounded.TripOrigin else Icons.Rounded.LocationOn,
+          imageVector =
+            when {
+              isPickup -> Icons.Rounded.TripOrigin
+              isViaStop -> Icons.Rounded.Route
+              else -> Icons.Rounded.LocationOn
+            },
           contentDescription = null,
           tint =
-            if (isPickup) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.secondary,
+            when {
+              isPickup -> MaterialTheme.colorScheme.primary
+              isViaStop -> MaterialTheme.colorScheme.tertiary
+              else -> MaterialTheme.colorScheme.secondary
+            },
           modifier = Modifier.size(20.dp),
         )
         Column(modifier = Modifier.weight(1f)) {
@@ -829,6 +937,7 @@ private fun DriverPickOnMapOverlay(
         userGpsLocation = uiState.userGpsLocation,
         pickupLocation = uiState.pickupLocation,
         dropLocation = uiState.dropLocation,
+        intermediateStops = uiState.intermediateStops,
         routeEstimate = null,
         matchedRides = emptyList(),
         language = language,
@@ -844,8 +953,11 @@ private fun DriverPickOnMapOverlay(
         imageVector = Icons.Rounded.AddLocationAlt,
         contentDescription = stringResource(R.string.cd_map_pin),
         tint =
-          if (target == SearchFieldTarget.PICKUP) MaterialTheme.colorScheme.primary
-          else MaterialTheme.colorScheme.secondary,
+          when (target) {
+            SearchFieldTarget.PICKUP -> MaterialTheme.colorScheme.primary
+            SearchFieldTarget.DROP -> MaterialTheme.colorScheme.secondary
+            SearchFieldTarget.VIA_STOP -> MaterialTheme.colorScheme.tertiary
+          },
         modifier = Modifier.size(44.dp).align(Alignment.Center),
       )
 
@@ -923,8 +1035,11 @@ private fun DriverPickOnMapOverlay(
             ) {
               Text(
                 text =
-                  if (target == SearchFieldTarget.PICKUP) copy.pickPickupPinButton
-                  else copy.pickDropPinButton,
+                  when (target) {
+                    SearchFieldTarget.PICKUP -> copy.pickPickupPinButton
+                    SearchFieldTarget.DROP -> copy.pickDropPinButton
+                    SearchFieldTarget.VIA_STOP -> copy.pickStopPinButton
+                  },
                 fontWeight = FontWeight.Bold,
               )
             }

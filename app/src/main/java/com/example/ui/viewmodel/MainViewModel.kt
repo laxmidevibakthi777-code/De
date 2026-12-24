@@ -64,6 +64,8 @@ data class DesiRideUiState(
   val mapRecenterEventId: Int = 0,
   val pickupLocation: PlaceLocation? = null,
   val dropLocation: PlaceLocation? = null,
+  val intermediateStops: List<PlaceLocation> = emptyList(),
+  val activeStopEditIndex: Int? = null,
   val vehicleTypeFilter: VehicleType? = null,
   val routeEstimate: RouteEstimate? = null,
   val isLoadingRoute: Boolean = false,
@@ -446,15 +448,20 @@ class MainViewModel(
   }
 
   fun openSearchSheet(target: SearchFieldTarget) {
-    val gps = _uiState.value.userGpsLocation
+    val state = _uiState.value
+    val gps = state.userGpsLocation
+    val stopIndex = if (target == SearchFieldTarget.VIA_STOP) state.activeStopEditIndex else null
     val initialQuery =
       when (target) {
-        SearchFieldTarget.PICKUP -> _uiState.value.pickupLocation?.name.orEmpty()
-        SearchFieldTarget.DROP -> _uiState.value.dropLocation?.name.orEmpty()
+        SearchFieldTarget.PICKUP -> state.pickupLocation?.name.orEmpty()
+        SearchFieldTarget.DROP -> state.dropLocation?.name.orEmpty()
+        SearchFieldTarget.VIA_STOP ->
+          stopIndex?.let { state.intermediateStops.getOrNull(it)?.name }.orEmpty()
       }
     _uiState.update {
       it.copy(
         searchSheetTarget = target,
+        activeStopEditIndex = stopIndex,
         searchQuery = initialQuery,
         isSearchingPlaces = false,
         searchResults = GeocodingService.localPopularHubsNear(gps.latitude, gps.longitude).take(8),
@@ -465,9 +472,51 @@ class MainViewModel(
     }
   }
 
+  fun openAddStopSearch() {
+    _uiState.update { it.copy(activeStopEditIndex = null) }
+    openSearchSheet(SearchFieldTarget.VIA_STOP)
+  }
+
+  fun openEditStopSearch(index: Int) {
+    if (index !in _uiState.value.intermediateStops.indices) return
+    _uiState.update { it.copy(activeStopEditIndex = index) }
+    openSearchSheet(SearchFieldTarget.VIA_STOP)
+  }
+
+  fun removeIntermediateStop(index: Int) {
+    _uiState.update { state ->
+      if (index !in state.intermediateStops.indices) return@update state
+      state.copy(
+        intermediateStops = state.intermediateStops.toMutableList().apply { removeAt(index) },
+        activeStopEditIndex = null,
+      )
+    }
+    recomputeRouteIfReady()
+  }
+
+  fun moveIntermediateStop(fromIndex: Int, toIndex: Int) {
+    _uiState.update { state ->
+      val list = state.intermediateStops
+      if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) {
+        return@update state
+      }
+      val mutable = list.toMutableList()
+      val item = mutable.removeAt(fromIndex)
+      mutable.add(toIndex, item)
+      state.copy(intermediateStops = mutable)
+    }
+    recomputeRouteIfReady()
+  }
+
   fun closeSearchSheet() {
     searchJob?.cancel()
-    _uiState.update { it.copy(searchSheetTarget = null, isSearchingPlaces = false) }
+    _uiState.update {
+      it.copy(
+        searchSheetTarget = null,
+        activeStopEditIndex = null,
+        isSearchingPlaces = false,
+      )
+    }
   }
 
   fun onSearchQueryChanged(rawQuery: String) {
@@ -587,8 +636,22 @@ class MainViewModel(
   private fun setPlaceForTarget(target: SearchFieldTarget, place: PlaceLocation?) {
     _uiState.update { state ->
       when (target) {
-        SearchFieldTarget.PICKUP -> state.copy(pickupLocation = place)
-        SearchFieldTarget.DROP -> state.copy(dropLocation = place)
+        SearchFieldTarget.PICKUP -> state.copy(pickupLocation = place, activeStopEditIndex = null)
+        SearchFieldTarget.DROP -> state.copy(dropLocation = place, activeStopEditIndex = null)
+        SearchFieldTarget.VIA_STOP -> {
+          if (place == null) {
+            state.copy(activeStopEditIndex = null)
+          } else {
+            val editIdx = state.activeStopEditIndex
+            val nextStops =
+              if (editIdx != null && editIdx in state.intermediateStops.indices) {
+                state.intermediateStops.toMutableList().apply { set(editIdx, place) }
+              } else {
+                state.intermediateStops + place
+              }
+            state.copy(intermediateStops = nextStops, activeStopEditIndex = null)
+          }
+        }
       }
     }
     recomputeRouteIfReady()
@@ -631,7 +694,12 @@ class MainViewModel(
 
   fun swapLocations() {
     _uiState.update { state ->
-      state.copy(pickupLocation = state.dropLocation, dropLocation = state.pickupLocation)
+      state.copy(
+        pickupLocation = state.dropLocation,
+        dropLocation = state.pickupLocation,
+        intermediateStops = state.intermediateStops.reversed(),
+        activeStopEditIndex = null,
+      )
     }
     recomputeRouteIfReady()
     val newPickup = _uiState.value.pickupLocation
@@ -654,6 +722,8 @@ class MainViewModel(
       it.copy(
         pickupLocation = null,
         dropLocation = null,
+        intermediateStops = emptyList(),
+        activeStopEditIndex = null,
         vehicleTypeFilter = null,
         routeEstimate = null,
         isLoadingRoute = false,
@@ -667,25 +737,34 @@ class MainViewModel(
   // --- Pick on Map Mode ---
 
   fun enterMapPickMode(target: SearchFieldTarget? = null) {
+    val state = _uiState.value
     val activeTarget =
       target
-        ?: _uiState.value.searchSheetTarget
-        ?: if (_uiState.value.pickupLocation == null) SearchFieldTarget.PICKUP else SearchFieldTarget.DROP
+        ?: state.searchSheetTarget
+        ?: if (state.pickupLocation == null) SearchFieldTarget.PICKUP else SearchFieldTarget.DROP
+    val editIdx = if (activeTarget == SearchFieldTarget.VIA_STOP) state.activeStopEditIndex else null
 
     val seedPoint =
       when (activeTarget) {
         SearchFieldTarget.PICKUP ->
-          _uiState.value.pickupLocation?.let { GeoPointData(it.latitude, it.longitude) }
-            ?: _uiState.value.userGpsLocation
+          state.pickupLocation?.let { GeoPointData(it.latitude, it.longitude) }
+            ?: state.userGpsLocation
         SearchFieldTarget.DROP ->
-          _uiState.value.dropLocation?.let { GeoPointData(it.latitude, it.longitude) }
-            ?: _uiState.value.userGpsLocation
+          state.dropLocation?.let { GeoPointData(it.latitude, it.longitude) }
+            ?: state.userGpsLocation
+        SearchFieldTarget.VIA_STOP ->
+          editIdx
+            ?.let { state.intermediateStops.getOrNull(it) }
+            ?.let { GeoPointData(it.latitude, it.longitude) }
+            ?: state.pickupLocation?.let { GeoPointData(it.latitude, it.longitude) }
+            ?: state.userGpsLocation
       }
 
     _uiState.update {
       it.copy(
         searchSheetTarget = null,
         mapPickTarget = activeTarget,
+        activeStopEditIndex = editIdx,
         mapPickerCenter = seedPoint,
         mapPickerResolvedPlace = null,
       )
@@ -698,6 +777,7 @@ class MainViewModel(
     _uiState.update {
       it.copy(
         mapPickTarget = null,
+        activeStopEditIndex = null,
         mapPickerResolvedPlace = null,
         isReverseGeocoding = false,
       )
@@ -748,8 +828,10 @@ class MainViewModel(
 
   private fun recomputeRouteIfReady() {
     routeJob?.cancel()
-    val pickup = _uiState.value.pickupLocation
-    val drop = _uiState.value.dropLocation
+    val state = _uiState.value
+    val pickup = state.pickupLocation
+    val drop = state.dropLocation
+    val stops = state.intermediateStops
     if (pickup == null || drop == null) {
       _uiState.update { it.copy(routeEstimate = null, isLoadingRoute = false) }
       return
@@ -758,7 +840,7 @@ class MainViewModel(
     routeJob =
       viewModelScope.launch {
         _uiState.update { it.copy(isLoadingRoute = true) }
-        val estimate = routingGateway.fetchDrivingRoute(pickup, drop)
+        val estimate = routingGateway.fetchDrivingRoute(pickup, drop, stops)
         _uiState.update {
           it.copy(
             routeEstimate = estimate,

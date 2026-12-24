@@ -444,6 +444,21 @@ interface LocalizedCopy {
   val firebaseMissingActionTitle: String
   val firebaseMissingActionBody: String
   val firebaseMissingPackageLabel: String
+  // Multi-stop via-point route planning
+  val addStopButton: String
+  val stopLabelPrefix: String
+  val stopPlaceholder: String
+  val searchStopTitle: String
+  val pickStopPinButton: String
+  val viaStopsHeader: String
+
+  fun stopoverFeeSummary(stopCount: Int, totalStopFee: Int, feePerStop: Int): String =
+    if (language == AppLanguage.HINDI) {
+      "$stopCount स्टॉप • +₹$totalStopFee (₹$feePerStop/स्टॉप)"
+    } else {
+      val noun = if (stopCount == 1) "stop" else "stops"
+      "$stopCount $noun • +₹$totalStopFee (₹$feePerStop/stop)"
+    }
 
   fun whatsappShareMessage(
     driverName: String,
@@ -846,6 +861,12 @@ private object HindiCopy : LocalizedCopy {
   override val firebaseMissingActionBody =
     "GitHub Repository Secrets में GOOGLE_SERVICES_JSON जोड़ें (या app/google-services.json के साथ ऐप दोबारा बिल्ड करें) और नया APK इंस्टॉल करें।"
   override val firebaseMissingPackageLabel = "पैकेज ID"
+  override val addStopButton = "स्टॉप जोड़ें"
+  override val stopLabelPrefix = "स्टॉप"
+  override val stopPlaceholder = "बीच का स्टॉप चुनें"
+  override val searchStopTitle = "स्टॉप स्थान"
+  override val pickStopPinButton = "स्टॉप चुनें"
+  override val viaStopsHeader = "रास्ते के स्टॉप"
 }
 
 private object EnglishCopy : LocalizedCopy {
@@ -1228,6 +1249,12 @@ private object EnglishCopy : LocalizedCopy {
   override val firebaseMissingActionBody =
     "Add GOOGLE_SERVICES_JSON to your GitHub Repository Secrets (or bundle app/google-services.json), trigger a new build, and install the updated APK."
   override val firebaseMissingPackageLabel = "Package ID"
+  override val addStopButton = "Add Stop"
+  override val stopLabelPrefix = "Stop"
+  override val stopPlaceholder = "Select via-stop"
+  override val searchStopTitle = "Via-Stop"
+  override val pickStopPinButton = "Confirm Stop"
+  override val viaStopsHeader = "Via Stops"
 }
 
 fun localizedCopy(language: AppLanguage): LocalizedCopy =

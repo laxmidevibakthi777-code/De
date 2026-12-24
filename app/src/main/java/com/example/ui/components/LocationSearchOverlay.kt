@@ -117,8 +117,11 @@ fun LocationSearchOverlay(
             }
             Text(
               text =
-                if (target == SearchFieldTarget.PICKUP) copy.searchPickupTitle
-                else copy.searchDropTitle,
+                when (target) {
+                  SearchFieldTarget.PICKUP -> copy.searchPickupTitle
+                  SearchFieldTarget.DROP -> copy.searchDropTitle
+                  SearchFieldTarget.VIA_STOP -> copy.searchStopTitle
+                },
               style = MaterialTheme.typography.titleLarge,
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.onSurface,
@@ -135,8 +138,11 @@ fun LocationSearchOverlay(
                 imageVector = Icons.Rounded.Search,
                 contentDescription = stringResource(R.string.cd_search_location),
                 tint =
-                  if (target == SearchFieldTarget.PICKUP) MaterialTheme.colorScheme.primary
-                  else MaterialTheme.colorScheme.secondary,
+                  when (target) {
+                    SearchFieldTarget.PICKUP -> MaterialTheme.colorScheme.primary
+                    SearchFieldTarget.DROP -> MaterialTheme.colorScheme.secondary
+                    SearchFieldTarget.VIA_STOP -> MaterialTheme.colorScheme.tertiary
+                  },
               )
             },
             trailingIcon = {

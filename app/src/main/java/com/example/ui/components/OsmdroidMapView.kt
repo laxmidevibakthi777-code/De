@@ -73,6 +73,7 @@ fun OsmdroidMapView(
   trackedDriverVehicleType: VehicleType? = null,
   trackedDriverTitle: String? = null,
   trackedDriverSnippet: String? = null,
+  intermediateStops: List<PlaceLocation> = emptyList(),
 ) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -177,6 +178,7 @@ fun OsmdroidMapView(
     routeEstimate,
     pickupLocation,
     dropLocation,
+    intermediateStops,
     selectedRideId,
     selectedRidePolyline,
     trackedDriverLocation != null,
@@ -188,6 +190,7 @@ fun OsmdroidMapView(
       routeEstimate?.polylinePoints?.forEach { points.add(GeoPoint(it.latitude, it.longitude)) }
       if (points.size < 2) {
         pickupLocation?.let { points.add(GeoPoint(it.latitude, it.longitude)) }
+        intermediateStops.forEach { points.add(GeoPoint(it.latitude, it.longitude)) }
         dropLocation?.let { points.add(GeoPoint(it.latitude, it.longitude)) }
       }
     }
@@ -323,6 +326,23 @@ fun OsmdroidMapView(
             position = GeoPoint(pickupLocation.latitude, pickupLocation.longitude)
             title = pickupLocation.displayName(language)
             icon = pickupDrawable
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+          }
+        )
+      }
+
+      // 4b. Numbered Amber Intermediate Stopover Markers
+      intermediateStops.forEachIndexed { idx, stop ->
+        val stopDrawable =
+          createNumberedStopDrawable(
+            context = context,
+            number = idx + 1,
+          )
+        map.overlays.add(
+          Marker(map).apply {
+            position = GeoPoint(stop.latitude, stop.longitude)
+            title = "${idx + 1}. ${stop.displayName(language)}"
+            icon = stopDrawable
             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
           }
         )
@@ -480,5 +500,43 @@ private fun createVehicleBadgeDrawable(
   canvas.drawCircle(cx, cy, radiusPx, fillPaint)
   val textY = cy - (textPaint.descent() + textPaint.ascent()) / 2f
   canvas.drawText(code, cx, textY, textPaint)
+  return bitmap.toDrawable(context.resources)
+}
+
+private fun createNumberedStopDrawable(
+  context: Context,
+  number: Int,
+): Drawable {
+  val density = context.resources.displayMetrics.density
+  val radiusPx = 12f * density
+  val strokePx = 2.5f * density
+  val size = ((radiusPx + strokePx) * 2f).toInt().coerceAtLeast(28)
+  val bitmap = createBitmap(size, size)
+  val canvas = Canvas(bitmap)
+  val cx = size / 2f
+  val cy = size / 2f
+
+  val strokePaint =
+    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = android.graphics.Color.WHITE
+      style = Paint.Style.FILL
+    }
+  val fillPaint =
+    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = "#EF6C00".toColorInt()
+      style = Paint.Style.FILL
+    }
+  val textPaint =
+    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = android.graphics.Color.WHITE
+      textAlign = Paint.Align.CENTER
+      textSize = (if (number >= 100) 8.5f else 11f) * density
+      isFakeBoldText = true
+    }
+
+  canvas.drawCircle(cx, cy, radiusPx + strokePx, strokePaint)
+  canvas.drawCircle(cx, cy, radiusPx, fillPaint)
+  val textY = cy - (textPaint.descent() + textPaint.ascent()) / 2f
+  canvas.drawText(number.toString(), cx, textY, textPaint)
   return bitmap.toDrawable(context.resources)
 }

@@ -96,8 +96,9 @@ enum class VehicleType(
       AppLanguage.ENGLISH -> englishLabel
     }
 
-  fun estimateFareRupees(distanceKm: Double): Int {
+  fun estimateFareRupees(distanceKm: Double, stopCount: Int = 0): Int {
     val safeKm = distanceKm.coerceAtLeast(1.0)
+    val stopFee = stopCount.coerceAtLeast(0) * STOPOVER_FEE_RUPEES
     val raw =
       when (this) {
         E_RICKSHAW -> 5.0 + 2.5 * safeKm
@@ -105,7 +106,11 @@ enum class VehicleType(
         BIKE -> 4.0 * safeKm
         BOLERO -> 3.0 * safeKm
       }
-    return kotlin.math.ceil(raw).toInt().coerceAtLeast(10)
+    return (kotlin.math.ceil(raw).toInt() + stopFee).coerceAtLeast(10)
+  }
+
+  companion object {
+    const val STOPOVER_FEE_RUPEES = 5
   }
 }
 
@@ -158,6 +163,7 @@ data class RidePost(
 enum class SearchFieldTarget {
   PICKUP,
   DROP,
+  VIA_STOP,
 }
 
 data class RouteEstimate(
@@ -165,6 +171,10 @@ data class RouteEstimate(
   val distanceKm: Double,
   val durationMinutes: Int,
   val isOfflineFallback: Boolean = false,
+  val stopCount: Int = 0,
 ) {
-  fun fareFor(vehicleType: VehicleType): Int = vehicleType.estimateFareRupees(distanceKm)
+  fun stopoverFeeRupees(): Int = stopCount.coerceAtLeast(0) * VehicleType.STOPOVER_FEE_RUPEES
+
+  fun fareFor(vehicleType: VehicleType): Int =
+    vehicleType.estimateFareRupees(distanceKm = distanceKm, stopCount = stopCount)
 }

@@ -4,6 +4,7 @@ import androidx.annotation.Keep
 import com.firebase.geofire.GeoFireUtils
 import com.firebase.geofire.GeoLocation
 import com.google.firebase.Timestamp
+import com.google.firebase.firestore.Exclude
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
@@ -95,6 +96,7 @@ data class RideDoc(
   val bookedPassengerUids: List<String> = emptyList(),
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
+  @get:Exclude val intermediateStops: List<PlaceLocation> = emptyList(),
 ) {
   fun resolvedVehicleType(): VehicleType =
     VehicleType.entries.firstOrNull { it.name == vehicleType } ?: VehicleType.E_RICKSHAW
@@ -165,7 +167,7 @@ data class RideDoc(
       vehicleNumber = vehicleNumber,
       pickupLocation = pickup,
       dropLocation = drop,
-      intermediateStops = emptyList(),
+      intermediateStops = intermediateStops,
       departureTime = depEn,
       pricePerSeat = pricePerSeat,
       totalSeats = totalSeats,
@@ -245,6 +247,7 @@ data class PostRideDraft(
   val departureTimestamp: Long,
   val pricePerSeat: Int,
   val totalSeats: Int,
+  val intermediateStops: List<PlaceLocation> = emptyList(),
 )
 
 object DriverRideUtils {
@@ -274,8 +277,13 @@ object DriverRideUtils {
       VehicleType.BOLERO -> 7
     }
 
-  fun suggestedPerSeatFare(vehicleType: VehicleType, distanceKm: Double): Int {
+  fun suggestedPerSeatFare(
+    vehicleType: VehicleType,
+    distanceKm: Double,
+    stopCount: Int = 0,
+  ): Int {
     val safeKm = distanceKm.coerceAtLeast(1.0)
+    val stopFee = stopCount.coerceAtLeast(0) * VehicleType.STOPOVER_FEE_RUPEES
     val raw =
       when (vehicleType) {
         VehicleType.E_RICKSHAW,
@@ -283,7 +291,7 @@ object DriverRideUtils {
         VehicleType.BIKE -> 4.0 * safeKm
         VehicleType.BOLERO -> 3.0 * safeKm
       }
-    return ceil(raw).toInt().coerceAtLeast(10)
+    return (ceil(raw).toInt() + stopFee).coerceAtLeast(10)
   }
 
   fun downsamplePolyline(

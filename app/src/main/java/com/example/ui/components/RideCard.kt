@@ -317,6 +317,31 @@ fun RideCard(
               )
             }
 
+            ride.intermediateStops.forEachIndexed { idx, stop ->
+              Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(15.dp).align(Alignment.CenterVertically),
+              )
+              Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                modifier = Modifier.testTag("ride_card_stop_${ride.id}_$idx"),
+              ) {
+                Text(
+                  text = "${idx + 1}. ${stop.displayName(language)}",
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                )
+              }
+            }
+
             Icon(
               imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
               contentDescription = null,

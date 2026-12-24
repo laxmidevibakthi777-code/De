@@ -681,6 +681,10 @@ fun DesiRideApp(
             onCancelMapPin = mainViewModel::cancelMapPickMode,
             onSwapLocations = mainViewModel::swapLocations,
             onClearFilters = mainViewModel::clearFilters,
+            onAddStopClick = mainViewModel::openAddStopSearch,
+            onEditStopClick = mainViewModel::openEditStopSearch,
+            onRemoveStopClick = mainViewModel::removeIntermediateStop,
+            onMoveStopClick = mainViewModel::moveIntermediateStop,
             onSelectVehicleFilter = mainViewModel::selectVehicleFilter,
             onSelectRideCard = mainViewModel::selectRideCard,
             onClearSelectedRidePreview = mainViewModel::clearSelectedRidePreview,
@@ -905,6 +909,15 @@ fun DesiRideApp(
                         recenterMap = true,
                         showErrorOnFailure = true,
                       )
+                    },
+                    onAddStopClick = driverRideViewModel::openAddStopSearch,
+                    onEditStopClick = driverRideViewModel::openEditStopSearch,
+                    onEditStopMapPick = driverRideViewModel::openEditStopMapPick,
+                    onRemoveStopClick = { index ->
+                      driverRideViewModel.removeIntermediateStop(index, vehicleType)
+                    },
+                    onMoveStopClick = { from, to ->
+                      driverRideViewModel.moveIntermediateStop(from, to, vehicleType)
                     },
                   )
                 } else {

@@ -23,7 +23,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddLocationAlt
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CurrencyRupee
@@ -312,7 +315,12 @@ fun MapCenterPinConfirmationOverlay(
   onCancelPin: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val pinColor = if (target == SearchFieldTarget.PICKUP) PrimaryGreen else SeatFullRed
+  val pinColor =
+    when (target) {
+      SearchFieldTarget.PICKUP -> PrimaryGreen
+      SearchFieldTarget.DROP -> SeatFullRed
+      SearchFieldTarget.VIA_STOP -> MaterialTheme.colorScheme.tertiary
+    }
   Box(modifier = modifier) {
     // Fixed center pin on map viewport
     Icon(
@@ -405,8 +413,11 @@ fun MapCenterPinConfirmationOverlay(
         ) {
           Text(
             text =
-              if (target == SearchFieldTarget.PICKUP) copy.pickPickupPinButton
-              else copy.pickDropPinButton,
+              when (target) {
+                SearchFieldTarget.PICKUP -> copy.pickPickupPinButton
+                SearchFieldTarget.DROP -> copy.pickDropPinButton
+                SearchFieldTarget.VIA_STOP -> copy.pickStopPinButton
+              },
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
           )
@@ -426,6 +437,11 @@ fun SearchBarsCard(
   onOpenDropSearch: () -> Unit,
   onSwapLocations: () -> Unit,
   onClearFilters: () -> Unit,
+  intermediateStops: List<PlaceLocation> = emptyList(),
+  onAddStopClick: () -> Unit = {},
+  onEditStopClick: (Int) -> Unit = {},
+  onRemoveStopClick: (Int) -> Unit = {},
+  onMoveStopClick: (Int, Int) -> Unit = { _, _ -> },
 ) {
   Card(
     shape = RoundedCornerShape(18.dp),
@@ -437,75 +453,209 @@ fun SearchBarsCard(
       modifier = Modifier.padding(10.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Column(
-          modifier = Modifier.weight(1f),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
+      if (intermediateStops.isEmpty()) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          LocationSelectorField(
-            label = copy.fromLabel,
-            selectedPlace = pickupLocation,
-            placeholder = copy.pickupBarPlaceholder,
-            language = language,
-            icon = Icons.Rounded.TripOrigin,
-            iconTint = MaterialTheme.colorScheme.primary,
-            onClick = onOpenPickupSearch,
-            testTag = "pickup_search_bar",
-          )
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            LocationSelectorField(
+              label = copy.fromLabel,
+              selectedPlace = pickupLocation,
+              placeholder = copy.pickupBarPlaceholder,
+              language = language,
+              icon = Icons.Rounded.TripOrigin,
+              iconTint = MaterialTheme.colorScheme.primary,
+              onClick = onOpenPickupSearch,
+              testTag = "pickup_search_bar",
+            )
 
-          LocationSelectorField(
-            label = copy.toLabel,
-            selectedPlace = dropLocation,
-            placeholder = copy.dropBarPlaceholder,
-            language = language,
-            icon = Icons.Rounded.LocationOn,
-            iconTint = MaterialTheme.colorScheme.secondary,
-            onClick = onOpenDropSearch,
-            testTag = "drop_search_bar",
-          )
+            LocationSelectorField(
+              label = copy.toLabel,
+              selectedPlace = dropLocation,
+              placeholder = copy.dropBarPlaceholder,
+              language = language,
+              icon = Icons.Rounded.LocationOn,
+              iconTint = MaterialTheme.colorScheme.secondary,
+              onClick = onOpenDropSearch,
+              testTag = "drop_search_bar",
+            )
+          }
+
+          FilledTonalIconButton(
+            onClick = onSwapLocations,
+            colors =
+              IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              ),
+            modifier = Modifier.testTag("swap_stops_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.SwapVert,
+              contentDescription = stringResource(R.string.cd_swap_stops),
+            )
+          }
+        }
+      } else {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Box(modifier = Modifier.weight(1f)) {
+            LocationSelectorField(
+              label = copy.fromLabel,
+              selectedPlace = pickupLocation,
+              placeholder = copy.pickupBarPlaceholder,
+              language = language,
+              icon = Icons.Rounded.TripOrigin,
+              iconTint = MaterialTheme.colorScheme.primary,
+              onClick = onOpenPickupSearch,
+              testTag = "pickup_search_bar",
+            )
+          }
+
+          FilledTonalIconButton(
+            onClick = onSwapLocations,
+            colors =
+              IconButtonDefaults.filledTonalIconButtonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              ),
+            modifier = Modifier.testTag("swap_stops_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.SwapVert,
+              contentDescription = stringResource(R.string.cd_swap_stops),
+            )
+          }
         }
 
-        FilledTonalIconButton(
-          onClick = onSwapLocations,
-          colors =
-            IconButtonDefaults.filledTonalIconButtonColors(
-              containerColor = MaterialTheme.colorScheme.primaryContainer,
-              contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ),
-          modifier = Modifier.testTag("swap_stops_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.SwapVert,
-            contentDescription = stringResource(R.string.cd_swap_stops),
-          )
+        intermediateStops.forEachIndexed { index, stop ->
+          Row(
+            modifier = Modifier.fillMaxWidth().testTag("via_stop_row_$index"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Box(modifier = Modifier.weight(1f)) {
+              LocationSelectorField(
+                label = "${copy.stopLabelPrefix} ${index + 1}",
+                selectedPlace = stop,
+                placeholder = copy.stopPlaceholder,
+                language = language,
+                icon = Icons.Rounded.Route,
+                iconTint = MaterialTheme.colorScheme.tertiary,
+                onClick = { onEditStopClick(index) },
+                testTag = "via_stop_field_$index",
+              )
+            }
+            if (intermediateStops.size > 1) {
+              IconButton(
+                onClick = { onMoveStopClick(index, index - 1) },
+                enabled = index > 0,
+                modifier = Modifier.testTag("move_stop_up_$index"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.ArrowUpward,
+                  contentDescription = stringResource(R.string.cd_move_stop_up),
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+              IconButton(
+                onClick = { onMoveStopClick(index, index + 1) },
+                enabled = index < intermediateStops.lastIndex,
+                modifier = Modifier.testTag("move_stop_down_$index"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.ArrowDownward,
+                  contentDescription = stringResource(R.string.cd_move_stop_down),
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+            }
+            IconButton(
+              onClick = { onRemoveStopClick(index) },
+              modifier = Modifier.testTag("remove_stop_button_$index"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = stringResource(R.string.cd_remove_stop),
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
         }
+
+        LocationSelectorField(
+          label = copy.toLabel,
+          selectedPlace = dropLocation,
+          placeholder = copy.dropBarPlaceholder,
+          language = language,
+          icon = Icons.Rounded.LocationOn,
+          iconTint = MaterialTheme.colorScheme.secondary,
+          onClick = onOpenDropSearch,
+          testTag = "drop_search_bar",
+        )
       }
 
-      if (pickupLocation != null || dropLocation != null) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         OutlinedButton(
-          onClick = onClearFilters,
+          onClick = onAddStopClick,
           shape = RoundedCornerShape(14.dp),
           modifier =
             Modifier
-              .fillMaxWidth()
+              .weight(1f)
               .heightIn(min = 48.dp)
-              .testTag("clear_filters_button"),
+              .testTag("add_stop_button"),
         ) {
           Icon(
-            imageVector = Icons.Rounded.Clear,
-            contentDescription = stringResource(R.string.cd_clear_filters),
+            imageVector = Icons.Rounded.Add,
+            contentDescription = stringResource(R.string.cd_add_stop),
             modifier = Modifier.size(18.dp),
           )
           Spacer(modifier = Modifier.width(6.dp))
           Text(
-            text = copy.clearFiltersLabel,
+            text = copy.addStopButton,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
+        }
+
+        if (pickupLocation != null || dropLocation != null || intermediateStops.isNotEmpty()) {
+          OutlinedButton(
+            onClick = onClearFilters,
+            shape = RoundedCornerShape(14.dp),
+            modifier =
+              Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("clear_filters_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Clear,
+              contentDescription = stringResource(R.string.cd_clear_filters),
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = copy.clearFiltersLabel,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
         }
       }
     }
@@ -647,6 +797,27 @@ fun SuggestedSharedFareCard(
               fontWeight = FontWeight.ExtraBold,
               color = MaterialTheme.colorScheme.onSecondary,
               modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+          }
+        }
+
+        if (routeEstimate.stopCount > 0) {
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.testTag("stopover_fee_breakdown"),
+          ) {
+            Text(
+              text =
+                copy.stopoverFeeSummary(
+                  stopCount = routeEstimate.stopCount,
+                  totalStopFee = routeEstimate.stopoverFeeRupees(),
+                  feePerStop = VehicleType.STOPOVER_FEE_RUPEES,
+                ),
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSecondaryContainer,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             )
           }
         }

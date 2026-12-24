@@ -120,6 +120,10 @@ fun RiderHomeScreen(
   onToggleSavePlace: (PlaceLocation) -> Unit = {},
   onRemoveSavedPlace: (String) -> Unit = {},
   onApplyRecentRoute: (RecentRoute) -> Unit = {},
+  onAddStopClick: () -> Unit = {},
+  onEditStopClick: (Int) -> Unit = {},
+  onRemoveStopClick: (Int) -> Unit = {},
+  onMoveStopClick: (Int, Int) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -186,10 +190,15 @@ fun RiderHomeScreen(
               SearchBarsCard(
                 pickupLocation = uiState.pickupLocation,
                 dropLocation = uiState.dropLocation,
+                intermediateStops = uiState.intermediateStops,
                 language = language,
                 copy = copy,
                 onOpenPickupSearch = { onOpenSearchSheet(SearchFieldTarget.PICKUP) },
                 onOpenDropSearch = { onOpenSearchSheet(SearchFieldTarget.DROP) },
+                onAddStopClick = onAddStopClick,
+                onEditStopClick = onEditStopClick,
+                onRemoveStopClick = onRemoveStopClick,
+                onMoveStopClick = onMoveStopClick,
                 onSwapLocations = onSwapLocations,
                 onClearFilters = onClearFilters,
               )
@@ -425,6 +434,7 @@ fun RiderHomeScreen(
           userGpsLocation = uiState.userGpsLocation,
           pickupLocation = uiState.pickupLocation,
           dropLocation = uiState.dropLocation,
+          intermediateStops = uiState.intermediateStops,
           routeEstimate = uiState.routeEstimate,
           matchedRides = matchedRides,
           language = language,

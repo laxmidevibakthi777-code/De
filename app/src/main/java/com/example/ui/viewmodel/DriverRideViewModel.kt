@@ -59,6 +59,8 @@ data class DriverRideUiState(
   // Post-Ride Creator
   val pickupLocation: PlaceLocation? = null,
   val dropLocation: PlaceLocation? = null,
+  val intermediateStops: List<PlaceLocation> = emptyList(),
+  val activeStopEditIndex: Int? = null,
   val landmarkNote: String = "",
   val routeEstimate: RouteEstimate? = null,
   val isCalculatingRoute: Boolean = false,
@@ -69,6 +71,7 @@ data class DriverRideUiState(
   val gpsErrorType: GpsErrorType? = null,
   val gpsErrorEventId: Int = 0,
   val pricePerSeatInput: String = "",
+  val fareAutoSynced: Boolean = true,
   val departurePreset: DeparturePreset = DeparturePreset.NOW,
   val customDepartureTimestamp: Long? = null,
   val selectedSeats: Int = 4,
@@ -453,14 +456,18 @@ class DriverRideViewModel(
 
   fun openSearch(target: SearchFieldTarget) {
     val state = _uiState.value
+    val stopIndex = if (target == SearchFieldTarget.VIA_STOP) state.activeStopEditIndex else null
     val initialQuery =
       when (target) {
         SearchFieldTarget.PICKUP -> state.pickupLocation?.name.orEmpty()
         SearchFieldTarget.DROP -> state.dropLocation?.name.orEmpty()
+        SearchFieldTarget.VIA_STOP ->
+          stopIndex?.let { state.intermediateStops.getOrNull(it)?.name }.orEmpty()
       }
     _uiState.update {
       it.copy(
         searchTarget = target,
+        activeStopEditIndex = stopIndex,
         searchQuery = initialQuery,
         searchResults = emptyList(),
         isSearchingPlaces = true,
@@ -470,9 +477,63 @@ class DriverRideViewModel(
     triggerDebouncedSearch(initialQuery, immediate = true)
   }
 
+  fun openAddStopSearch() {
+    _uiState.update { it.copy(activeStopEditIndex = null) }
+    openSearch(SearchFieldTarget.VIA_STOP)
+  }
+
+  fun openEditStopSearch(index: Int) {
+    if (index !in _uiState.value.intermediateStops.indices) return
+    _uiState.update { it.copy(activeStopEditIndex = index) }
+    openSearch(SearchFieldTarget.VIA_STOP)
+  }
+
+  fun openEditStopMapPick(index: Int) {
+    if (index !in _uiState.value.intermediateStops.indices) return
+    _uiState.update { it.copy(activeStopEditIndex = index) }
+    enterMapPickMode(SearchFieldTarget.VIA_STOP)
+  }
+
+  fun removeIntermediateStop(index: Int, vehicleType: VehicleType) {
+    _uiState.update { state ->
+      if (index !in state.intermediateStops.indices) return@update state
+      state.copy(
+        intermediateStops = state.intermediateStops.toMutableList().apply { removeAt(index) },
+        activeStopEditIndex = null,
+      )
+    }
+    val updated = _uiState.value
+    if (updated.pickupLocation != null && updated.dropLocation != null) {
+      fetchRoute(updated.pickupLocation, updated.dropLocation, vehicleType, updated.intermediateStops)
+    }
+  }
+
+  fun moveIntermediateStop(fromIndex: Int, toIndex: Int, vehicleType: VehicleType) {
+    _uiState.update { state ->
+      val list = state.intermediateStops
+      if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) {
+        return@update state
+      }
+      val mutable = list.toMutableList()
+      val item = mutable.removeAt(fromIndex)
+      mutable.add(toIndex, item)
+      state.copy(intermediateStops = mutable)
+    }
+    val updated = _uiState.value
+    if (updated.pickupLocation != null && updated.dropLocation != null) {
+      fetchRoute(updated.pickupLocation, updated.dropLocation, vehicleType, updated.intermediateStops)
+    }
+  }
+
   fun closeSearch() {
     searchDebounceJob?.cancel()
-    _uiState.update { it.copy(searchTarget = null, isSearchingPlaces = false) }
+    _uiState.update {
+      it.copy(
+        searchTarget = null,
+        activeStopEditIndex = null,
+        isSearchingPlaces = false,
+      )
+    }
   }
 
   fun onSearchQueryChanged(query: String) {
@@ -557,19 +618,27 @@ class DriverRideViewModel(
   }
 
   fun enterMapPickMode(target: SearchFieldTarget? = null) {
-    val activeTarget = target ?: _uiState.value.searchTarget ?: SearchFieldTarget.PICKUP
     val current = _uiState.value
+    val activeTarget = target ?: current.searchTarget ?: SearchFieldTarget.PICKUP
+    val editIdx = if (activeTarget == SearchFieldTarget.VIA_STOP) current.activeStopEditIndex else null
     val startPoint =
       when (activeTarget) {
         SearchFieldTarget.PICKUP ->
           current.pickupLocation?.let { GeoPointData(it.latitude, it.longitude) } ?: current.userGpsLocation
         SearchFieldTarget.DROP ->
           current.dropLocation?.let { GeoPointData(it.latitude, it.longitude) } ?: current.userGpsLocation
+        SearchFieldTarget.VIA_STOP ->
+          editIdx
+            ?.let { current.intermediateStops.getOrNull(it) }
+            ?.let { GeoPointData(it.latitude, it.longitude) }
+            ?: current.pickupLocation?.let { GeoPointData(it.latitude, it.longitude) }
+            ?: current.userGpsLocation
       }
     _uiState.update {
       it.copy(
         searchTarget = null,
         mapPickTarget = activeTarget,
+        activeStopEditIndex = editIdx,
         mapPickCenter = startPoint,
         mapPickResolvedPlace = null,
         isReverseGeocoding = true,
@@ -618,7 +687,13 @@ class DriverRideViewModel(
 
   fun cancelMapPick() {
     reverseGeocodeJob?.cancel()
-    _uiState.update { it.copy(mapPickTarget = null, isReverseGeocoding = false) }
+    _uiState.update {
+      it.copy(
+        mapPickTarget = null,
+        activeStopEditIndex = null,
+        isReverseGeocoding = false,
+      )
+    }
   }
 
   private fun applyPickedPlace(
@@ -629,33 +704,64 @@ class DriverRideViewModel(
     _uiState.update { state ->
       val nextPickup = if (target == SearchFieldTarget.PICKUP) place else state.pickupLocation
       val nextDrop = if (target == SearchFieldTarget.DROP) place else state.dropLocation
+      val nextStops =
+        if (target == SearchFieldTarget.VIA_STOP) {
+          val editIdx = state.activeStopEditIndex
+          if (editIdx != null && editIdx in state.intermediateStops.indices) {
+            state.intermediateStops.toMutableList().apply { set(editIdx, place) }
+          } else {
+            state.intermediateStops + place
+          }
+        } else {
+          state.intermediateStops
+        }
       state.copy(
         pickupLocation = nextPickup,
         dropLocation = nextDrop,
+        intermediateStops = nextStops,
+        activeStopEditIndex = null,
         validationError = false,
         errorMessage = null,
       )
     }
     val updated = _uiState.value
     if (updated.pickupLocation != null && updated.dropLocation != null) {
-      fetchRoute(updated.pickupLocation, updated.dropLocation, vehicleType)
+      fetchRoute(
+        pickup = updated.pickupLocation,
+        drop = updated.dropLocation,
+        vehicleType = vehicleType,
+        intermediateStops = updated.intermediateStops,
+      )
     }
   }
 
-  fun fetchRoute(pickup: PlaceLocation, drop: PlaceLocation, vehicleType: VehicleType) {
+  fun fetchRoute(
+    pickup: PlaceLocation,
+    drop: PlaceLocation,
+    vehicleType: VehicleType,
+    intermediateStops: List<PlaceLocation> = _uiState.value.intermediateStops,
+  ) {
     routeJob?.cancel()
     routeJob =
       viewModelScope.launch {
         _uiState.update { it.copy(isCalculatingRoute = true) }
-        val estimate = routingService.fetchDrivingRoute(pickup, drop)
-        val suggestedFare = DriverRideUtils.suggestedPerSeatFare(vehicleType, estimate.distanceKm)
+        val estimate = routingService.fetchDrivingRoute(pickup, drop, intermediateStops)
+        val suggestedFare =
+          DriverRideUtils.suggestedPerSeatFare(
+            vehicleType = vehicleType,
+            distanceKm = estimate.distanceKm,
+            stopCount = estimate.stopCount,
+          )
         _uiState.update { state ->
           state.copy(
             routeEstimate = estimate,
             isCalculatingRoute = false,
             pricePerSeatInput =
-              if (state.pricePerSeatInput.isBlank()) suggestedFare.toString()
-              else state.pricePerSeatInput,
+              if (state.pricePerSeatInput.isBlank() || state.fareAutoSynced) {
+                suggestedFare.toString()
+              } else {
+                state.pricePerSeatInput
+              },
           )
         }
       }
@@ -667,19 +773,40 @@ class DriverRideViewModel(
 
   fun onFareInputChanged(raw: String) {
     val digitsOnly = raw.filter { it.isDigit() }.take(5)
-    _uiState.update { it.copy(pricePerSeatInput = digitsOnly, validationError = false) }
+    _uiState.update {
+      it.copy(
+        pricePerSeatInput = digitsOnly,
+        fareAutoSynced = false,
+        validationError = false,
+      )
+    }
   }
 
   fun applyQuickFare(fareRupees: Int) {
     _uiState.update {
-      it.copy(pricePerSeatInput = fareRupees.coerceIn(1, 10_000).toString(), validationError = false)
+      it.copy(
+        pricePerSeatInput = fareRupees.coerceIn(1, 10_000).toString(),
+        fareAutoSynced = false,
+        validationError = false,
+      )
     }
   }
 
   fun applySuggestedFare(vehicleType: VehicleType) {
-    val km = _uiState.value.routeEstimate?.distanceKm ?: return
-    val suggested = DriverRideUtils.suggestedPerSeatFare(vehicleType, km)
-    applyQuickFare(suggested)
+    val estimate = _uiState.value.routeEstimate ?: return
+    val suggested =
+      DriverRideUtils.suggestedPerSeatFare(
+        vehicleType = vehicleType,
+        distanceKm = estimate.distanceKm,
+        stopCount = estimate.stopCount,
+      )
+    _uiState.update {
+      it.copy(
+        pricePerSeatInput = suggested.coerceIn(1, 10_000).toString(),
+        fareAutoSynced = true,
+        validationError = false,
+      )
+    }
   }
 
   fun selectDeparturePreset(preset: DeparturePreset) {
@@ -754,6 +881,7 @@ class DriverRideViewModel(
         departureTimestamp = state.resolvedDepartureTimestamp,
         pricePerSeat = fare,
         totalSeats = state.selectedSeats.coerceIn(1, DriverRideUtils.maxSeatsForVehicle(driverKyc.resolvedVehicleType())),
+        intermediateStops = state.intermediateStops,
       )
 
     viewModelScope.launch {
@@ -795,11 +923,15 @@ class DriverRideViewModel(
             totalSeats = draft.totalSeats,
             availableSeats = draft.totalSeats,
             status = RideLifecycleStatus.ACTIVE.value,
+            intermediateStops = draft.intermediateStops,
           )
         _uiState.update {
           it.copy(
             isPublishing = false,
             activeRide = localDoc,
+            intermediateStops = emptyList(),
+            activeStopEditIndex = null,
+            fareAutoSynced = true,
             toastEventId = it.toastEventId + 1,
             toastType = DriverRideToastType.RIDE_PUBLISHED,
           )
@@ -814,12 +946,15 @@ class DriverRideViewModel(
           _uiState.update {
             it.copy(
               isPublishing = false,
-              activeRide = published,
+              activeRide = published.copy(intermediateStops = draft.intermediateStops),
               pickupLocation = null,
               dropLocation = null,
+              intermediateStops = emptyList(),
+              activeStopEditIndex = null,
               landmarkNote = "",
               routeEstimate = null,
               pricePerSeatInput = "",
+              fareAutoSynced = true,
               departurePreset = DeparturePreset.NOW,
               customDepartureTimestamp = null,
               toastEventId = it.toastEventId + 1,
