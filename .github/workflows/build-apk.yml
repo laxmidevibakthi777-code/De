@@ -74,7 +74,7 @@ jobs:
       - name: Prepare Gradle wrapper & debug keystore
         run: |
           if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
-            gradle wrapper --gradle-version 9.3.1 --no-daemon
+            gradle wrapper --gradle-version 9.9.4 --no-daemon
           fi
           chmod +x gradlew
           if [ -f debug.keystore.base64 ]; then
@@ -89,12 +89,27 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          ./gradlew :app:assembleDebug \
+          set -o pipefail
+          if ! ./gradlew :app:assembleDebug \
             --no-daemon \
-            --stacktrace \
+            --no-configuration-cache \
             --console=plain \
             -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
-            -Dorg.gradle.workers.max=2
+            -Dorg.gradle.workers.max=2 2>&1 | tee gradle-build.log; then
+            echo "### Gradle Build Failure Summary" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            grep -A 40 "FAILURE:" gradle-build.log | tee -a "$GITHUB_STEP_SUMMARY" || tail -n 60 gradle-build.log | tee -a "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Upload Gradle failure log (on error)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-build-log
+          path: gradle-build.log
+          if-no-files-found: ignore
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
@@ -107,7 +122,7 @@ jobs:
         run: |
           ./gradlew :app:testDebugUnitTest \
             --no-daemon \
-            --stacktrace \
+            --no-configuration-cache \
             --console=plain \
             -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
             -Dorg.gradle.workers.max=2
@@ -141,7 +156,7 @@ jobs:
         run: |
           ./gradlew :app:assembleRelease \
             --no-daemon \
-            --stacktrace \
+            --no-configuration-cache \
             --console=plain \
             -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
             -Dorg.gradle.workers.max=2
