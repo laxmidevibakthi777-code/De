@@ -13,6 +13,7 @@ class DesiRideMessagingService : FirebaseMessagingService() {
 
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+  @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
   override fun onNewToken(token: String) {
     super.onNewToken(token)
     serviceScope.launch {

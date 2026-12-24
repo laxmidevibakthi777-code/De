@@ -235,13 +235,12 @@ class SimBindingViewModel(
         var lookupFailed = false
         val currentUi = _uiState.value
         val repo = userRepository
-        val shouldQueryCloud =
+        val shouldCheckCloud =
           !skipCloudRestoreForSession &&
-            repo != null &&
             !currentUi.isRequestingPhoneHint &&
             currentUi.stage != AuthLockStage.STAGE_A_PROFILE_SETUP &&
             checkedCloudForUid != uidKey
-        if (shouldQueryCloud && repo != null) {
+        if (shouldCheckCloud && repo != null) {
           val lookupResult = repo.findAllUserProfilesForCurrentUser()
           lookupFailed = lookupResult.isFailure
           if (!lookupFailed) {

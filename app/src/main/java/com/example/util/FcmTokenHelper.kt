@@ -56,6 +56,7 @@ object FcmTokenHelper {
     if (normalizedPhone.isBlank()) return
     rememberVerifiedPhone(context, normalizedPhone)
     runCatching {
+      @Suppress("DEPRECATION")
       val token = FirebaseMessaging.getInstance().token.await()
       if (token.isNotBlank()) {
         authRepository.saveFcmToken(normalizedPhone, token)
