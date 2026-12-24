@@ -46,10 +46,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.model.AppLanguage
 import com.example.data.remote.FirestoreProvider
 import com.example.data.repository.DriverKycRepository
 import com.example.ui.auth.AuthLockStage
 import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.FirebaseConfigMissingScreen
 import com.example.ui.auth.SimBindingScreen
 import com.example.ui.auth.SimBindingViewModel
 import com.example.ui.auth.UnlockScreen
@@ -93,30 +95,46 @@ import kotlinx.coroutines.tasks.await
 class MainActivity : FragmentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    AppCheckInitializer.initializeSafely(applicationContext)
-    FirestoreProvider.getDatabase(applicationContext)
+    val isFirebaseReady = FirestoreProvider.isFirebaseInitialized(applicationContext)
+    if (isFirebaseReady) {
+      AppCheckInitializer.initializeSafely(applicationContext)
+      FirestoreProvider.getDatabase(applicationContext)
+    }
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(PrimaryGreen.toArgb()),
     )
     setContent {
-      val mainViewModel: MainViewModel = viewModel(factory = MainViewModel.factory(applicationContext))
-      val mainUiState by mainViewModel.uiState.collectAsStateWithLifecycle()
-      val isDark = mainUiState.isDarkTheme
-      LaunchedEffect(isDark) {
-        enableEdgeToEdge(
-          statusBarStyle =
-            if (isDark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-            else SystemBarStyle.dark(PrimaryGreen.toArgb()),
-          navigationBarStyle =
-            if (isDark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-            else SystemBarStyle.light(
-              android.graphics.Color.TRANSPARENT,
-              android.graphics.Color.TRANSPARENT,
-            ),
-        )
-      }
-      DesiRideTheme(darkTheme = isDark) {
-        DesiRideRoot()
+      if (!isFirebaseReady) {
+        var language by remember { mutableStateOf(AppLanguage.HINDI) }
+        DesiRideTheme(darkTheme = false) {
+          FirebaseConfigMissingScreen(
+            language = language,
+            onToggleLanguage = {
+              language =
+                if (language == AppLanguage.HINDI) AppLanguage.ENGLISH else AppLanguage.HINDI
+            },
+          )
+        }
+      } else {
+        val mainViewModel: MainViewModel = viewModel(factory = MainViewModel.factory(applicationContext))
+        val mainUiState by mainViewModel.uiState.collectAsStateWithLifecycle()
+        val isDark = mainUiState.isDarkTheme
+        LaunchedEffect(isDark) {
+          enableEdgeToEdge(
+            statusBarStyle =
+              if (isDark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+              else SystemBarStyle.dark(PrimaryGreen.toArgb()),
+            navigationBarStyle =
+              if (isDark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+              else SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+              ),
+          )
+        }
+        DesiRideTheme(darkTheme = isDark) {
+          DesiRideRoot()
+        }
       }
     }
   }

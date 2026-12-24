@@ -99,7 +99,11 @@ jobs:
             fi
           fi
           if [ ! -f app/google-services.json ]; then
-            echo "Note: app/google-services.json was not found in the repository. Add GitHub Secret GOOGLE_SERVICES_JSON so Firebase Auth and Firestore work in the built APK." >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "### ACTION REQUIRED: Missing \`GOOGLE_SERVICES_JSON\` Secret"
+              echo "This APK was built without \`app/google-services.json\`. It will **not crash** on launch, and will display the Firebase setup notice screen until you add the \`GOOGLE_SERVICES_JSON\` repository secret (Settings -> Secrets and variables -> Actions) and re-run this workflow."
+              echo ""
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Build Debug APK
@@ -153,6 +157,11 @@ jobs:
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Release APK Skipped (Play Protect Tip)"
+              echo "Add \`ANDROID_KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\` (for alias \`upload\`) to GitHub Repository Secrets to generate a signed \`desiride-release-apk\` artifact. Also register your release keystore SHA-1 in Firebase Console for \`com.desiride\` and refresh \`GOOGLE_SERVICES_JSON\`."
+              echo ""
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Decode Release Keystore (if configured)

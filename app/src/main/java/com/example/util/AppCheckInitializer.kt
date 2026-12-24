@@ -6,7 +6,6 @@ import com.google.firebase.Firebase
 import com.google.firebase.appcheck.AppCheckProviderFactory
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.appCheck
-import com.google.firebase.initialize
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -24,9 +23,14 @@ object AppCheckInitializer {
   fun initializeSafely(context: Context, recaptchaSiteKey: String = "") {
     if (!initialized.compareAndSet(false, true)) return
     if (android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) return
+    val appContext = context.applicationContext
+    val hasFirebase =
+      com.google.firebase.FirebaseApp.getApps(appContext).isNotEmpty() ||
+        runCatching { com.google.firebase.FirebaseApp.initializeApp(appContext) != null }
+          .getOrDefault(false)
+    if (!hasFirebase) return
 
     runCatching {
-      Firebase.initialize(context.applicationContext)
       val appCheck: FirebaseAppCheck = Firebase.appCheck
       if (BuildConfig.DEBUG) {
         val factory = loadSingletonFactory(

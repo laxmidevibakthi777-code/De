@@ -439,6 +439,12 @@ interface LocalizedCopy {
       "Boarding PIN: $pin — Share with Driver"
     }
 
+  val firebaseMissingTitle: String
+  val firebaseMissingBody: String
+  val firebaseMissingActionTitle: String
+  val firebaseMissingActionBody: String
+  val firebaseMissingPackageLabel: String
+
   fun whatsappShareMessage(
     driverName: String,
     vehicleNumber: String,
@@ -833,6 +839,13 @@ private object HindiCopy : LocalizedCopy {
   override val driverStatBookedLabel = "बुक सीटें"
   override val driverStatFareLabel = "किराया"
   override val driverStatOnboardLabel = "सवार"
+  override val firebaseMissingTitle = "Firebase कॉन्फ़िगरेशन अधूरा है"
+  override val firebaseMissingBody =
+    "इस APK में Firebase सेटअप फ़ाइल (google-services.json) शामिल नहीं है, इसलिए लॉगिन और लाइव राइड सेवा अभी चालू नहीं हो सकी।"
+  override val firebaseMissingActionTitle = "ठीक कैसे करें?"
+  override val firebaseMissingActionBody =
+    "GitHub Repository Secrets में GOOGLE_SERVICES_JSON जोड़ें (या app/google-services.json के साथ ऐप दोबारा बिल्ड करें) और नया APK इंस्टॉल करें।"
+  override val firebaseMissingPackageLabel = "पैकेज ID"
 }
 
 private object EnglishCopy : LocalizedCopy {
@@ -1208,6 +1221,13 @@ private object EnglishCopy : LocalizedCopy {
   override val driverStatBookedLabel = "Booked"
   override val driverStatFareLabel = "Fare"
   override val driverStatOnboardLabel = "Onboard"
+  override val firebaseMissingTitle = "Firebase configuration missing"
+  override val firebaseMissingBody =
+    "This APK was built without Firebase configuration (google-services.json), so sign-in and live ride sync cannot start yet."
+  override val firebaseMissingActionTitle = "How to fix"
+  override val firebaseMissingActionBody =
+    "Add GOOGLE_SERVICES_JSON to your GitHub Repository Secrets (or bundle app/google-services.json), trigger a new build, and install the updated APK."
+  override val firebaseMissingPackageLabel = "Package ID"
 }
 
 fun localizedCopy(language: AppLanguage): LocalizedCopy =
