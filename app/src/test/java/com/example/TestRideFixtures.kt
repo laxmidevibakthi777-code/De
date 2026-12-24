@@ -1,0 +1,108 @@
+package com.example
+
+import com.example.data.model.RidePost
+import com.example.data.model.VehicleType
+import com.example.data.remote.PanIndiaPlacesDirectory
+
+/**
+ * Test-only ride fixtures kept strictly in src/test so zero fake riders or drivers
+ * are ever bundled into the production Android app.
+ */
+internal object TestRideFixtures {
+  fun rides(): List<RidePost> =
+    listOf(
+      RidePost(
+        id = "ride_mdbn_01",
+        driverName = "Test Driver 1",
+        driverNameHindi = "टेस्ट ड्राइवर 1",
+        driverVillage = "Rahika, Madhubani",
+        driverVillageHindi = "रहिका, मधुबनी",
+        isVerified = true,
+        vehicleType = VehicleType.E_RICKSHAW,
+        vehicleNumber = "BR-32 ER 4108",
+        pickupLocation = PanIndiaPlacesDirectory.madhubaniRailwayStation,
+        dropLocation = PanIndiaPlacesDirectory.benipatti,
+        intermediateStops = listOf(PanIndiaPlacesDirectory.rahika),
+        departureTime = "08:30 AM",
+        departureTimeHindi = "सुबह 08:30",
+        pricePerSeat = 40,
+        totalSeats = 4,
+        availableSeats = 2,
+        driverPhone = "+919835012345",
+      ),
+      RidePost(
+        id = "ride_mdbn_02",
+        driverName = "Test Driver 2",
+        driverNameHindi = "टेस्ट ड्राइवर 2",
+        driverVillage = "Pandaul, Madhubani",
+        driverVillageHindi = "पंडौल, मधुबनी",
+        isVerified = true,
+        vehicleType = VehicleType.BOLERO,
+        vehicleNumber = "BR-32 PA 7721",
+        pickupLocation = PanIndiaPlacesDirectory.townHallChowk,
+        dropLocation = PanIndiaPlacesDirectory.jhanjharpur,
+        intermediateStops = listOf(PanIndiaPlacesDirectory.pandaul),
+        departureTime = "09:15 AM",
+        departureTimeHindi = "सुबह 09:15",
+        pricePerSeat = 70,
+        totalSeats = 7,
+        availableSeats = 3,
+        driverPhone = "+919431054321",
+      ),
+      RidePost(
+        id = "ride_mdbn_03",
+        driverName = "Test Driver 3",
+        driverNameHindi = "टेस्ट ड्राइवर 3",
+        driverVillage = "Sakri, Madhubani",
+        driverVillageHindi = "सकरी, मधुबनी",
+        isVerified = true,
+        vehicleType = VehicleType.AUTO,
+        vehicleNumber = "BR-32 AP 2894",
+        pickupLocation = PanIndiaPlacesDirectory.sakri,
+        dropLocation = PanIndiaPlacesDirectory.rajnagar,
+        departureTime = "10:00 AM",
+        departureTimeHindi = "सुबह 10:00",
+        pricePerSeat = 50,
+        totalSeats = 3,
+        availableSeats = 1,
+        driverPhone = "+919934098765",
+      ),
+      RidePost(
+        id = "ride_mdbn_04",
+        driverName = "Test Driver 4",
+        driverNameHindi = "टेस्ट ड्राइवर 4",
+        driverVillage = "Jainagar, Madhubani",
+        driverVillageHindi = "जयनगर, मधुबनी",
+        isVerified = false,
+        vehicleType = VehicleType.BIKE,
+        vehicleNumber = "BR-32 BK 6053",
+        pickupLocation = PanIndiaPlacesDirectory.pandaul,
+        dropLocation = PanIndiaPlacesDirectory.jainagar,
+        departureTime = "11:00 AM",
+        departureTimeHindi = "सुबह 11:00",
+        pricePerSeat = 60,
+        totalSeats = 1,
+        availableSeats = 1,
+        driverPhone = "+919771011223",
+      ),
+      RidePost(
+        id = "ride_del_01",
+        driverName = "Test Driver 5",
+        driverNameHindi = "टेस्ट ड्राइवर 5",
+        driverVillage = "Mayur Vihar, Delhi",
+        driverVillageHindi = "मयूर विहार, दिल्ली",
+        isVerified = true,
+        vehicleType = VehicleType.BOLERO,
+        vehicleNumber = "DL-01 AB 4321",
+        pickupLocation = PanIndiaPlacesDirectory.connaughtPlaceDelhi,
+        dropLocation = PanIndiaPlacesDirectory.noidaSector62,
+        intermediateStops = listOf(PanIndiaPlacesDirectory.anandViharDelhi),
+        departureTime = "08:50 AM",
+        departureTimeHindi = "सुबह 08:50",
+        pricePerSeat = 65,
+        totalSeats = 6,
+        availableSeats = 4,
+        driverPhone = "+919810223344",
+      ),
+    )
+}

@@ -1,0 +1,1100 @@
+package com.example.ui.viewmodel
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.local.DataStoreNotificationPreferencesStore
+import com.example.data.local.NotificationPreferencesStore
+import com.example.data.local.NotificationPrefs
+import com.example.data.local.RecentRoute
+import com.example.data.model.AppLanguage
+import com.example.data.model.GeoPointData
+import com.example.data.model.PlaceLocation
+import com.example.data.model.RideDoc
+import com.example.data.model.RidePost
+import com.example.data.model.RouteEstimate
+import com.example.data.model.SearchFieldTarget
+import com.example.data.model.UserBookingDoc
+import com.example.data.model.VehicleType
+import com.example.data.remote.GeocodingGateway
+import com.example.data.remote.GeocodingService
+import com.example.data.remote.OsrmRoutingService
+import com.example.data.remote.RoutingGateway
+import com.example.data.repository.RideGateway
+import com.example.data.repository.RideSoldOutException
+import com.example.domain.MatchedRide
+import com.example.domain.RideMatcherAlgorithm
+import com.example.ui.state.localizedCopy
+import com.example.util.LocationFetchResult
+import com.example.util.LocationHelper
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class MainTab {
+  RIDER,
+  DRIVER,
+  BOOKINGS,
+}
+
+enum class GpsErrorType {
+  PERMISSION_DENIED,
+  GPS_DISABLED,
+  UNAVAILABLE,
+}
+
+data class DesiRideUiState(
+  val selectedLanguage: AppLanguage = AppLanguage.HINDI,
+  val activeTab: MainTab = MainTab.RIDER,
+  val userGpsLocation: GeoPointData = LocationHelper.DEFAULT_MADHUBANI_CENTER,
+  val userGpsAccuracyMeters: Float? = null,
+  val hasRealGpsFix: Boolean = false,
+  val isFetchingGps: Boolean = false,
+  val gpsErrorType: GpsErrorType? = null,
+  val gpsErrorEventId: Int = 0,
+  val detectedCityDistrict: String = "",
+  val hasLocationPermission: Boolean = false,
+  val mapRecenterEventId: Int = 0,
+  val pickupLocation: PlaceLocation? = null,
+  val dropLocation: PlaceLocation? = null,
+  val vehicleTypeFilter: VehicleType? = null,
+  val routeEstimate: RouteEstimate? = null,
+  val isLoadingRoute: Boolean = false,
+  // Pick-on-map mode
+  val mapPickTarget: SearchFieldTarget? = null,
+  val mapPickerCenter: GeoPointData = LocationHelper.DEFAULT_MADHUBANI_CENTER,
+  val mapPickerResolvedPlace: PlaceLocation? = null,
+  val isReverseGeocoding: Boolean = false,
+  // Full-screen autocomplete search sheet
+  val searchSheetTarget: SearchFieldTarget? = null,
+  val searchQuery: String = "",
+  val searchResults: List<PlaceLocation> = emptyList(),
+  val isSearchingPlaces: Boolean = false,
+  // Live rides & atomic bookings
+  val allRides: List<RidePost> = emptyList(),
+  val isLoadingLiveRides: Boolean = false,
+  val liveRidesError: String? = null,
+  val selectedRideId: String? = null,
+  val selectedRidePolyline: List<GeoPointData> = emptyList(),
+  val bookedSeatsByRideId: Map<String, Int> = emptyMap(),
+  val bookingDialogRide: RidePost? = null,
+  val isBookingInProgress: Boolean = false,
+  val bookingSoldOutError: String? = null,
+  val myBookings: List<UserBookingDoc> = emptyList(),
+  val trackedRidesById: Map<String, RideDoc> = emptyMap(),
+  val isLoadingBookings: Boolean = false,
+  val bookingsError: String? = null,
+  val cancellingBookingId: String? = null,
+  val savedPlaces: List<PlaceLocation> = defaultSavedPlaces(),
+  val recentRoutes: List<RecentRoute> = emptyList(),
+  val isDarkTheme: Boolean = false,
+  val notificationPrefs: NotificationPrefs = NotificationPrefs(),
+  val driverUpiId: String? = null,
+  val emergencyContacts: List<String> = listOf("112"),
+) {
+  val routeMatchedRides: List<MatchedRide>
+    get() =
+      RideMatcherAlgorithm.matchAndRankRides(
+        rides = allRides,
+        pickupFilter = pickupLocation,
+        dropFilter = dropLocation,
+        userReferencePoint = userGpsLocation,
+        vehicleTypeFilter = null,
+      )
+
+  val matchedRides: List<MatchedRide>
+    get() =
+      if (vehicleTypeFilter == null) {
+        routeMatchedRides
+      } else {
+        routeMatchedRides.filter { it.ride.vehicleType == vehicleTypeFilter }
+      }
+
+  val vehicleCounts: Map<VehicleType, Int>
+    get() = VehicleType.entries.associateWith { type ->
+      routeMatchedRides.count { it.ride.vehicleType == type }
+    }
+
+  val totalSessionBookedSeats: Int
+    get() = bookedSeatsByRideId.values.sum()
+}
+
+class MainViewModel(
+  private val geocodingGateway: GeocodingGateway = GeocodingService,
+  private val routingGateway: RoutingGateway = OsrmRoutingService,
+  private val rideGateway: RideGateway? = null,
+  private val notificationPreferencesStore: NotificationPreferencesStore? = null,
+  private val searchDebounceMs: Long = 400L,
+  private val locationFetcher: suspend (Context) -> LocationFetchResult = {
+    LocationHelper.fetchCurrentLocationResult(it)
+  },
+) : ViewModel() {
+
+  private val _uiState =
+    MutableStateFlow(
+      DesiRideUiState(
+        selectedLanguage = AppLanguage.HINDI,
+        activeTab = MainTab.RIDER,
+        allRides = emptyList(),
+        searchResults =
+          GeocodingService.localPopularHubsNear(
+            LocationHelper.DEFAULT_MADHUBANI_CENTER.latitude,
+            LocationHelper.DEFAULT_MADHUBANI_CENTER.longitude,
+          ).take(8),
+      )
+    )
+  val uiState: StateFlow<DesiRideUiState> = _uiState.asStateFlow()
+
+  init {
+    notificationPreferencesStore?.let { store ->
+      viewModelScope.launch {
+        store.prefsFlow.collect { prefs ->
+          _uiState.update {
+            it.copy(
+              notificationPrefs = prefs,
+              driverUpiId = prefs.driverUpiId,
+              isDarkTheme = prefs.isDarkTheme,
+              emergencyContacts = prefs.emergencyContacts,
+              savedPlaces = prefs.savedPlaces ?: it.savedPlaces,
+              recentRoutes = prefs.recentRoutes,
+            )
+          }
+        }
+      }
+    }
+  }
+
+  private var searchJob: Job? = null
+  private var routeJob: Job? = null
+  private var reverseGeocodeJob: Job? = null
+  private var liveRidesJob: Job? = null
+  private var myBookingsJob: Job? = null
+  private val rideTrackingJobs = mutableMapOf<String, Job>()
+  private var lastQueriedCenter: GeoPointData? = null
+  private var lastBookingsKey: String? = null
+
+  fun toggleLanguage() {
+    _uiState.update { state ->
+      val nextLanguage =
+        if (state.selectedLanguage == AppLanguage.HINDI) AppLanguage.ENGLISH
+        else AppLanguage.HINDI
+      state.copy(selectedLanguage = nextLanguage)
+    }
+  }
+
+  fun selectLanguage(language: AppLanguage) {
+    _uiState.update { it.copy(selectedLanguage = language) }
+  }
+
+  fun selectTab(tab: MainTab) {
+    _uiState.update { it.copy(activeTab = tab) }
+  }
+
+  fun refreshGpsLocation(
+    context: Context,
+    recenterMap: Boolean = true,
+    showErrorOnFailure: Boolean = false,
+  ) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isFetchingGps = true) }
+      when (val result = locationFetcher(context)) {
+        is LocationFetchResult.Success -> {
+          val point = result.point
+          _uiState.update { state ->
+            state.copy(
+              userGpsLocation = point,
+              userGpsAccuracyMeters = result.accuracyMeters,
+              hasRealGpsFix = true,
+              hasLocationPermission = true,
+              isFetchingGps = false,
+              gpsErrorType = null,
+              mapRecenterEventId =
+                if (recenterMap) state.mapRecenterEventId + 1 else state.mapRecenterEventId,
+            )
+          }
+          val resolved = geocodingGateway.reverseGeocode(point.latitude, point.longitude)
+          _uiState.update { it.copy(detectedCityDistrict = resolved.cityDistrictBadge()) }
+          if (_uiState.value.pickupLocation == null) {
+            startObservingLiveRides(point.latitude, point.longitude)
+          }
+        }
+
+        LocationFetchResult.PermissionDenied -> {
+          _uiState.update { state ->
+            state.copy(
+              hasLocationPermission = false,
+              isFetchingGps = false,
+              gpsErrorType = if (showErrorOnFailure) GpsErrorType.PERMISSION_DENIED else state.gpsErrorType,
+              gpsErrorEventId =
+                if (showErrorOnFailure) state.gpsErrorEventId + 1 else state.gpsErrorEventId,
+            )
+          }
+        }
+
+        LocationFetchResult.GpsDisabled -> {
+          _uiState.update { state ->
+            state.copy(
+              hasLocationPermission = true,
+              isFetchingGps = false,
+              gpsErrorType = if (showErrorOnFailure) GpsErrorType.GPS_DISABLED else state.gpsErrorType,
+              gpsErrorEventId =
+                if (showErrorOnFailure) state.gpsErrorEventId + 1 else state.gpsErrorEventId,
+            )
+          }
+        }
+
+        LocationFetchResult.Unavailable -> {
+          _uiState.update { state ->
+            state.copy(
+              hasLocationPermission = true,
+              isFetchingGps = false,
+              gpsErrorType = if (showErrorOnFailure) GpsErrorType.UNAVAILABLE else state.gpsErrorType,
+              gpsErrorEventId =
+                if (showErrorOnFailure) state.gpsErrorEventId + 1 else state.gpsErrorEventId,
+            )
+          }
+        }
+      }
+    }
+  }
+
+  fun clearGpsError() {
+    _uiState.update { it.copy(gpsErrorType = null) }
+  }
+
+  fun startObservingLiveRides(
+    centerLat: Double,
+    centerLng: Double,
+    forceRestart: Boolean = false,
+  ) {
+    val gateway = rideGateway ?: return
+    val prev = lastQueriedCenter
+    if (
+      !forceRestart &&
+        prev != null &&
+        RideMatcherAlgorithm.haversineKm(prev.latitude, prev.longitude, centerLat, centerLng) < 2.0
+    ) {
+      return
+    }
+    lastQueriedCenter = GeoPointData(centerLat, centerLng)
+    liveRidesJob?.cancel()
+    _uiState.update { it.copy(isLoadingLiveRides = true, liveRidesError = null) }
+
+    liveRidesJob =
+      viewModelScope.launch {
+        gateway
+          .observeNearbyActiveRides(centerLat, centerLng)
+          .catch { error ->
+            val fsError =
+              generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+            _uiState.update {
+              it.copy(
+                isLoadingLiveRides = false,
+                liveRidesError = (fsError ?: error).localizedMessage ?: "offline",
+              )
+            }
+          }
+          .collect { rides ->
+            _uiState.update { state ->
+              val keepSelected = rides.firstOrNull { it.id == state.selectedRideId }
+              state.copy(
+                allRides = rides,
+                isLoadingLiveRides = false,
+                liveRidesError = null,
+                selectedRideId = keepSelected?.id,
+                selectedRidePolyline =
+                  keepSelected?.routePolylinePoints.orEmpty(),
+              )
+            }
+          }
+      }
+  }
+
+  fun startObservingMyBookings(
+    riderPhone: String,
+    riderUserId: String,
+    forceRestart: Boolean = false,
+  ) {
+    val gateway = rideGateway ?: return
+    val cleanPhone = riderPhone.trim()
+    val cleanUid = riderUserId.trim()
+    if (cleanPhone.isBlank() || cleanUid.isBlank()) return
+    val key = "$cleanPhone|$cleanUid"
+    if (!forceRestart && lastBookingsKey == key && myBookingsJob?.isActive == true) {
+      return
+    }
+    lastBookingsKey = key
+    myBookingsJob?.cancel()
+    _uiState.update { it.copy(isLoadingBookings = true, bookingsError = null) }
+
+    myBookingsJob =
+      viewModelScope.launch {
+        gateway
+          .observeMyBookings(cleanPhone, cleanUid)
+          .catch { error ->
+            val fsError =
+              generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+            _uiState.update {
+              it.copy(
+                isLoadingBookings = false,
+                bookingsError = (fsError ?: error).localizedMessage ?: "offline",
+              )
+            }
+          }
+          .collect { bookings ->
+            val activeSeatCounts = computeActiveBookedSeats(bookings)
+            _uiState.update {
+              it.copy(
+                myBookings = bookings,
+                bookedSeatsByRideId = activeSeatCounts,
+                isLoadingBookings = false,
+                bookingsError = null,
+              )
+            }
+            syncRideTrackingListeners(bookings)
+          }
+      }
+  }
+
+  private fun syncRideTrackingListeners(bookings: List<UserBookingDoc>) {
+    val gateway = rideGateway ?: return
+    val activeRideIds =
+      bookings
+        .filter {
+          it.status == "confirmed" || it.status == "accepted" || it.status == "onboard"
+        }
+        .map { it.rideId.trim() }
+        .filter { it.isNotBlank() }
+        .distinct()
+        .take(5)
+        .toSet()
+
+    val toRemove = rideTrackingJobs.keys.filter { it !in activeRideIds }
+    if (toRemove.isNotEmpty()) {
+      toRemove.forEach { rideId ->
+        rideTrackingJobs.remove(rideId)?.cancel()
+      }
+      _uiState.update { state ->
+        state.copy(trackedRidesById = state.trackedRidesById.filterKeys { it in activeRideIds })
+      }
+    }
+
+    activeRideIds.forEach { rideId ->
+      if (rideTrackingJobs[rideId]?.isActive == true) return@forEach
+      rideTrackingJobs[rideId] =
+        viewModelScope.launch {
+          gateway
+            .observeRideById(rideId)
+            .catch { error ->
+              val fsError =
+                generateSequence(error) { it.cause }
+                  .filterIsInstance<FirebaseFirestoreException>()
+                  .firstOrNull()
+              if (fsError == null && error is CancellationException) throw error
+              // Avoid crashing the rider screen if a ride finishes/becomes unreadable mid-stream
+            }
+            .collect { rideDoc ->
+              _uiState.update { state ->
+                val nextMap =
+                  if (rideDoc == null) state.trackedRidesById - rideId
+                  else state.trackedRidesById + (rideId to rideDoc)
+                state.copy(trackedRidesById = nextMap)
+              }
+            }
+        }
+    }
+  }
+
+  fun selectRideCard(ride: RidePost) {
+    _uiState.update { state ->
+      if (state.selectedRideId == ride.id) {
+        state.copy(selectedRideId = null, selectedRidePolyline = emptyList())
+      } else {
+        val polyline =
+          if (ride.routePolylinePoints.size >= 2) {
+            ride.routePolylinePoints
+          } else {
+            listOf(
+              GeoPointData(ride.pickupLocation.latitude, ride.pickupLocation.longitude),
+              GeoPointData(ride.dropLocation.latitude, ride.dropLocation.longitude),
+            )
+          }
+        state.copy(selectedRideId = ride.id, selectedRidePolyline = polyline)
+      }
+    }
+  }
+
+  fun clearSelectedRidePreview() {
+    _uiState.update { it.copy(selectedRideId = null, selectedRidePolyline = emptyList()) }
+  }
+
+  fun requestMapRecenter(context: Context) {
+    refreshGpsLocation(context, recenterMap = true, showErrorOnFailure = true)
+  }
+
+  fun openSearchSheet(target: SearchFieldTarget) {
+    val gps = _uiState.value.userGpsLocation
+    val initialQuery =
+      when (target) {
+        SearchFieldTarget.PICKUP -> _uiState.value.pickupLocation?.name.orEmpty()
+        SearchFieldTarget.DROP -> _uiState.value.dropLocation?.name.orEmpty()
+      }
+    _uiState.update {
+      it.copy(
+        searchSheetTarget = target,
+        searchQuery = initialQuery,
+        isSearchingPlaces = false,
+        searchResults = GeocodingService.localPopularHubsNear(gps.latitude, gps.longitude).take(8),
+      )
+    }
+    if (initialQuery.length >= 2) {
+      onSearchQueryChanged(initialQuery)
+    }
+  }
+
+  fun closeSearchSheet() {
+    searchJob?.cancel()
+    _uiState.update { it.copy(searchSheetTarget = null, isSearchingPlaces = false) }
+  }
+
+  fun onSearchQueryChanged(rawQuery: String) {
+    _uiState.update { it.copy(searchQuery = rawQuery) }
+    searchJob?.cancel()
+
+    val trimmed = rawQuery.trim()
+    val gps = _uiState.value.userGpsLocation
+    if (trimmed.length < 2) {
+      _uiState.update {
+        it.copy(
+          isSearchingPlaces = false,
+          searchResults = GeocodingService.localPopularHubsNear(gps.latitude, gps.longitude).take(8),
+        )
+      }
+      return
+    }
+
+    searchJob =
+      viewModelScope.launch {
+        _uiState.update { it.copy(isSearchingPlaces = true) }
+        delay(searchDebounceMs)
+        val results =
+          geocodingGateway.searchIndiaPlaces(
+            query = trimmed,
+            biasLat = gps.latitude,
+            biasLon = gps.longitude,
+          )
+        _uiState.update {
+          it.copy(
+            isSearchingPlaces = false,
+            searchResults = results,
+          )
+        }
+      }
+  }
+
+  fun selectSearchPlace(place: PlaceLocation) {
+    val target = _uiState.value.searchSheetTarget ?: return
+    setPlaceForTarget(target, place)
+    _uiState.update { it.copy(searchSheetTarget = null, isSearchingPlaces = false) }
+  }
+
+  fun useCurrentGpsForActiveSearch(context: Context) {
+    val target = _uiState.value.searchSheetTarget ?: return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isSearchingPlaces = true, isFetchingGps = true) }
+      when (val result = locationFetcher(context)) {
+        is LocationFetchResult.Success -> {
+          val point = result.point
+          val resolved =
+            geocodingGateway.reverseGeocode(point.latitude, point.longitude).copy(isCurrentGps = true)
+          _uiState.update { state ->
+            state.copy(
+              userGpsLocation = point,
+              userGpsAccuracyMeters = result.accuracyMeters,
+              hasRealGpsFix = true,
+              hasLocationPermission = true,
+              isFetchingGps = false,
+              gpsErrorType = null,
+              detectedCityDistrict = resolved.cityDistrictBadge(),
+              mapRecenterEventId = state.mapRecenterEventId + 1,
+              searchSheetTarget = null,
+              isSearchingPlaces = false,
+            )
+          }
+          setPlaceForTarget(target, resolved)
+        }
+
+        LocationFetchResult.PermissionDenied -> {
+          _uiState.update { state ->
+            state.copy(
+              hasLocationPermission = false,
+              isFetchingGps = false,
+              isSearchingPlaces = false,
+              gpsErrorType = GpsErrorType.PERMISSION_DENIED,
+              gpsErrorEventId = state.gpsErrorEventId + 1,
+            )
+          }
+        }
+
+        LocationFetchResult.GpsDisabled -> {
+          _uiState.update { state ->
+            state.copy(
+              hasLocationPermission = true,
+              isFetchingGps = false,
+              isSearchingPlaces = false,
+              gpsErrorType = GpsErrorType.GPS_DISABLED,
+              gpsErrorEventId = state.gpsErrorEventId + 1,
+            )
+          }
+        }
+
+        LocationFetchResult.Unavailable -> {
+          _uiState.update { state ->
+            state.copy(
+              hasLocationPermission = true,
+              isFetchingGps = false,
+              isSearchingPlaces = false,
+              gpsErrorType = GpsErrorType.UNAVAILABLE,
+              gpsErrorEventId = state.gpsErrorEventId + 1,
+            )
+          }
+        }
+      }
+    }
+  }
+
+  fun setPickupLocation(place: PlaceLocation?) {
+    setPlaceForTarget(SearchFieldTarget.PICKUP, place)
+  }
+
+  fun setDropLocation(place: PlaceLocation?) {
+    setPlaceForTarget(SearchFieldTarget.DROP, place)
+  }
+
+  private fun setPlaceForTarget(target: SearchFieldTarget, place: PlaceLocation?) {
+    _uiState.update { state ->
+      when (target) {
+        SearchFieldTarget.PICKUP -> state.copy(pickupLocation = place)
+        SearchFieldTarget.DROP -> state.copy(dropLocation = place)
+      }
+    }
+    recomputeRouteIfReady()
+    val current = _uiState.value
+    val from = current.pickupLocation
+    val to = current.dropLocation
+    if (from != null && to != null && !from.name.equals(to.name, ignoreCase = true)) {
+      recordRecentRoute(from, to)
+    }
+    if (target == SearchFieldTarget.PICKUP && place != null) {
+      startObservingLiveRides(place.latitude, place.longitude)
+    }
+  }
+
+  fun applyRecentRoute(route: RecentRoute) {
+    _uiState.update { state ->
+      state.copy(
+        pickupLocation = route.from,
+        dropLocation = route.to,
+      )
+    }
+    recomputeRouteIfReady()
+    recordRecentRoute(route.from, route.to)
+    startObservingLiveRides(route.from.latitude, route.from.longitude)
+  }
+
+  private fun recordRecentRoute(from: PlaceLocation, to: PlaceLocation) {
+    val entry = RecentRoute(from = from, to = to, lastUsedAt = System.currentTimeMillis())
+    var nextRoutes: List<RecentRoute> = emptyList()
+    _uiState.update { state ->
+      nextRoutes =
+        (listOf(entry) + state.recentRoutes.filterNot { it.routeKey == entry.routeKey })
+          .take(DataStoreNotificationPreferencesStore.MAX_RECENT_ROUTES)
+      state.copy(recentRoutes = nextRoutes)
+    }
+    notificationPreferencesStore?.let { store ->
+      viewModelScope.launch { store.setRecentRoutes(nextRoutes) }
+    }
+  }
+
+  fun swapLocations() {
+    _uiState.update { state ->
+      state.copy(pickupLocation = state.dropLocation, dropLocation = state.pickupLocation)
+    }
+    recomputeRouteIfReady()
+    val newPickup = _uiState.value.pickupLocation
+    val center =
+      newPickup?.let { GeoPointData(it.latitude, it.longitude) } ?: _uiState.value.userGpsLocation
+    startObservingLiveRides(center.latitude, center.longitude)
+  }
+
+  fun selectVehicleFilter(type: VehicleType?) {
+    _uiState.update { state ->
+      val next = if (state.vehicleTypeFilter == type) null else type
+      state.copy(vehicleTypeFilter = next)
+    }
+  }
+
+  fun clearFilters() {
+    routeJob?.cancel()
+    val gps = _uiState.value.userGpsLocation
+    _uiState.update {
+      it.copy(
+        pickupLocation = null,
+        dropLocation = null,
+        vehicleTypeFilter = null,
+        routeEstimate = null,
+        isLoadingRoute = false,
+        selectedRideId = null,
+        selectedRidePolyline = emptyList(),
+      )
+    }
+    startObservingLiveRides(gps.latitude, gps.longitude)
+  }
+
+  // --- Pick on Map Mode ---
+
+  fun enterMapPickMode(target: SearchFieldTarget? = null) {
+    val activeTarget =
+      target
+        ?: _uiState.value.searchSheetTarget
+        ?: if (_uiState.value.pickupLocation == null) SearchFieldTarget.PICKUP else SearchFieldTarget.DROP
+
+    val seedPoint =
+      when (activeTarget) {
+        SearchFieldTarget.PICKUP ->
+          _uiState.value.pickupLocation?.let { GeoPointData(it.latitude, it.longitude) }
+            ?: _uiState.value.userGpsLocation
+        SearchFieldTarget.DROP ->
+          _uiState.value.dropLocation?.let { GeoPointData(it.latitude, it.longitude) }
+            ?: _uiState.value.userGpsLocation
+      }
+
+    _uiState.update {
+      it.copy(
+        searchSheetTarget = null,
+        mapPickTarget = activeTarget,
+        mapPickerCenter = seedPoint,
+        mapPickerResolvedPlace = null,
+      )
+    }
+    onMapCenterChanged(seedPoint.latitude, seedPoint.longitude)
+  }
+
+  fun cancelMapPickMode() {
+    reverseGeocodeJob?.cancel()
+    _uiState.update {
+      it.copy(
+        mapPickTarget = null,
+        mapPickerResolvedPlace = null,
+        isReverseGeocoding = false,
+      )
+    }
+  }
+
+  fun onMapCenterChanged(latitude: Double, longitude: Double) {
+    if (_uiState.value.mapPickTarget == null) return
+    _uiState.update { it.copy(mapPickerCenter = GeoPointData(latitude, longitude)) }
+    reverseGeocodeJob?.cancel()
+    reverseGeocodeJob =
+      viewModelScope.launch {
+        _uiState.update { it.copy(isReverseGeocoding = true) }
+        delay(280L)
+        val place = geocodingGateway.reverseGeocode(latitude, longitude)
+        _uiState.update {
+          it.copy(
+            mapPickerResolvedPlace = place,
+            isReverseGeocoding = false,
+          )
+        }
+      }
+  }
+
+  fun confirmMapPickedLocation() {
+    val target = _uiState.value.mapPickTarget ?: return
+    val center = _uiState.value.mapPickerCenter
+    val resolved =
+      _uiState.value.mapPickerResolvedPlace
+        ?: PlaceLocation(
+          id = "pin_${center.latitude}_${center.longitude}",
+          name = "Pinned Location (%.4f, %.4f)".format(center.latitude, center.longitude),
+          nameHindi = "पिन लोकेशन (%.4f, %.4f)".format(center.latitude, center.longitude),
+          locality = "Map Pin",
+          district = _uiState.value.detectedCityDistrict,
+          latitude = center.latitude,
+          longitude = center.longitude,
+        )
+    setPlaceForTarget(target, resolved)
+    _uiState.update {
+      it.copy(
+        mapPickTarget = null,
+        mapPickerResolvedPlace = null,
+        isReverseGeocoding = false,
+      )
+    }
+  }
+
+  private fun recomputeRouteIfReady() {
+    routeJob?.cancel()
+    val pickup = _uiState.value.pickupLocation
+    val drop = _uiState.value.dropLocation
+    if (pickup == null || drop == null) {
+      _uiState.update { it.copy(routeEstimate = null, isLoadingRoute = false) }
+      return
+    }
+
+    routeJob =
+      viewModelScope.launch {
+        _uiState.update { it.copy(isLoadingRoute = true) }
+        val estimate = routingGateway.fetchDrivingRoute(pickup, drop)
+        _uiState.update {
+          it.copy(
+            routeEstimate = estimate,
+            isLoadingRoute = false,
+          )
+        }
+      }
+  }
+
+  fun openBookingDialog(ride: RidePost) {
+    if (ride.availableSeats > 0) {
+      _uiState.update {
+        it.copy(
+          bookingDialogRide = ride,
+          bookingSoldOutError = null,
+          isBookingInProgress = false,
+        )
+      }
+    }
+  }
+
+  fun dismissBookingDialog() {
+    if (_uiState.value.isBookingInProgress) return
+    _uiState.update { it.copy(bookingDialogRide = null, bookingSoldOutError = null) }
+  }
+
+  fun clearBookingSoldOutError() {
+    _uiState.update { it.copy(bookingSoldOutError = null) }
+  }
+
+  fun confirmSeatBookingAsync(
+    ride: RidePost,
+    riderPhone: String,
+    riderName: String,
+    seatCount: Int,
+    pickupNote: String,
+    onSuccess: (UserBookingDoc) -> Unit,
+    onError: (String) -> Unit,
+  ) {
+    if (_uiState.value.isBookingInProgress) return
+    val gateway = rideGateway ?: run {
+      onError(localizedCopy(_uiState.value.selectedLanguage).bookingGenericError)
+      return
+    }
+
+    _uiState.update { it.copy(isBookingInProgress = true, bookingSoldOutError = null) }
+    viewModelScope.launch {
+      val result =
+        gateway.bookSeatTransaction(
+          ride = ride,
+          riderPhone = riderPhone,
+          riderName = riderName,
+          seatsRequested = seatCount,
+          pickupNote = pickupNote,
+        )
+      result
+        .onSuccess { confirmed ->
+          _uiState.update { state ->
+            val nextBookings =
+              listOf(confirmed) + state.myBookings.filterNot { it.bookingId == confirmed.bookingId }
+            state.copy(
+              isBookingInProgress = false,
+              bookingDialogRide = null,
+              bookingSoldOutError = null,
+              myBookings = nextBookings,
+              bookedSeatsByRideId = computeActiveBookedSeats(nextBookings),
+            )
+          }
+          onSuccess(confirmed)
+        }
+        .onFailure { error ->
+          val copy = localizedCopy(_uiState.value.selectedLanguage)
+          val msg =
+            when (error) {
+              is RideSoldOutException -> copy.bookingSoldOutAlert
+              is com.example.data.repository.SelfBookingNotAllowedException ->
+                if (_uiState.value.selectedLanguage == AppLanguage.HINDI) {
+                  "आप अपनी ही सवारी में सीट बुक नहीं कर सकते।"
+                } else {
+                  "You cannot book a seat on your own ride."
+                }
+              else -> copy.bookingGenericError
+            }
+          _uiState.update {
+            it.copy(
+              isBookingInProgress = false,
+              bookingSoldOutError = msg,
+            )
+          }
+          onError(msg)
+        }
+    }
+  }
+
+  fun cancelBookingAsync(
+    booking: UserBookingDoc,
+    riderPhone: String,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit,
+  ) {
+    if (_uiState.value.cancellingBookingId != null) return
+    val gateway = rideGateway ?: return
+    _uiState.update { it.copy(cancellingBookingId = booking.bookingId) }
+    viewModelScope.launch {
+      val result = gateway.cancelSeatTransaction(booking = booking, riderPhone = riderPhone)
+      result
+        .onSuccess {
+          _uiState.update { state ->
+            val updatedList =
+              state.myBookings.map {
+                if (it.bookingId == booking.bookingId) it.copy(status = "cancelled") else it
+              }
+            state.copy(
+              myBookings = updatedList,
+              bookedSeatsByRideId = computeActiveBookedSeats(updatedList),
+              cancellingBookingId = null,
+            )
+          }
+          onSuccess()
+        }
+        .onFailure {
+          _uiState.update { it.copy(cancellingBookingId = null) }
+          onError(localizedCopy(_uiState.value.selectedLanguage).bookingGenericError)
+        }
+    }
+  }
+
+  fun confirmSeatBooking(rideId: String, seatCount: Int): RidePost? {
+    var updatedRide: RidePost? = null
+    _uiState.update { state ->
+      val updatedList =
+        state.allRides.map { ride ->
+          if (ride.id == rideId && seatCount in 1..ride.availableSeats) {
+            val next = ride.copy(availableSeats = ride.availableSeats - seatCount)
+            updatedRide = next
+            next
+          } else {
+            ride
+          }
+        }
+      val previousSeats = state.bookedSeatsByRideId[rideId] ?: 0
+      val nextBookedMap =
+        if (updatedRide != null) {
+          state.bookedSeatsByRideId + (rideId to (previousSeats + seatCount))
+        } else {
+          state.bookedSeatsByRideId
+        }
+      state.copy(
+        allRides = updatedList,
+        bookedSeatsByRideId = nextBookedMap,
+        bookingDialogRide = null,
+      )
+    }
+    return updatedRide
+  }
+
+  fun saveFavoritePlace(place: PlaceLocation) {
+    var nextPlaces: List<PlaceLocation> = emptyList()
+    _uiState.update { state ->
+      val existing =
+        state.savedPlaces.filter {
+          it.id != place.id && !it.name.equals(place.name, ignoreCase = true)
+        }
+      nextPlaces = (listOf(place) + existing).take(12)
+      state.copy(savedPlaces = nextPlaces)
+    }
+    notificationPreferencesStore?.let { store ->
+      viewModelScope.launch { store.setSavedPlaces(nextPlaces) }
+    }
+  }
+
+  fun toggleFavoritePlace(place: PlaceLocation) {
+    val alreadySaved =
+      _uiState.value.savedPlaces.any {
+        it.id == place.id || it.name.equals(place.name, ignoreCase = true)
+      }
+    if (alreadySaved) {
+      val matchingId =
+        _uiState.value.savedPlaces.firstOrNull {
+          it.id == place.id || it.name.equals(place.name, ignoreCase = true)
+        }?.id ?: place.id
+      removeFavoritePlace(matchingId)
+    } else {
+      saveFavoritePlace(place)
+    }
+  }
+
+  fun removeFavoritePlace(placeId: String) {
+    var nextPlaces: List<PlaceLocation> = emptyList()
+    _uiState.update { state ->
+      nextPlaces = state.savedPlaces.filter { it.id != placeId }
+      state.copy(savedPlaces = nextPlaces)
+    }
+    notificationPreferencesStore?.let { store ->
+      viewModelScope.launch { store.setSavedPlaces(nextPlaces) }
+    }
+  }
+
+  private fun computeActiveBookedSeats(bookings: List<UserBookingDoc>): Map<String, Int> =
+    bookings
+      .filter {
+        it.status == "confirmed" || it.status == "accepted" || it.status == "onboard"
+      }
+      .groupBy { it.rideId }
+      .mapValues { (_, list) -> list.sumOf { it.seatsBooked } }
+
+  fun toggleTheme() {
+    val next = !_uiState.value.isDarkTheme
+    _uiState.update { it.copy(isDarkTheme = next) }
+    notificationPreferencesStore?.let { store ->
+      viewModelScope.launch { store.setDarkTheme(next) }
+    }
+  }
+
+  fun setAlertsEnabled(enabled: Boolean) {
+    _uiState.update { it.copy(notificationPrefs = it.notificationPrefs.copy(alertsEnabled = enabled)) }
+    notificationPreferencesStore?.let { store ->
+      viewModelScope.launch { store.setAlertsEnabled(enabled) }
+    }
+  }
+
+  fun setSoundEnabled(enabled: Boolean) {
+    _uiState.update { it.copy(notificationPrefs = it.notificationPrefs.copy(soundEnabled = enabled)) }
+    notificationPreferencesStore?.let { store ->
+      viewModelScope.launch { store.setSoundEnabled(enabled) }
+    }
+  }
+
+  fun setVibrationEnabled(enabled: Boolean) {
+    _uiState.update { it.copy(notificationPrefs = it.notificationPrefs.copy(vibrationEnabled = enabled)) }
+    notificationPreferencesStore?.let { store ->
+      viewModelScope.launch { store.setVibrationEnabled(enabled) }
+    }
+  }
+
+  fun setDriverUpiId(upiId: String) {
+    val clean = upiId.trim()
+    _uiState.update { it.copy(driverUpiId = clean.ifBlank { null }) }
+    notificationPreferencesStore?.let { store ->
+      viewModelScope.launch { store.setDriverUpiId(clean) }
+    }
+  }
+
+  fun addEmergencyContact(phone: String) {
+    val trimmed = phone.trim()
+    val digitCount = trimmed.count { it.isDigit() }
+    if (digitCount >= 3 && trimmed.length in 3..20) {
+      var updated: List<String>? = null
+      _uiState.update { state ->
+        if (trimmed in state.emergencyContacts) state
+        else {
+          val next = state.emergencyContacts + trimmed
+          updated = next
+          state.copy(emergencyContacts = next)
+        }
+      }
+      updated?.let { next ->
+        notificationPreferencesStore?.let { store ->
+          viewModelScope.launch { store.setEmergencyContacts(next) }
+        }
+      }
+    }
+  }
+
+  fun removeEmergencyContact(phone: String) {
+    val next = _uiState.value.emergencyContacts.filter { it != phone }
+    _uiState.update { state -> state.copy(emergencyContacts = next) }
+    notificationPreferencesStore?.let { store ->
+      viewModelScope.launch { store.setEmergencyContacts(next) }
+    }
+  }
+
+  override fun onCleared() {
+    liveRidesJob?.cancel()
+    myBookingsJob?.cancel()
+    rideTrackingJobs.values.forEach { it.cancel() }
+    rideTrackingJobs.clear()
+    super.onCleared()
+  }
+
+  companion object {
+    fun factory(context: Context): androidx.lifecycle.ViewModelProvider.Factory {
+      val appContext = context.applicationContext
+      return object : androidx.lifecycle.ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+          return MainViewModel(
+            rideGateway = com.example.data.repository.RideRepository(appContext),
+            notificationPreferencesStore = DataStoreNotificationPreferencesStore(appContext),
+          ) as T
+        }
+      }
+    }
+  }
+}
+
+fun defaultSavedPlaces(): List<PlaceLocation> =
+  listOf(
+    PlaceLocation(
+      id = "saved_home",
+      name = "Home",
+      nameHindi = "घर (Home)",
+      locality = "Madhubani Town",
+      district = "Madhubani",
+      state = "Bihar",
+      latitude = 26.3537,
+      longitude = 86.0717,
+    ),
+    PlaceLocation(
+      id = "saved_station",
+      name = "Railway Station",
+      nameHindi = "रेलवे स्टेशन",
+      locality = "Madhubani Junction",
+      district = "Madhubani",
+      state = "Bihar",
+      latitude = 26.3580,
+      longitude = 86.0790,
+    ),
+    PlaceLocation(
+      id = "saved_market",
+      name = "Local Market Hub",
+      nameHindi = "मुख्य बाज़ार चौक",
+      locality = "Station Road Market",
+      district = "Madhubani",
+      state = "Bihar",
+      latitude = 26.3510,
+      longitude = 86.0680,
+    ),
+    PlaceLocation(
+      id = "saved_work",
+      name = "Office / Workplace",
+      nameHindi = "कार्यालय / दुकान",
+      locality = "Town Commercial Area",
+      district = "Madhubani",
+      state = "Bihar",
+      latitude = 26.3600,
+      longitude = 86.0750,
+    ),
+  )

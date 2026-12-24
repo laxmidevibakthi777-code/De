@@ -1,0 +1,766 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddLocationAlt
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CurrencyRupee
+import androidx.compose.material.icons.rounded.LocationCity
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.TripOrigin
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.model.AppLanguage
+import com.example.data.model.PlaceLocation
+import com.example.data.model.RouteEstimate
+import com.example.data.model.SearchFieldTarget
+import com.example.data.model.VehicleType
+import com.example.ui.state.LocalizedCopy
+import com.example.ui.theme.PrimaryGreen
+import com.example.ui.theme.SeatFullRed
+import com.example.ui.theme.VerifiedBadgeBg
+import com.example.ui.theme.VerifiedBadgeFg
+import com.example.util.ImageCompressionHelper
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun FloatingRiderTopBar(
+  language: AppLanguage,
+  copy: LocalizedCopy,
+  detectedCityDistrict: String,
+  boundPhoneNumber: String?,
+  boundFullName: String?,
+  boundSelfieBase64: String?,
+  onToggleLanguage: () -> Unit,
+  onOpenProfile: (() -> Unit)?,
+  modifier: Modifier = Modifier,
+  hasRealGpsFix: Boolean = false,
+  gpsAccuracyMeters: Float? = null,
+) {
+  val selfieBitmap =
+    remember(boundSelfieBase64) {
+      if (boundSelfieBase64.isNullOrBlank()) null
+      else ImageCompressionHelper.decodeBase64ToBitmap(boundSelfieBase64)?.asImageBitmap()
+    }
+  val toggleCd = stringResource(R.string.cd_language_toggle)
+
+  Surface(
+    shape = RoundedCornerShape(20.dp),
+    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    shadowElevation = 6.dp,
+    modifier = modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      val identityModifier =
+        if (!boundPhoneNumber.isNullOrBlank() && onOpenProfile != null) {
+          Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClick = onOpenProfile)
+            .padding(4.dp)
+            .testTag("verified_session_header")
+        } else {
+          Modifier.weight(1f).padding(4.dp)
+        }
+
+      Row(
+        modifier = identityModifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        if (selfieBitmap != null) {
+          Image(
+            bitmap = selfieBitmap,
+            contentDescription = stringResource(R.string.cd_user_selfie),
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(40.dp).clip(CircleShape),
+          )
+        } else {
+          Box(
+            modifier =
+              Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Person,
+              contentDescription = stringResource(R.string.cd_user_selfie),
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(22.dp),
+            )
+          }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+          val greetingText =
+            if (!boundFullName.isNullOrBlank()) {
+              "${copy.riderGreetingPrefix} $boundFullName"
+            } else {
+              copy.appTitle
+            }
+          Text(
+            text = greetingText,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.LocationCity,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(12.dp),
+                )
+                Text(
+                  text = detectedCityDistrict,
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.testTag("detected_city_pill"),
+                )
+              }
+            }
+          }
+        }
+      }
+
+      Spacer(modifier = Modifier.width(6.dp))
+
+      // High-contrast compact pill wrapping the language toggle cleanly on light surface
+      Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = PrimaryGreen,
+      ) {
+        LanguageToggleChip(
+          language = language,
+          contentDesc = toggleCd,
+          onClick = onToggleLanguage,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+fun MapFloatingControls(
+  copy: LocalizedCopy,
+  onMyLocationClick: () -> Unit,
+  onPickOnMapClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  isFetchingGps: Boolean = false,
+) {
+  Row(
+    modifier = modifier,
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Surface(
+      shape = RoundedCornerShape(24.dp),
+      color = MaterialTheme.colorScheme.surface,
+      border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+      shadowElevation = 5.dp,
+      modifier =
+        Modifier
+          .heightIn(min = 48.dp)
+          .clip(RoundedCornerShape(24.dp))
+          .clickable(role = Role.Button, onClick = onPickOnMapClick)
+          .testTag("pick_on_map_button"),
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.AddLocationAlt,
+          contentDescription = stringResource(R.string.cd_pick_on_map),
+          tint = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.size(18.dp),
+        )
+        Text(
+          text = copy.pickOnMapButton,
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+      }
+    }
+
+    SmallFloatingActionButton(
+      onClick = onMyLocationClick,
+      containerColor = MaterialTheme.colorScheme.primary,
+      contentColor = MaterialTheme.colorScheme.onPrimary,
+      shape = RoundedCornerShape(16.dp),
+      modifier = Modifier.heightIn(min = 48.dp).testTag("my_location_button"),
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        if (isFetchingGps) {
+          CircularProgressIndicator(
+            strokeWidth = 2.dp,
+            color = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.size(16.dp),
+          )
+        } else {
+          Icon(
+            imageVector = Icons.Rounded.MyLocation,
+            contentDescription = stringResource(R.string.cd_my_location),
+            modifier = Modifier.size(18.dp),
+          )
+        }
+        Text(
+          text = if (isFetchingGps) copy.gpsLocatingLabel else copy.myLocationButton,
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+fun MapCenterPinConfirmationOverlay(
+  target: SearchFieldTarget,
+  resolvedPlace: PlaceLocation?,
+  isReverseGeocoding: Boolean,
+  language: AppLanguage,
+  copy: LocalizedCopy,
+  onConfirmPin: () -> Unit,
+  onCancelPin: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val pinColor = if (target == SearchFieldTarget.PICKUP) PrimaryGreen else SeatFullRed
+  Box(modifier = modifier) {
+    // Fixed center pin on map viewport
+    Icon(
+      imageVector = Icons.Rounded.LocationOn,
+      contentDescription = stringResource(R.string.cd_map_pin),
+      tint = pinColor,
+      modifier = Modifier.align(Alignment.Center).size(48.dp),
+    )
+
+    Card(
+      shape = RoundedCornerShape(20.dp),
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+      border = BorderStroke(1.5.dp, pinColor),
+      elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+      modifier =
+        Modifier
+          .align(Alignment.BottomCenter)
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 12.dp)
+          .testTag("map_pin_confirm_card"),
+    ) {
+      Column(
+        modifier = Modifier.padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = copy.dragMapToPinHint,
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (isReverseGeocoding) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 4.dp),
+              ) {
+                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                Text(
+                  text = copy.reverseGeocodingLoading,
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+            } else {
+              Text(
+                text = resolvedPlace?.displayName(language) ?: copy.dragMapToPinHint,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              if (resolvedPlace != null) {
+                Text(
+                  text = resolvedPlace.formattedSubtitle(),
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
+          IconButton(
+            onClick = onCancelPin,
+            modifier = Modifier.testTag("cancel_map_pin_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Close,
+              contentDescription = stringResource(R.string.cd_close_search),
+            )
+          }
+        }
+
+        Button(
+          onClick = onConfirmPin,
+          shape = RoundedCornerShape(14.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = pinColor),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .heightIn(min = 52.dp)
+              .testTag("confirm_map_pin_button"),
+        ) {
+          Text(
+            text =
+              if (target == SearchFieldTarget.PICKUP) copy.pickPickupPinButton
+              else copy.pickDropPinButton,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun SearchBarsCard(
+  pickupLocation: PlaceLocation?,
+  dropLocation: PlaceLocation?,
+  language: AppLanguage,
+  copy: LocalizedCopy,
+  onOpenPickupSearch: () -> Unit,
+  onOpenDropSearch: () -> Unit,
+  onSwapLocations: () -> Unit,
+  onClearFilters: () -> Unit,
+) {
+  Card(
+    shape = RoundedCornerShape(18.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
+    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+  ) {
+    Column(
+      modifier = Modifier.padding(10.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Column(
+          modifier = Modifier.weight(1f),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          LocationSelectorField(
+            label = copy.fromLabel,
+            selectedPlace = pickupLocation,
+            placeholder = copy.pickupBarPlaceholder,
+            language = language,
+            icon = Icons.Rounded.TripOrigin,
+            iconTint = MaterialTheme.colorScheme.primary,
+            onClick = onOpenPickupSearch,
+            testTag = "pickup_search_bar",
+          )
+
+          LocationSelectorField(
+            label = copy.toLabel,
+            selectedPlace = dropLocation,
+            placeholder = copy.dropBarPlaceholder,
+            language = language,
+            icon = Icons.Rounded.LocationOn,
+            iconTint = MaterialTheme.colorScheme.secondary,
+            onClick = onOpenDropSearch,
+            testTag = "drop_search_bar",
+          )
+        }
+
+        FilledTonalIconButton(
+          onClick = onSwapLocations,
+          colors =
+            IconButtonDefaults.filledTonalIconButtonColors(
+              containerColor = MaterialTheme.colorScheme.primaryContainer,
+              contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ),
+          modifier = Modifier.testTag("swap_stops_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.SwapVert,
+            contentDescription = stringResource(R.string.cd_swap_stops),
+          )
+        }
+      }
+
+      if (pickupLocation != null || dropLocation != null) {
+        OutlinedButton(
+          onClick = onClearFilters,
+          shape = RoundedCornerShape(14.dp),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("clear_filters_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Clear,
+            contentDescription = stringResource(R.string.cd_clear_filters),
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = copy.clearFiltersLabel,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun LocationSelectorField(
+  label: String,
+  selectedPlace: PlaceLocation?,
+  placeholder: String,
+  language: AppLanguage,
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  iconTint: androidx.compose.ui.graphics.Color,
+  onClick: () -> Unit,
+  testTag: String,
+) {
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = MaterialTheme.colorScheme.background,
+    border =
+      BorderStroke(
+        1.2.dp,
+        if (selectedPlace != null) iconTint.copy(alpha = 0.7f)
+        else MaterialTheme.colorScheme.outline,
+      ),
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .heightIn(min = 48.dp)
+        .clip(RoundedCornerShape(14.dp))
+        .clickable(role = Role.Button, onClick = onClick)
+        .testTag(testTag),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = label,
+        tint = iconTint,
+        modifier = Modifier.size(20.dp),
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = label,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+          text = selectedPlace?.displayName(language) ?: placeholder,
+          style = MaterialTheme.typography.bodyLarge,
+          fontWeight = if (selectedPlace != null) FontWeight.Bold else FontWeight.Normal,
+          color =
+            if (selectedPlace != null) MaterialTheme.colorScheme.onSurface
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+fun SuggestedSharedFareCard(
+  routeEstimate: RouteEstimate?,
+  isLoadingRoute: Boolean,
+  copy: LocalizedCopy,
+) {
+  if (!isLoadingRoute && routeEstimate == null) return
+
+  Card(
+    shape = RoundedCornerShape(16.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+    modifier = Modifier.fillMaxWidth().testTag("suggested_fare_card"),
+  ) {
+    Column(
+      modifier = Modifier.padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      if (isLoadingRoute) {
+        Text(
+          text = copy.calculatingRouteLabel,
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onPrimaryContainer,
+        )
+        LinearProgressIndicator(
+          color = MaterialTheme.colorScheme.primary,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      } else if (routeEstimate != null) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Route,
+              contentDescription = stringResource(R.string.cd_route_info),
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(22.dp),
+            )
+            Column {
+              Text(
+                text = copy.suggestedFareTitle,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+              Text(
+                text =
+                  copy.routeDurationSummary(
+                    distanceKm = routeEstimate.distanceKm,
+                    minutes = routeEstimate.durationMinutes,
+                  ),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
+          }
+
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.secondary,
+          ) {
+            Text(
+              text = "₹${routeEstimate.fareFor(VehicleType.E_RICKSHAW)}–₹${routeEstimate.fareFor(VehicleType.BIKE)}",
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.ExtraBold,
+              color = MaterialTheme.colorScheme.onSecondary,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+          }
+        }
+
+        if (routeEstimate.isOfflineFallback) {
+          Text(
+            text = copy.offlineRouteBadge,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun VehicleFilterChipsRow(
+  selectedFilter: VehicleType?,
+  vehicleCounts: Map<VehicleType, Int>,
+  totalCount: Int,
+  routeEstimate: RouteEstimate?,
+  language: AppLanguage,
+  copy: LocalizedCopy,
+  onSelectFilter: (VehicleType?) -> Unit,
+) {
+  LazyRow(
+    modifier = Modifier.fillMaxWidth().testTag("vehicle_filter_row"),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    contentPadding = PaddingValues(horizontal = 2.dp),
+  ) {
+    item(key = "filter_all") {
+      FilterChip(
+        selected = selectedFilter == null,
+        onClick = { onSelectFilter(null) },
+        label = {
+          Text(
+            text = "${copy.allVehiclesFilterLabel} ($totalCount)",
+            fontWeight = FontWeight.Bold,
+          )
+        },
+        colors =
+          FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+          ),
+        modifier = Modifier.heightIn(min = 48.dp).testTag("filter_vehicle_all"),
+      )
+    }
+
+    items(items = VehicleType.entries, key = { it.name }) { type ->
+      val count = vehicleCounts[type] ?: 0
+      val fareSuffix = routeEstimate?.let { " • ₹${it.fareFor(type)}" }.orEmpty()
+      FilterChip(
+        selected = selectedFilter == type,
+        onClick = { onSelectFilter(type) },
+        leadingIcon = {
+          Icon(
+            imageVector = type.icon,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+        },
+        label = {
+          Text(
+            text = "${type.shortChipLabel(language)} ($count)$fareSuffix",
+            fontWeight = FontWeight.Bold,
+          )
+        },
+        colors =
+          FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+          ),
+        modifier = Modifier.heightIn(min = 48.dp).testTag("filter_vehicle_${type.name}"),
+      )
+    }
+  }
+}
+
+@Composable
+fun ZeroCommissionTrustBanner(copy: LocalizedCopy) {
+  Card(
+    shape = RoundedCornerShape(14.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary),
+    modifier = Modifier.fillMaxWidth().testTag("zero_commission_banner"),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondary,
+        modifier = Modifier.size(28.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = Icons.Rounded.CurrencyRupee,
+            contentDescription = stringResource(R.string.cd_zero_commission),
+            tint = MaterialTheme.colorScheme.onSecondary,
+            modifier = Modifier.size(16.dp),
+          )
+        }
+      }
+      Text(
+        text = copy.zeroCommissionBannerTitle,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSecondaryContainer,
+      )
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Desiride",
+  "description": "Everyday community ride-sharing app in Hindi and English with verified drivers, live maps, saved places, and SOS safety.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

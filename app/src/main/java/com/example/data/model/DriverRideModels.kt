@@ -1,0 +1,369 @@
+package com.example.data.model
+
+import androidx.annotation.Keep
+import com.firebase.geofire.GeoFireUtils
+import com.firebase.geofire.GeoLocation
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
+import com.google.firebase.firestore.ServerTimestamp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+enum class RideLifecycleStatus(val value: String) {
+  ACTIVE("active"),
+  IN_PROGRESS("in_progress"),
+  COMPLETED("completed"),
+  CANCELLED("cancelled");
+
+  companion object {
+    fun fromValue(raw: String): RideLifecycleStatus =
+      entries.firstOrNull { it.value.equals(raw, ignoreCase = true) } ?: ACTIVE
+  }
+}
+
+enum class BookingStatus(val value: String) {
+  CONFIRMED("confirmed"),
+  ACCEPTED("accepted"),
+  ONBOARD("onboard"),
+  COMPLETED("completed"),
+  CANCELLED("cancelled");
+
+  companion object {
+    fun fromValue(raw: String): BookingStatus =
+      entries.firstOrNull { it.value.equals(raw, ignoreCase = true) } ?: CONFIRMED
+  }
+}
+
+enum class DeparturePreset(val offsetMinutes: Int?) {
+  NOW(0),
+  IN_15_MIN(15),
+  IN_30_MIN(30),
+  IN_1_HOUR(60),
+  CUSTOM(null),
+}
+
+@Keep
+@IgnoreExtraProperties
+data class RidePolylinePoint(
+  val lat: Double = 0.0,
+  val lng: Double = 0.0,
+) {
+  fun toGeoPointData(): GeoPointData = GeoPointData(latitude = lat, longitude = lng)
+  fun toFirestoreMap(): Map<String, Double> = mapOf("lat" to lat, "lng" to lng)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class RideDoc(
+  val rideId: String = "",
+  val userId: String = "",
+  val driverPhone: String = "",
+  val driverName: String = "",
+  val driverPhotoUrl: String = "",
+  val driverVillage: String = "",
+  @get:PropertyName("isVerified") @PropertyName("isVerified") val isVerified: Boolean = true,
+  val vehicleType: String = VehicleType.E_RICKSHAW.name,
+  val vehicleNumber: String = "",
+  val fromName: String = "",
+  val fromLat: Double = 0.0,
+  val fromLng: Double = 0.0,
+  val pickupGeohash: String = "",
+  val toName: String = "",
+  val toLat: Double = 0.0,
+  val toLng: Double = 0.0,
+  val dropGeohash: String = "",
+  val landmarkNote: String = "",
+  val routePolylinePoints: List<RidePolylinePoint> = emptyList(),
+  val distanceKm: Double = 0.0,
+  val durationMins: Int = 0,
+  val departureTimestamp: Long = 0L,
+  val pricePerSeat: Int = 0,
+  val totalSeats: Int = 1,
+  val availableSeats: Int = 1,
+  val status: String = RideLifecycleStatus.ACTIVE.value,
+  val driverLiveLat: Double? = null,
+  val driverLiveLng: Double? = null,
+  val driverLiveUpdatedAt: Long = 0L,
+  val bookedPassengerUids: List<String> = emptyList(),
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun resolvedVehicleType(): VehicleType =
+    VehicleType.entries.firstOrNull { it.name == vehicleType } ?: VehicleType.E_RICKSHAW
+
+  fun resolvedStatus(): RideLifecycleStatus = RideLifecycleStatus.fromValue(status)
+
+  fun hasLiveDriverLocation(): Boolean {
+    val lat = driverLiveLat ?: return false
+    val lng = driverLiveLng ?: return false
+    return lat in -90.0..90.0 &&
+      lng in -180.0..180.0 &&
+      !(lat == 0.0 && lng == 0.0) &&
+      driverLiveUpdatedAt > 0L
+  }
+
+  fun liveDriverPoint(): GeoPointData? {
+    if (!hasLiveDriverLocation()) return null
+    val lat = driverLiveLat ?: return null
+    val lng = driverLiveLng ?: return null
+    return GeoPointData(lat, lng)
+  }
+
+  fun toPickupPlace(): PlaceLocation =
+    PlaceLocation(
+      id = "pickup_$rideId",
+      name = fromName,
+      nameHindi = fromName,
+      locality = landmarkNote.ifBlank { driverVillage },
+      district = driverVillage,
+      state = "",
+      latitude = fromLat,
+      longitude = fromLng,
+    )
+
+  fun toDropPlace(): PlaceLocation =
+    PlaceLocation(
+      id = "drop_$rideId",
+      name = toName,
+      nameHindi = toName,
+      locality = "",
+      district = "",
+      state = "",
+      latitude = toLat,
+      longitude = toLng,
+    )
+
+  fun toRouteEstimate(): RouteEstimate =
+    RouteEstimate(
+      polylinePoints = routePolylinePoints.map { it.toGeoPointData() },
+      distanceKm = distanceKm,
+      durationMinutes = durationMins,
+      isOfflineFallback = false,
+    )
+
+  fun bookedSeatsCount(): Int = (totalSeats - availableSeats).coerceAtLeast(0)
+
+  fun toRidePost(): RidePost {
+    val pickup = toPickupPlace()
+    val drop = toDropPlace()
+    val depEn = DriverRideUtils.formatDepartureTime(departureTimestamp, AppLanguage.ENGLISH)
+    val depHi = DriverRideUtils.formatDepartureTime(departureTimestamp, AppLanguage.HINDI)
+    return RidePost(
+      id = rideId,
+      driverName = driverName,
+      driverVillage = driverVillage,
+      isVerified = isVerified,
+      vehicleType = resolvedVehicleType(),
+      vehicleNumber = vehicleNumber,
+      pickupLocation = pickup,
+      dropLocation = drop,
+      intermediateStops = emptyList(),
+      departureTime = depEn,
+      pricePerSeat = pricePerSeat,
+      totalSeats = totalSeats,
+      availableSeats = availableSeats,
+      driverPhone = driverPhone,
+      driverSelfieBase64 = driverPhotoUrl,
+      driverNameHindi = driverName,
+      driverVillageHindi = driverVillage,
+      departureTimeHindi = depHi,
+      driverUserId = userId,
+      landmarkNote = landmarkNote,
+      departureTimestamp = departureTimestamp,
+      routePolylinePoints = routePolylinePoints.map { it.toGeoPointData() },
+    )
+  }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class RideBookingDoc(
+  val bookingId: String = "",
+  val rideId: String = "",
+  val driverUserId: String = "",
+  val passengerUserId: String = "",
+  val passengerName: String = "",
+  val passengerPhone: String = "",
+  val pickupNote: String = "",
+  val seatsBooked: Int = 1,
+  val totalFare: Int = 0,
+  val boardingPin: String = "",
+  val boardingPinHash: String = "",
+  val status: String = BookingStatus.CONFIRMED.value,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun resolvedStatus(): BookingStatus = BookingStatus.fromValue(status)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserBookingDoc(
+  val bookingId: String = "",
+  val rideId: String = "",
+  val driverUserId: String = "",
+  val passengerUserId: String = "",
+  val driverPhone: String = "",
+  val driverName: String = "",
+  val vehicleNumber: String = "",
+  val vehicleType: String = VehicleType.E_RICKSHAW.name,
+  val fromName: String = "",
+  val toName: String = "",
+  val pickupNote: String = "",
+  val seatsBooked: Int = 1,
+  val totalFare: Int = 0,
+  val boardingPin: String = "",
+  val status: String = BookingStatus.CONFIRMED.value,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun resolvedStatus(): BookingStatus = BookingStatus.fromValue(status)
+
+  fun resolvedVehicleType(): VehicleType =
+    VehicleType.entries.firstOrNull { it.name == vehicleType } ?: VehicleType.E_RICKSHAW
+}
+
+data class PostRideDraft(
+  val driverPhone: String,
+  val driverName: String,
+  val driverPhotoUrl: String,
+  val driverVillage: String,
+  val vehicleType: VehicleType,
+  val vehicleNumber: String,
+  val pickup: PlaceLocation,
+  val drop: PlaceLocation,
+  val landmarkNote: String,
+  val routeEstimate: RouteEstimate,
+  val departureTimestamp: Long,
+  val pricePerSeat: Int,
+  val totalSeats: Int,
+)
+
+object DriverRideUtils {
+  const val GEOHASH_PRECISION = 9
+  const val MAX_POLYLINE_POINTS = 100
+  val QUICK_FARE_OPTIONS: List<Int> = listOf(10, 20, 30, 50, 100)
+
+  fun computeGeohash9(latitude: Double, longitude: Double): String {
+    val safeLat = latitude.coerceIn(-90.0, 90.0)
+    val safeLng = longitude.coerceIn(-180.0, 180.0)
+    return GeoFireUtils.getGeoHashForLocation(GeoLocation(safeLat, safeLng), GEOHASH_PRECISION)
+  }
+
+  fun maxSeatsForVehicle(vehicleType: VehicleType): Int =
+    when (vehicleType) {
+      VehicleType.BIKE -> 2
+      VehicleType.E_RICKSHAW -> 6
+      VehicleType.AUTO -> 6
+      VehicleType.BOLERO -> 10
+    }
+
+  fun defaultSeatsForVehicle(vehicleType: VehicleType): Int =
+    when (vehicleType) {
+      VehicleType.BIKE -> 1
+      VehicleType.E_RICKSHAW -> 4
+      VehicleType.AUTO -> 3
+      VehicleType.BOLERO -> 7
+    }
+
+  fun suggestedPerSeatFare(vehicleType: VehicleType, distanceKm: Double): Int {
+    val safeKm = distanceKm.coerceAtLeast(1.0)
+    val raw =
+      when (vehicleType) {
+        VehicleType.E_RICKSHAW,
+        VehicleType.AUTO -> 2.5 * safeKm
+        VehicleType.BIKE -> 4.0 * safeKm
+        VehicleType.BOLERO -> 3.0 * safeKm
+      }
+    return ceil(raw).toInt().coerceAtLeast(10)
+  }
+
+  fun downsamplePolyline(
+    points: List<GeoPointData>,
+    maxPoints: Int = MAX_POLYLINE_POINTS,
+  ): List<RidePolylinePoint> {
+    if (points.size <= 1) return emptyList()
+    if (points.size <= maxPoints) {
+      return points.map { RidePolylinePoint(lat = it.latitude, lng = it.longitude) }
+    }
+    val sampled = mutableListOf<RidePolylinePoint>()
+    val lastIndex = points.lastIndex
+    val step = lastIndex.toDouble() / (maxPoints - 1).toDouble()
+    for (i in 0 until maxPoints) {
+      val idx = (i * step).toInt().coerceIn(0, lastIndex)
+      val pt = points[idx]
+      sampled.add(RidePolylinePoint(lat = pt.latitude, lng = pt.longitude))
+    }
+    sampled[sampled.lastIndex] =
+      RidePolylinePoint(lat = points.last().latitude, lng = points.last().longitude)
+    return sampled
+  }
+
+  fun formatDepartureTime(timestampMillis: Long, language: AppLanguage): String {
+    if (timestampMillis <= 0L) {
+      return if (language == AppLanguage.HINDI) "अभी" else "Now"
+    }
+    val diffMins = ((timestampMillis - System.currentTimeMillis()) / 60_000L).toInt()
+    if (diffMins <= 2 && diffMins >= -5) {
+      return if (language == AppLanguage.HINDI) "अभी (तुरंत)" else "Now (Leaving soon)"
+    }
+    val locale =
+      if (language == AppLanguage.HINDI) Locale.forLanguageTag("hi-IN")
+      else Locale.forLanguageTag("en-IN")
+    val formatter = SimpleDateFormat("dd MMM, hh:mm a", locale)
+    return formatter.format(Date(timestampMillis))
+  }
+
+  fun generateRideId(): String = com.example.util.SecureRandomIds.generateRideId()
+
+  fun haversineKm(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+    val earthRadiusKm = 6371.0
+    val dLat = Math.toRadians(lat2 - lat1)
+    val dLng = Math.toRadians(lng2 - lng1)
+    val a =
+      sin(dLat / 2).pow(2) +
+        cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLng / 2).pow(2)
+    val c = 2 * atan2(sqrt(a), sqrt((1.0 - a).coerceAtLeast(0.0)))
+    return earthRadiusKm * c
+  }
+
+  fun estimateEtaMinutes(distanceKm: Double, vehicleType: VehicleType): Int {
+    if (distanceKm <= 0.15) return 1
+    val avgSpeedKmPerHour =
+      when (vehicleType) {
+        VehicleType.E_RICKSHAW -> 20.0
+        VehicleType.AUTO -> 26.0
+        VehicleType.BIKE -> 32.0
+        VehicleType.BOLERO -> 36.0
+      }
+    return ceil((distanceKm / avgSpeedKmPerHour) * 60.0).toInt().coerceIn(1, 999)
+  }
+
+  fun formatTrackingFreshness(
+    updatedAtMillis: Long,
+    nowMillis: Long,
+    language: AppLanguage,
+  ): String {
+    if (updatedAtMillis <= 0L) {
+      return if (language == AppLanguage.HINDI) "इंतज़ार" else "Waiting"
+    }
+    val ageSecs = ((nowMillis - updatedAtMillis) / 1000L).coerceAtLeast(0L)
+    return when {
+      ageSecs < 12L -> if (language == AppLanguage.HINDI) "अभी लाइव" else "Just now"
+      ageSecs < 60L ->
+        if (language == AppLanguage.HINDI) "${ageSecs} सेकंड पहले" else "${ageSecs}s ago"
+      else -> {
+        val mins = (ageSecs / 60L).coerceAtLeast(1L)
+        if (language == AppLanguage.HINDI) "${mins} मिनट पहले" else "${mins}m ago"
+      }
+    }
+  }
+}

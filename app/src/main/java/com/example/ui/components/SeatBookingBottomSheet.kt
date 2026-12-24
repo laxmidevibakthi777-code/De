@@ -1,0 +1,404 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.material.icons.rounded.CurrencyRupee
+import androidx.compose.material.icons.rounded.EditLocationAlt
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.model.AppLanguage
+import com.example.data.model.RidePost
+import com.example.ui.state.LocalizedCopy
+import com.example.ui.theme.VerifiedBadgeBg
+import com.example.ui.theme.VerifiedBadgeFg
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SeatBookingBottomSheet(
+  ride: RidePost,
+  language: AppLanguage,
+  copy: LocalizedCopy,
+  isBookingInProgress: Boolean,
+  soldOutError: String?,
+  onDismiss: () -> Unit,
+  onConfirm: (seatCount: Int, pickupNote: String) -> Unit,
+) {
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  var selectedSeats by remember(ride.id) { mutableIntStateOf(1) }
+  var pickupNote by remember(ride.id) { mutableStateOf("") }
+  val maxSeats = ride.availableSeats.coerceAtLeast(1)
+  val totalFare = selectedSeats * ride.pricePerSeat
+
+  ModalBottomSheet(
+    onDismissRequest = { if (!isBookingInProgress) onDismiss() },
+    sheetState = sheetState,
+    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    containerColor = MaterialTheme.colorScheme.surface,
+  ) {
+    Column(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .navigationBarsPadding()
+          .imePadding()
+          .padding(horizontal = 20.dp)
+          .padding(bottom = 24.dp)
+          .testTag("seat_booking_bottom_sheet"),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      // Title + Verified Driver Header
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            text = copy.dialogTitle,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Text(
+            text = "${ride.displayDriverName(language)} • ${ride.vehicleNumber}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        if (ride.isVerified) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = VerifiedBadgeBg,
+            border = BorderStroke(1.dp, VerifiedBadgeFg.copy(alpha = 0.35f)),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.VerifiedUser,
+                contentDescription = stringResource(R.string.cd_verified_driver),
+                tint = VerifiedBadgeFg,
+                modifier = Modifier.size(14.dp),
+              )
+              Text(
+                text = copy.verifiedDriverBadge,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = VerifiedBadgeFg,
+              )
+            }
+          }
+        }
+      }
+
+      // Route summary card
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Text(
+            text = ride.pickupLocation.displayName(language),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+          Icon(
+            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+          )
+          Text(
+            text = ride.dropLocation.displayName(language),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+
+      // Sold-out / transaction error banner
+      if (!soldOutError.isNullOrBlank()) {
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.errorContainer,
+          border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.error),
+          modifier = Modifier.fillMaxWidth().testTag("booking_sold_out_alert"),
+        ) {
+          Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.ErrorOutline,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.error,
+              modifier = Modifier.size(24.dp),
+            )
+            Text(
+              text = soldOutError,
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+          }
+        }
+      }
+
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+      // Seat count stepper
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = copy.dialogSelectSeats,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+          )
+          Text(
+            text = copy.seatsAvailableLabel(ride.availableSeats, ride.totalSeats),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          FilledTonalIconButton(
+            onClick = { if (selectedSeats > 1) selectedSeats -= 1 },
+            enabled = !isBookingInProgress && selectedSeats > 1,
+            modifier = Modifier.size(48.dp).testTag("decrease_seat_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Remove,
+              contentDescription = stringResource(R.string.cd_decrease_seats),
+            )
+          }
+          Text(
+            text = "$selectedSeats",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.testTag("selected_seat_count_text"),
+          )
+          FilledTonalIconButton(
+            onClick = { if (selectedSeats < maxSeats) selectedSeats += 1 },
+            enabled = !isBookingInProgress && selectedSeats < maxSeats,
+            modifier = Modifier.size(48.dp).testTag("increase_seat_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Add,
+              contentDescription = stringResource(R.string.cd_increase_seats),
+            )
+          }
+        }
+      }
+
+      // Optional pickup landmark note
+      OutlinedTextField(
+        value = pickupNote,
+        onValueChange = { if (it.length <= 160) pickupNote = it },
+        enabled = !isBookingInProgress,
+        label = { Text(copy.bookingPickupNoteLabel) },
+        placeholder = { Text(copy.bookingPickupNoteHint) },
+        leadingIcon = {
+          Icon(
+            imageVector = Icons.Rounded.EditLocationAlt,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+          )
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().testTag("booking_pickup_note_input"),
+      )
+
+      // Exact Cash / UPI payable amount banner
+      Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(
+          modifier = Modifier.padding(14.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.CurrencyRupee,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(20.dp),
+              )
+              Text(
+                text = copy.dialogTotalFare,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+              )
+            }
+            Text(
+              text = "₹$totalFare",
+              style = MaterialTheme.typography.headlineSmall,
+              fontWeight = FontWeight.ExtraBold,
+              color = MaterialTheme.colorScheme.onSecondaryContainer,
+              modifier = Modifier.testTag("booking_total_fare_text"),
+            )
+          }
+          Text(
+            text = copy.bookingPayCashUpiNote,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.88f),
+          )
+        }
+      }
+
+      // Action buttons (54.dp tall for outdoor rural tapping)
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        OutlinedButton(
+          onClick = onDismiss,
+          enabled = !isBookingInProgress,
+          shape = RoundedCornerShape(14.dp),
+          modifier =
+            Modifier
+              .weight(0.8f)
+              .heightIn(min = 52.dp)
+              .testTag("cancel_booking_button"),
+        ) {
+          Text(
+            text = copy.dialogCancel,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+
+        Button(
+          onClick = { onConfirm(selectedSeats, pickupNote.trim()) },
+          enabled = !isBookingInProgress && ride.availableSeats > 0,
+          shape = RoundedCornerShape(14.dp),
+          colors =
+            ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.primary,
+              contentColor = MaterialTheme.colorScheme.onPrimary,
+            ),
+          modifier =
+            Modifier
+              .weight(1.35f)
+              .heightIn(min = 54.dp)
+              .testTag("confirm_booking_button"),
+        ) {
+          if (isBookingInProgress) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(20.dp),
+              strokeWidth = 2.5.dp,
+              color = MaterialTheme.colorScheme.onPrimary,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = copy.bookingConfirmingLabel,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          } else {
+            Icon(
+              imageVector = Icons.Rounded.ConfirmationNumber,
+              contentDescription = null,
+              modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text = copy.dialogConfirm,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      }
+    }
+  }
+}

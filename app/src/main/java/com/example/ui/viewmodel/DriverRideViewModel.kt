@@ -1,0 +1,1239 @@
+package com.example.ui.viewmodel
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.model.BookingStatus
+import com.example.data.model.DeparturePreset
+import com.example.data.model.DriverRideUtils
+import com.example.data.model.GeoPointData
+import com.example.data.model.PlaceLocation
+import com.example.data.model.PostRideDraft
+import com.example.data.model.RideBookingDoc
+import com.example.data.model.RideDoc
+import com.example.data.model.RideLifecycleStatus
+import com.example.data.model.RouteEstimate
+import com.example.data.model.SearchFieldTarget
+import com.example.data.model.VehicleType
+import com.example.data.remote.GeocodingGateway
+import com.example.data.remote.GeocodingService
+import com.example.data.remote.OsrmRoutingService
+import com.example.data.remote.RoutingGateway
+import com.example.data.repository.DriverKycApplicationDoc
+import com.example.data.repository.DriverRideGateway
+import com.example.data.repository.DriverRideRepository
+import com.example.util.BoardingPinSecurity
+import com.example.util.LocationFetchResult
+import com.example.util.LocationHelper
+import com.example.util.NetworkHelper
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class DriverRideToastType {
+  RIDE_PUBLISHED,
+  BOOKING_ACCEPTED,
+  BOOKING_DECLINED,
+  PASSENGER_ONBOARD,
+  TRIP_STARTED,
+  TRIP_COMPLETED,
+  RIDE_CANCELLED,
+}
+
+data class DriverRideUiState(
+  val isLoadingActiveRide: Boolean = false,
+  val activeRide: RideDoc? = null,
+  val bookings: List<RideBookingDoc> = emptyList(),
+  val isUpdatingLifecycle: Boolean = false,
+  val acceptingBookingId: String? = null,
+  val decliningBookingId: String? = null,
+  val verifyingBookingId: String? = null,
+  // Post-Ride Creator
+  val pickupLocation: PlaceLocation? = null,
+  val dropLocation: PlaceLocation? = null,
+  val landmarkNote: String = "",
+  val routeEstimate: RouteEstimate? = null,
+  val isCalculatingRoute: Boolean = false,
+  val userGpsLocation: GeoPointData = LocationHelper.DEFAULT_MADHUBANI_CENTER,
+  val userGpsAccuracyMeters: Float? = null,
+  val hasRealGpsFix: Boolean = false,
+  val isFetchingGps: Boolean = false,
+  val gpsErrorType: GpsErrorType? = null,
+  val gpsErrorEventId: Int = 0,
+  val pricePerSeatInput: String = "",
+  val departurePreset: DeparturePreset = DeparturePreset.NOW,
+  val customDepartureTimestamp: Long? = null,
+  val selectedSeats: Int = 4,
+  val isPublishing: Boolean = false,
+  // Search & Pick on Map
+  val searchTarget: SearchFieldTarget? = null,
+  val searchQuery: String = "",
+  val searchResults: List<PlaceLocation> = emptyList(),
+  val isSearchingPlaces: Boolean = false,
+  val mapPickTarget: SearchFieldTarget? = null,
+  val mapPickCenter: GeoPointData = LocationHelper.DEFAULT_MADHUBANI_CENTER,
+  val mapPickResolvedPlace: PlaceLocation? = null,
+  val isReverseGeocoding: Boolean = false,
+  val mapRecenterEventId: Int = 0,
+  // Errors & Toasts
+  val isOfflineError: Boolean = false,
+  val errorMessage: String? = null,
+  val pinDialogError: String? = null,
+  val pinLockoutRemainingSeconds: Int = 0,
+  val validationError: Boolean = false,
+  val toastEventId: Int = 0,
+  val toastType: DriverRideToastType? = null,
+  // Live GPS Broadcast
+  val isLiveLocationSharingEnabled: Boolean = true,
+  val isLiveLocationBroadcasting: Boolean = false,
+  val lastBroadcastLocation: GeoPointData? = null,
+  val lastBroadcastTimestampMs: Long = 0L,
+) {
+  val hasOnboardPassenger: Boolean
+    get() = bookings.any { it.resolvedStatus() == BookingStatus.ONBOARD }
+
+  val totalCashToCollect: Int
+    get() =
+      bookings
+        .filter { it.resolvedStatus() != BookingStatus.CANCELLED }
+        .sumOf { it.totalFare }
+
+  val resolvedDepartureTimestamp: Long
+    get() =
+      when (departurePreset) {
+        DeparturePreset.CUSTOM ->
+          (customDepartureTimestamp ?: System.currentTimeMillis()).coerceAtLeast(
+            System.currentTimeMillis()
+          )
+        else -> System.currentTimeMillis() + (departurePreset.offsetMinutes ?: 0) * 60_000L
+      }
+
+  val parsedPricePerSeat: Int
+    get() = pricePerSeatInput.trim().toIntOrNull() ?: 0
+
+  val isPostRideValid: Boolean
+    get() =
+      pickupLocation != null &&
+        dropLocation != null &&
+        routeEstimate != null &&
+        parsedPricePerSeat in 1..10_000 &&
+        selectedSeats in 1..10 &&
+        activeRide == null &&
+        !isPublishing
+}
+
+class DriverRideViewModel(
+  private val repository: DriverRideGateway?,
+  private val geocodingService: GeocodingGateway = GeocodingService,
+  private val routingService: RoutingGateway = OsrmRoutingService,
+  private val onlineChecker: (Context) -> Boolean = { NetworkHelper.isOnline(it) },
+  private val locationFetcher: suspend (Context) -> LocationFetchResult = {
+    LocationHelper.fetchCurrentLocationResult(it)
+  },
+  private val liveBroadcastPollIntervalMs: Long = 8_000L,
+  private val clockMs: () -> Long = { System.currentTimeMillis() },
+) : ViewModel() {
+
+  private val _uiState = MutableStateFlow(DriverRideUiState())
+  val uiState: StateFlow<DriverRideUiState> = _uiState.asStateFlow()
+
+  private var activeRideJob: Job? = null
+  private var bookingsJob: Job? = null
+  private var searchDebounceJob: Job? = null
+  private var reverseGeocodeJob: Job? = null
+  private var routeJob: Job? = null
+  private var liveBroadcastJob: Job? = null
+  private var broadcastingRideId: String? = null
+  private var broadcastAppContext: Context? = null
+  private var isAppForegrounded: Boolean = true
+  private var lastPushedPoint: GeoPointData? = null
+  private var lastPushedTimestampMs: Long = 0L
+  private var observedDriverUid: String? = null
+  private var observedBookingsRideId: String? = null
+  private var initializedVehicleSeats: Boolean = false
+
+  fun startObserving(driverUserId: String, vehicleType: VehicleType) {
+    if (!initializedVehicleSeats) {
+      initializedVehicleSeats = true
+      _uiState.update {
+        it.copy(selectedSeats = DriverRideUtils.defaultSeatsForVehicle(vehicleType))
+      }
+    }
+
+    if (repository == null) {
+      _uiState.update { it.copy(isLoadingActiveRide = false) }
+      return
+    }
+    if (observedDriverUid == driverUserId && activeRideJob?.isActive == true) {
+      return
+    }
+    observedDriverUid = driverUserId
+    _uiState.update { it.copy(isLoadingActiveRide = true) }
+
+    activeRideJob?.cancel()
+    activeRideJob =
+      viewModelScope.launch {
+        repository
+          .observeActiveDriverRide(driverUserId)
+          .catch { error ->
+            val fsError =
+              generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+            _uiState.update {
+              it.copy(
+                isLoadingActiveRide = false,
+                errorMessage = (fsError ?: error).localizedMessage,
+              )
+            }
+          }
+          .collect { ride ->
+            _uiState.update { it.copy(isLoadingActiveRide = false, activeRide = ride) }
+            if (ride != null) {
+              observeBookingsForRide(ride.rideId, driverUserId)
+            } else {
+              bookingsJob?.cancel()
+              observedBookingsRideId = null
+              _uiState.update { it.copy(bookings = emptyList()) }
+            }
+            syncLiveBroadcastLoop()
+          }
+      }
+  }
+
+  fun setLiveLocationForegroundContext(context: Context, isForeground: Boolean) {
+    broadcastAppContext = context.applicationContext
+    isAppForegrounded = isForeground
+    syncLiveBroadcastLoop()
+  }
+
+  fun toggleLiveLocationSharing(context: Context? = null) {
+    if (context != null) {
+      broadcastAppContext = context.applicationContext
+    }
+    _uiState.update { state ->
+      val next = !state.isLiveLocationSharingEnabled
+      if (next) {
+        lastPushedPoint = null
+        lastPushedTimestampMs = 0L
+      }
+      state.copy(isLiveLocationSharingEnabled = next)
+    }
+    syncLiveBroadcastLoop()
+  }
+
+  private fun syncLiveBroadcastLoop() {
+    val state = _uiState.value
+    val active = state.activeRide
+    val repo = repository
+    val status = active?.resolvedStatus()
+    if (
+      repo == null ||
+        !isAppForegrounded ||
+        !state.isLiveLocationSharingEnabled ||
+        active == null ||
+        (status != RideLifecycleStatus.ACTIVE && status != RideLifecycleStatus.IN_PROGRESS)
+    ) {
+      liveBroadcastJob?.cancel()
+      liveBroadcastJob = null
+      broadcastingRideId = null
+      if (state.isLiveLocationBroadcasting) {
+        _uiState.update { it.copy(isLiveLocationBroadcasting = false) }
+      }
+      return
+    }
+
+    if (liveBroadcastJob?.isActive == true && broadcastingRideId == active.rideId) {
+      return
+    }
+
+    liveBroadcastJob?.cancel()
+    broadcastingRideId = active.rideId
+    lastPushedPoint = null
+    lastPushedTimestampMs = 0L
+
+    liveBroadcastJob =
+      viewModelScope.launch {
+        _uiState.update { it.copy(isLiveLocationBroadcasting = true) }
+        val targetRideId = active.rideId
+        try {
+          while (true) {
+            val currentState = _uiState.value
+            val currentRide = currentState.activeRide
+            val currentStatus = currentRide?.resolvedStatus()
+            if (
+              !isAppForegrounded ||
+                !currentState.isLiveLocationSharingEnabled ||
+                currentRide == null ||
+                currentRide.rideId != targetRideId ||
+                (currentStatus != RideLifecycleStatus.ACTIVE &&
+                  currentStatus != RideLifecycleStatus.IN_PROGRESS)
+            ) {
+              break
+            }
+
+            val ctx = broadcastAppContext
+            if (ctx != null && onlineChecker(ctx)) {
+              when (val locResult = locationFetcher(ctx)) {
+                is LocationFetchResult.Success -> {
+                  val pt = locResult.point
+                  val nowMs = clockMs().coerceAtLeast(1L)
+                  _uiState.update {
+                    it.copy(
+                      userGpsLocation = pt,
+                      userGpsAccuracyMeters = locResult.accuracyMeters,
+                      hasRealGpsFix = true,
+                    )
+                  }
+                  val prev = lastPushedPoint
+                  val movedMeters =
+                    if (prev == null) {
+                      Double.MAX_VALUE
+                    } else {
+                      DriverRideUtils.haversineKm(
+                        prev.latitude,
+                        prev.longitude,
+                        pt.latitude,
+                        pt.longitude,
+                      ) * 1000.0
+                    }
+                  val elapsedMs = nowMs - lastPushedTimestampMs
+                  if (prev == null || movedMeters >= 20.0 || elapsedMs >= 20_000L) {
+                    val pushResult =
+                      repo.updateDriverLiveLocation(
+                        rideId = targetRideId,
+                        latitude = pt.latitude,
+                        longitude = pt.longitude,
+                        updatedAtMillis = nowMs,
+                      )
+                    if (pushResult.isSuccess) {
+                      lastPushedPoint = pt
+                      lastPushedTimestampMs = nowMs
+                      _uiState.update { s ->
+                        val updatedRide =
+                          s.activeRide?.let { r ->
+                            if (r.rideId == targetRideId) {
+                              r.copy(
+                                driverLiveLat = pt.latitude,
+                                driverLiveLng = pt.longitude,
+                                driverLiveUpdatedAt = nowMs,
+                              )
+                            } else {
+                              r
+                            }
+                          }
+                        s.copy(
+                          activeRide = updatedRide,
+                          lastBroadcastLocation = pt,
+                          lastBroadcastTimestampMs = nowMs,
+                        )
+                      }
+                    }
+                  }
+                }
+                else -> Unit
+              }
+            }
+            delay(liveBroadcastPollIntervalMs)
+          }
+        } finally {
+          if (broadcastingRideId == targetRideId) {
+            _uiState.update { it.copy(isLiveLocationBroadcasting = false) }
+          }
+        }
+      }
+  }
+
+  private fun observeBookingsForRide(rideId: String, driverUserId: String) {
+    if (repository == null || observedBookingsRideId == rideId) return
+    observedBookingsRideId = rideId
+    bookingsJob?.cancel()
+    bookingsJob =
+      viewModelScope.launch {
+        repository
+          .observeRideBookings(rideId, driverUserId)
+          .catch { error ->
+            val fsError =
+              generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+            _uiState.update { it.copy(errorMessage = (fsError ?: error).localizedMessage) }
+          }
+          .collect { list ->
+            _uiState.update { it.copy(bookings = list) }
+          }
+      }
+  }
+
+  fun refreshGpsLocation(
+    context: Context,
+    recenterMap: Boolean = false,
+    showErrorOnFailure: Boolean = false,
+  ) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isFetchingGps = true) }
+      when (val result = locationFetcher(context)) {
+        is LocationFetchResult.Success -> {
+          val point = result.point
+          _uiState.update { state ->
+            state.copy(
+              userGpsLocation = point,
+              userGpsAccuracyMeters = result.accuracyMeters,
+              hasRealGpsFix = true,
+              isFetchingGps = false,
+              gpsErrorType = null,
+              mapPickCenter = if (state.mapPickTarget != null) state.mapPickCenter else point,
+              mapRecenterEventId =
+                if (recenterMap) state.mapRecenterEventId + 1 else state.mapRecenterEventId,
+            )
+          }
+        }
+
+        LocationFetchResult.PermissionDenied -> {
+          _uiState.update { state ->
+            state.copy(
+              isFetchingGps = false,
+              gpsErrorType = if (showErrorOnFailure) GpsErrorType.PERMISSION_DENIED else state.gpsErrorType,
+              gpsErrorEventId =
+                if (showErrorOnFailure) state.gpsErrorEventId + 1 else state.gpsErrorEventId,
+            )
+          }
+        }
+
+        LocationFetchResult.GpsDisabled -> {
+          _uiState.update { state ->
+            state.copy(
+              isFetchingGps = false,
+              gpsErrorType = if (showErrorOnFailure) GpsErrorType.GPS_DISABLED else state.gpsErrorType,
+              gpsErrorEventId =
+                if (showErrorOnFailure) state.gpsErrorEventId + 1 else state.gpsErrorEventId,
+            )
+          }
+        }
+
+        LocationFetchResult.Unavailable -> {
+          _uiState.update { state ->
+            state.copy(
+              isFetchingGps = false,
+              gpsErrorType = if (showErrorOnFailure) GpsErrorType.UNAVAILABLE else state.gpsErrorType,
+              gpsErrorEventId =
+                if (showErrorOnFailure) state.gpsErrorEventId + 1 else state.gpsErrorEventId,
+            )
+          }
+        }
+      }
+    }
+  }
+
+  fun seedGpsLocation(point: GeoPointData, accuracyMeters: Float?) {
+    if (_uiState.value.hasRealGpsFix) return
+    _uiState.update { state ->
+      state.copy(
+        userGpsLocation = point,
+        userGpsAccuracyMeters = accuracyMeters,
+        hasRealGpsFix = true,
+        mapPickCenter = if (state.mapPickTarget != null) state.mapPickCenter else point,
+      )
+    }
+  }
+
+  fun clearGpsError() {
+    _uiState.update { it.copy(gpsErrorType = null) }
+  }
+
+  fun openSearch(target: SearchFieldTarget) {
+    val state = _uiState.value
+    val initialQuery =
+      when (target) {
+        SearchFieldTarget.PICKUP -> state.pickupLocation?.name.orEmpty()
+        SearchFieldTarget.DROP -> state.dropLocation?.name.orEmpty()
+      }
+    _uiState.update {
+      it.copy(
+        searchTarget = target,
+        searchQuery = initialQuery,
+        searchResults = emptyList(),
+        isSearchingPlaces = true,
+        errorMessage = null,
+      )
+    }
+    triggerDebouncedSearch(initialQuery, immediate = true)
+  }
+
+  fun closeSearch() {
+    searchDebounceJob?.cancel()
+    _uiState.update { it.copy(searchTarget = null, isSearchingPlaces = false) }
+  }
+
+  fun onSearchQueryChanged(query: String) {
+    _uiState.update { it.copy(searchQuery = query, isSearchingPlaces = true) }
+    triggerDebouncedSearch(query, immediate = false)
+  }
+
+  private fun triggerDebouncedSearch(query: String, immediate: Boolean) {
+    searchDebounceJob?.cancel()
+    searchDebounceJob =
+      viewModelScope.launch {
+        if (!immediate) delay(400L)
+        val bias = _uiState.value.userGpsLocation
+        val results = geocodingService.searchIndiaPlaces(query, bias.latitude, bias.longitude)
+        _uiState.update { it.copy(searchResults = results, isSearchingPlaces = false) }
+      }
+  }
+
+  fun selectPlace(place: PlaceLocation, vehicleType: VehicleType) {
+    val target = _uiState.value.searchTarget ?: SearchFieldTarget.PICKUP
+    applyPickedPlace(target, place, vehicleType)
+    _uiState.update { it.copy(searchTarget = null, isSearchingPlaces = false) }
+  }
+
+  fun useCurrentGpsForActiveSearch(context: Context, vehicleType: VehicleType) {
+    val target = _uiState.value.searchTarget ?: return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isSearchingPlaces = true, isFetchingGps = true) }
+      when (val result = locationFetcher(context)) {
+        is LocationFetchResult.Success -> {
+          val point = result.point
+          val resolved = geocodingService.reverseGeocode(point.latitude, point.longitude)
+          applyPickedPlace(target, resolved.copy(isCurrentGps = true), vehicleType)
+          _uiState.update { state ->
+            state.copy(
+              userGpsLocation = point,
+              userGpsAccuracyMeters = result.accuracyMeters,
+              hasRealGpsFix = true,
+              isFetchingGps = false,
+              gpsErrorType = null,
+              mapRecenterEventId = state.mapRecenterEventId + 1,
+              searchTarget = null,
+              isSearchingPlaces = false,
+            )
+          }
+        }
+
+        LocationFetchResult.PermissionDenied -> {
+          _uiState.update { state ->
+            state.copy(
+              isFetchingGps = false,
+              isSearchingPlaces = false,
+              gpsErrorType = GpsErrorType.PERMISSION_DENIED,
+              gpsErrorEventId = state.gpsErrorEventId + 1,
+            )
+          }
+        }
+
+        LocationFetchResult.GpsDisabled -> {
+          _uiState.update { state ->
+            state.copy(
+              isFetchingGps = false,
+              isSearchingPlaces = false,
+              gpsErrorType = GpsErrorType.GPS_DISABLED,
+              gpsErrorEventId = state.gpsErrorEventId + 1,
+            )
+          }
+        }
+
+        LocationFetchResult.Unavailable -> {
+          _uiState.update { state ->
+            state.copy(
+              isFetchingGps = false,
+              isSearchingPlaces = false,
+              gpsErrorType = GpsErrorType.UNAVAILABLE,
+              gpsErrorEventId = state.gpsErrorEventId + 1,
+            )
+          }
+        }
+      }
+    }
+  }
+
+  fun enterMapPickMode(target: SearchFieldTarget? = null) {
+    val activeTarget = target ?: _uiState.value.searchTarget ?: SearchFieldTarget.PICKUP
+    val current = _uiState.value
+    val startPoint =
+      when (activeTarget) {
+        SearchFieldTarget.PICKUP ->
+          current.pickupLocation?.let { GeoPointData(it.latitude, it.longitude) } ?: current.userGpsLocation
+        SearchFieldTarget.DROP ->
+          current.dropLocation?.let { GeoPointData(it.latitude, it.longitude) } ?: current.userGpsLocation
+      }
+    _uiState.update {
+      it.copy(
+        searchTarget = null,
+        mapPickTarget = activeTarget,
+        mapPickCenter = startPoint,
+        mapPickResolvedPlace = null,
+        isReverseGeocoding = true,
+      )
+    }
+    onMapCenterChanged(startPoint.latitude, startPoint.longitude)
+  }
+
+  fun onMapCenterChanged(lat: Double, lng: Double) {
+    _uiState.update {
+      it.copy(
+        mapPickCenter = GeoPointData(lat, lng),
+        isReverseGeocoding = true,
+      )
+    }
+    reverseGeocodeJob?.cancel()
+    reverseGeocodeJob =
+      viewModelScope.launch {
+        delay(350L)
+        val place = geocodingService.reverseGeocode(lat, lng)
+        _uiState.update {
+          it.copy(
+            mapPickResolvedPlace = place,
+            isReverseGeocoding = false,
+          )
+        }
+      }
+  }
+
+  fun confirmMapPick(vehicleType: VehicleType) {
+    val state = _uiState.value
+    val target = state.mapPickTarget ?: return
+    val place =
+      state.mapPickResolvedPlace
+        ?: PlaceLocation(
+          id = "pin_${state.mapPickCenter.latitude}_${state.mapPickCenter.longitude}",
+          name = "Pinned Location",
+          nameHindi = "पिन की गई जगह",
+          locality = "Map Pin",
+          latitude = state.mapPickCenter.latitude,
+          longitude = state.mapPickCenter.longitude,
+        )
+    applyPickedPlace(target, place, vehicleType)
+    _uiState.update { it.copy(mapPickTarget = null, isReverseGeocoding = false) }
+  }
+
+  fun cancelMapPick() {
+    reverseGeocodeJob?.cancel()
+    _uiState.update { it.copy(mapPickTarget = null, isReverseGeocoding = false) }
+  }
+
+  private fun applyPickedPlace(
+    target: SearchFieldTarget,
+    place: PlaceLocation,
+    vehicleType: VehicleType,
+  ) {
+    _uiState.update { state ->
+      val nextPickup = if (target == SearchFieldTarget.PICKUP) place else state.pickupLocation
+      val nextDrop = if (target == SearchFieldTarget.DROP) place else state.dropLocation
+      state.copy(
+        pickupLocation = nextPickup,
+        dropLocation = nextDrop,
+        validationError = false,
+        errorMessage = null,
+      )
+    }
+    val updated = _uiState.value
+    if (updated.pickupLocation != null && updated.dropLocation != null) {
+      fetchRoute(updated.pickupLocation, updated.dropLocation, vehicleType)
+    }
+  }
+
+  fun fetchRoute(pickup: PlaceLocation, drop: PlaceLocation, vehicleType: VehicleType) {
+    routeJob?.cancel()
+    routeJob =
+      viewModelScope.launch {
+        _uiState.update { it.copy(isCalculatingRoute = true) }
+        val estimate = routingService.fetchDrivingRoute(pickup, drop)
+        val suggestedFare = DriverRideUtils.suggestedPerSeatFare(vehicleType, estimate.distanceKm)
+        _uiState.update { state ->
+          state.copy(
+            routeEstimate = estimate,
+            isCalculatingRoute = false,
+            pricePerSeatInput =
+              if (state.pricePerSeatInput.isBlank()) suggestedFare.toString()
+              else state.pricePerSeatInput,
+          )
+        }
+      }
+  }
+
+  fun onLandmarkChanged(note: String) {
+    _uiState.update { it.copy(landmarkNote = note.take(120)) }
+  }
+
+  fun onFareInputChanged(raw: String) {
+    val digitsOnly = raw.filter { it.isDigit() }.take(5)
+    _uiState.update { it.copy(pricePerSeatInput = digitsOnly, validationError = false) }
+  }
+
+  fun applyQuickFare(fareRupees: Int) {
+    _uiState.update {
+      it.copy(pricePerSeatInput = fareRupees.coerceIn(1, 10_000).toString(), validationError = false)
+    }
+  }
+
+  fun applySuggestedFare(vehicleType: VehicleType) {
+    val km = _uiState.value.routeEstimate?.distanceKm ?: return
+    val suggested = DriverRideUtils.suggestedPerSeatFare(vehicleType, km)
+    applyQuickFare(suggested)
+  }
+
+  fun selectDeparturePreset(preset: DeparturePreset) {
+    _uiState.update { it.copy(departurePreset = preset) }
+  }
+
+  fun setCustomDepartureTimestamp(timestampMillis: Long) {
+    _uiState.update {
+      it.copy(
+        departurePreset = DeparturePreset.CUSTOM,
+        customDepartureTimestamp = timestampMillis,
+      )
+    }
+  }
+
+  fun stepSeats(delta: Int, vehicleType: VehicleType) {
+    val maxSeats = DriverRideUtils.maxSeatsForVehicle(vehicleType)
+    _uiState.update { state ->
+      state.copy(selectedSeats = (state.selectedSeats + delta).coerceIn(1, maxSeats))
+    }
+  }
+
+  fun clearError() {
+    _uiState.update { it.copy(errorMessage = null, isOfflineError = false, validationError = false) }
+  }
+
+  private val boardingPinLockouts = mutableMapOf<String, com.example.util.PinLockoutState>()
+
+  fun clearPinError() {
+    _uiState.update { it.copy(pinDialogError = null, pinLockoutRemainingSeconds = 0) }
+  }
+
+  fun publishRide(
+    context: Context,
+    driverKyc: DriverKycApplicationDoc,
+    onPublished: () -> Unit,
+  ) {
+    val state = _uiState.value
+    if (state.isPublishing) return
+    if (state.activeRide != null) {
+      _uiState.update {
+        it.copy(errorMessage = "Active ride already exists")
+      }
+      return
+    }
+    val pickup = state.pickupLocation
+    val drop = state.dropLocation
+    val route = state.routeEstimate
+    val fare = state.parsedPricePerSeat
+    if (pickup == null || drop == null || route == null || fare !in 1..10_000) {
+      _uiState.update { it.copy(validationError = true) }
+      return
+    }
+
+    if (repository != null && !onlineChecker(context)) {
+      _uiState.update { it.copy(isOfflineError = true, errorMessage = null) }
+      return
+    }
+
+    val draft =
+      PostRideDraft(
+        driverPhone = driverKyc.verifiedPhoneNumber,
+        driverName = driverKyc.driverName,
+        driverPhotoUrl = driverKyc.selfiePhotoData,
+        driverVillage = driverKyc.villageName,
+        vehicleType = driverKyc.resolvedVehicleType(),
+        vehicleNumber = driverKyc.vehicleNumber,
+        pickup = pickup,
+        drop = drop,
+        landmarkNote = state.landmarkNote.trim(),
+        routeEstimate = route,
+        departureTimestamp = state.resolvedDepartureTimestamp,
+        pricePerSeat = fare,
+        totalSeats = state.selectedSeats.coerceIn(1, DriverRideUtils.maxSeatsForVehicle(driverKyc.resolvedVehicleType())),
+      )
+
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+          isPublishing = true,
+          isOfflineError = false,
+          errorMessage = null,
+          validationError = false,
+        )
+      }
+
+      if (repository == null) {
+        val localDoc =
+          RideDoc(
+            rideId = DriverRideUtils.generateRideId(),
+            userId = "local_driver",
+            driverPhone = draft.driverPhone,
+            driverName = draft.driverName,
+            driverPhotoUrl = draft.driverPhotoUrl,
+            driverVillage = draft.driverVillage,
+            isVerified = true,
+            vehicleType = draft.vehicleType.name,
+            vehicleNumber = draft.vehicleNumber,
+            fromName = draft.pickup.name,
+            fromLat = draft.pickup.latitude,
+            fromLng = draft.pickup.longitude,
+            pickupGeohash = DriverRideUtils.computeGeohash9(draft.pickup.latitude, draft.pickup.longitude),
+            toName = draft.drop.name,
+            toLat = draft.drop.latitude,
+            toLng = draft.drop.longitude,
+            dropGeohash = DriverRideUtils.computeGeohash9(draft.drop.latitude, draft.drop.longitude),
+            landmarkNote = draft.landmarkNote,
+            routePolylinePoints = DriverRideUtils.downsamplePolyline(draft.routeEstimate.polylinePoints),
+            distanceKm = draft.routeEstimate.distanceKm,
+            durationMins = draft.routeEstimate.durationMinutes,
+            departureTimestamp = draft.departureTimestamp,
+            pricePerSeat = draft.pricePerSeat,
+            totalSeats = draft.totalSeats,
+            availableSeats = draft.totalSeats,
+            status = RideLifecycleStatus.ACTIVE.value,
+          )
+        _uiState.update {
+          it.copy(
+            isPublishing = false,
+            activeRide = localDoc,
+            toastEventId = it.toastEventId + 1,
+            toastType = DriverRideToastType.RIDE_PUBLISHED,
+          )
+        }
+        onPublished()
+        return@launch
+      }
+
+      val result = repository.publishRide(draft)
+      result.fold(
+        onSuccess = { published ->
+          _uiState.update {
+            it.copy(
+              isPublishing = false,
+              activeRide = published,
+              pickupLocation = null,
+              dropLocation = null,
+              landmarkNote = "",
+              routeEstimate = null,
+              pricePerSeatInput = "",
+              departurePreset = DeparturePreset.NOW,
+              customDepartureTimestamp = null,
+              toastEventId = it.toastEventId + 1,
+              toastType = DriverRideToastType.RIDE_PUBLISHED,
+            )
+          }
+          syncLiveBroadcastLoop()
+          onPublished()
+        },
+        onFailure = { error ->
+          _uiState.update {
+            it.copy(
+              isPublishing = false,
+              isOfflineError = !onlineChecker(context),
+              errorMessage = error.localizedMessage ?: "Failed to publish ride",
+            )
+          }
+        },
+      )
+    }
+  }
+
+  fun acceptBooking(
+    context: Context,
+    booking: RideBookingDoc,
+  ) {
+    val ride = _uiState.value.activeRide ?: return
+    if (_uiState.value.acceptingBookingId != null || _uiState.value.decliningBookingId != null) return
+    if (repository != null && !onlineChecker(context)) {
+      _uiState.update { it.copy(isOfflineError = true) }
+      return
+    }
+
+    viewModelScope.launch {
+      _uiState.update { it.copy(acceptingBookingId = booking.bookingId, errorMessage = null) }
+      if (repository == null) {
+        _uiState.update { state ->
+          state.copy(
+            acceptingBookingId = null,
+            bookings =
+              state.bookings.map {
+                if (it.bookingId == booking.bookingId) it.copy(status = BookingStatus.ACCEPTED.value)
+                else it
+              },
+            toastEventId = state.toastEventId + 1,
+            toastType = DriverRideToastType.BOOKING_ACCEPTED,
+          )
+        }
+        return@launch
+      }
+
+      val result = repository.acceptBooking(ride.rideId, booking)
+      result.fold(
+        onSuccess = {
+          _uiState.update {
+            it.copy(
+              acceptingBookingId = null,
+              toastEventId = it.toastEventId + 1,
+              toastType = DriverRideToastType.BOOKING_ACCEPTED,
+            )
+          }
+        },
+        onFailure = { error ->
+          _uiState.update {
+            it.copy(
+              acceptingBookingId = null,
+              isOfflineError = !onlineChecker(context),
+              errorMessage = error.localizedMessage ?: "Failed to accept booking",
+            )
+          }
+        },
+      )
+    }
+  }
+
+  fun declineBooking(
+    context: Context,
+    booking: RideBookingDoc,
+    onSuccess: () -> Unit = {},
+  ) {
+    val ride = _uiState.value.activeRide ?: return
+    if (_uiState.value.acceptingBookingId != null || _uiState.value.decliningBookingId != null) return
+    if (repository != null && !onlineChecker(context)) {
+      _uiState.update { it.copy(isOfflineError = true) }
+      return
+    }
+
+    viewModelScope.launch {
+      _uiState.update { it.copy(decliningBookingId = booking.bookingId, errorMessage = null) }
+      if (repository == null) {
+        _uiState.update { state ->
+          val updatedRide =
+            state.activeRide?.let { active ->
+              active.copy(
+                availableSeats =
+                  (active.availableSeats + booking.seatsBooked).coerceAtMost(active.totalSeats)
+              )
+            }
+          state.copy(
+            decliningBookingId = null,
+            activeRide = updatedRide,
+            bookings =
+              state.bookings.map {
+                if (it.bookingId == booking.bookingId) it.copy(status = BookingStatus.CANCELLED.value)
+                else it
+              },
+            toastEventId = state.toastEventId + 1,
+            toastType = DriverRideToastType.BOOKING_DECLINED,
+          )
+        }
+        onSuccess()
+        return@launch
+      }
+
+      val result = repository.declineBooking(ride.rideId, booking)
+      result.fold(
+        onSuccess = {
+          _uiState.update {
+            it.copy(
+              decliningBookingId = null,
+              toastEventId = it.toastEventId + 1,
+              toastType = DriverRideToastType.BOOKING_DECLINED,
+            )
+          }
+          onSuccess()
+        },
+        onFailure = { error ->
+          _uiState.update {
+            it.copy(
+              decliningBookingId = null,
+              isOfflineError = !onlineChecker(context),
+              errorMessage = error.localizedMessage ?: "Failed to decline booking",
+            )
+          }
+        },
+      )
+    }
+  }
+
+  fun verifyBoardingPin(
+    context: Context,
+    booking: RideBookingDoc,
+    enteredPin: String,
+    onSuccess: () -> Unit,
+  ) {
+    val latestBooking =
+      _uiState.value.bookings.firstOrNull { it.bookingId == booking.bookingId } ?: booking
+    if (latestBooking.resolvedStatus() != BookingStatus.ACCEPTED) {
+      _uiState.update {
+        it.copy(
+          pinDialogError = "ACCEPT_FIRST",
+          errorMessage = "Accept booking before verifying boarding PIN.",
+        )
+      }
+      return
+    }
+    val nowMs = clockMs()
+    val currentLockout = boardingPinLockouts[latestBooking.bookingId] ?: com.example.util.PinLockoutState()
+    if (currentLockout.isLockedOut(nowMs)) {
+      val remainingSec = currentLockout.remainingLockoutSeconds(nowMs)
+      _uiState.update {
+        it.copy(
+          pinDialogError = "LOCKED_OUT",
+          pinLockoutRemainingSeconds = remainingSec,
+        )
+      }
+      return
+    }
+    val cleanPin = enteredPin.trim()
+    val pinMatches =
+      BoardingPinSecurity.verifyPin(
+        bookingId = latestBooking.bookingId,
+        enteredPin = cleanPin,
+        boardingPinHash = latestBooking.boardingPinHash,
+        legacyPlaintextPin = latestBooking.boardingPin,
+      )
+    if (!pinMatches) {
+      val nextLockout = currentLockout.registerFailure(nowMs)
+      boardingPinLockouts[latestBooking.bookingId] = nextLockout
+      if (nextLockout.isLockedOut(nowMs)) {
+        _uiState.update {
+          it.copy(
+            pinDialogError = "LOCKED_OUT",
+            pinLockoutRemainingSeconds = nextLockout.remainingLockoutSeconds(nowMs),
+          )
+        }
+      } else {
+        _uiState.update { it.copy(pinDialogError = "WRONG_PIN", pinLockoutRemainingSeconds = 0) }
+      }
+      return
+    }
+    boardingPinLockouts.remove(latestBooking.bookingId)
+    val ride = _uiState.value.activeRide ?: return
+    if (repository != null && !onlineChecker(context)) {
+      _uiState.update { it.copy(isOfflineError = true) }
+      return
+    }
+
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+          verifyingBookingId = booking.bookingId,
+          pinDialogError = null,
+          pinLockoutRemainingSeconds = 0,
+        )
+      }
+      if (repository == null) {
+        _uiState.update { state ->
+          state.copy(
+            verifyingBookingId = null,
+            bookings =
+              state.bookings.map {
+                if (it.bookingId == booking.bookingId) it.copy(status = BookingStatus.ONBOARD.value)
+                else it
+              },
+            toastEventId = state.toastEventId + 1,
+            toastType = DriverRideToastType.PASSENGER_ONBOARD,
+          )
+        }
+        onSuccess()
+        return@launch
+      }
+
+      val result = repository.verifyAndMarkPassengerOnboard(ride.rideId, booking.bookingId)
+      result.fold(
+        onSuccess = {
+          _uiState.update {
+            it.copy(
+              verifyingBookingId = null,
+              toastEventId = it.toastEventId + 1,
+              toastType = DriverRideToastType.PASSENGER_ONBOARD,
+            )
+          }
+          onSuccess()
+        },
+        onFailure = { error ->
+          _uiState.update {
+            it.copy(
+              verifyingBookingId = null,
+              isOfflineError = !onlineChecker(context),
+              errorMessage = error.localizedMessage ?: "Failed to update boarding status",
+            )
+          }
+        },
+      )
+    }
+  }
+
+  fun startTrip(context: Context) {
+    val ride = _uiState.value.activeRide ?: return
+    transitionRideStatus(
+      context = context,
+      ride = ride,
+      newStatus = RideLifecycleStatus.IN_PROGRESS,
+      toastType = DriverRideToastType.TRIP_STARTED,
+    )
+  }
+
+  fun completeTrip(context: Context) {
+    val state = _uiState.value
+    val ride = state.activeRide ?: return
+    if (state.isUpdatingLifecycle) return
+    if (repository != null && !onlineChecker(context)) {
+      _uiState.update { it.copy(isOfflineError = true) }
+      return
+    }
+
+    viewModelScope.launch {
+      _uiState.update { it.copy(isUpdatingLifecycle = true, errorMessage = null) }
+      if (repository == null) {
+        _uiState.update {
+          it.copy(
+            isUpdatingLifecycle = false,
+            activeRide = null,
+            bookings = emptyList(),
+            toastEventId = it.toastEventId + 1,
+            toastType = DriverRideToastType.TRIP_COMPLETED,
+          )
+        }
+        return@launch
+      }
+
+      val completeBookingsResult =
+        repository.completeAllOnboardBookings(ride.rideId, state.bookings)
+      if (completeBookingsResult.isFailure) {
+        val error = completeBookingsResult.exceptionOrNull()
+        _uiState.update {
+          it.copy(
+            isUpdatingLifecycle = false,
+            isOfflineError = !onlineChecker(context),
+            errorMessage = error?.localizedMessage ?: "Failed to complete passenger bookings",
+          )
+        }
+        return@launch
+      }
+      val result = repository.updateRideStatus(ride.rideId, RideLifecycleStatus.COMPLETED)
+      result.fold(
+        onSuccess = {
+          _uiState.update {
+            it.copy(
+              isUpdatingLifecycle = false,
+              activeRide = null,
+              bookings = emptyList(),
+              toastEventId = it.toastEventId + 1,
+              toastType = DriverRideToastType.TRIP_COMPLETED,
+            )
+          }
+        },
+        onFailure = { error ->
+          _uiState.update {
+            it.copy(
+              isUpdatingLifecycle = false,
+              isOfflineError = !onlineChecker(context),
+              errorMessage = error.localizedMessage ?: "Failed to complete trip",
+            )
+          }
+        },
+      )
+    }
+  }
+
+  fun cancelRide(context: Context) {
+    val state = _uiState.value
+    val ride = state.activeRide ?: return
+    if (state.hasOnboardPassenger) {
+      _uiState.update { it.copy(errorMessage = "CANNOT_CANCEL_ONBOARD") }
+      return
+    }
+    transitionRideStatus(
+      context = context,
+      ride = ride,
+      newStatus = RideLifecycleStatus.CANCELLED,
+      toastType = DriverRideToastType.RIDE_CANCELLED,
+    )
+  }
+
+  private fun transitionRideStatus(
+    context: Context,
+    ride: RideDoc,
+    newStatus: RideLifecycleStatus,
+    toastType: DriverRideToastType,
+  ) {
+    if (_uiState.value.isUpdatingLifecycle) return
+    if (repository != null && !onlineChecker(context)) {
+      _uiState.update { it.copy(isOfflineError = true) }
+      return
+    }
+
+    viewModelScope.launch {
+      _uiState.update { it.copy(isUpdatingLifecycle = true, errorMessage = null) }
+      if (repository == null) {
+        _uiState.update {
+          it.copy(
+            isUpdatingLifecycle = false,
+            activeRide =
+              if (newStatus == RideLifecycleStatus.CANCELLED || newStatus == RideLifecycleStatus.COMPLETED) null
+              else ride.copy(status = newStatus.value),
+            bookings =
+              if (newStatus == RideLifecycleStatus.CANCELLED || newStatus == RideLifecycleStatus.COMPLETED) emptyList()
+              else it.bookings,
+            toastEventId = it.toastEventId + 1,
+            toastType = toastType,
+          )
+        }
+        return@launch
+      }
+
+      val result = repository.updateRideStatus(ride.rideId, newStatus)
+      result.fold(
+        onSuccess = {
+          _uiState.update {
+            it.copy(
+              isUpdatingLifecycle = false,
+              activeRide =
+                if (newStatus == RideLifecycleStatus.CANCELLED || newStatus == RideLifecycleStatus.COMPLETED) null
+                else ride.copy(status = newStatus.value),
+              bookings =
+                if (newStatus == RideLifecycleStatus.CANCELLED || newStatus == RideLifecycleStatus.COMPLETED) emptyList()
+                else it.bookings,
+              toastEventId = it.toastEventId + 1,
+              toastType = toastType,
+            )
+          }
+        },
+        onFailure = { error ->
+          _uiState.update {
+            it.copy(
+              isUpdatingLifecycle = false,
+              isOfflineError = !onlineChecker(context),
+              errorMessage = error.localizedMessage ?: "Failed to update ride status",
+            )
+          }
+        },
+      )
+    }
+  }
+
+  override fun onCleared() {
+    activeRideJob?.cancel()
+    bookingsJob?.cancel()
+    searchDebounceJob?.cancel()
+    reverseGeocodeJob?.cancel()
+    routeJob?.cancel()
+    liveBroadcastJob?.cancel()
+    super.onCleared()
+  }
+
+  companion object {
+    fun factory(context: Context): ViewModelProvider.Factory =
+      object : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+          return DriverRideViewModel(repository = DriverRideRepository(context.applicationContext)) as T
+        }
+      }
+  }
+}

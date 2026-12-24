@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "104564622441",
+    "project_id": "desiride-full-app",
+    "storage_bucket": "desiride-full-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:104564622441:android:de08cbd3180bf3d9c0cef8",
+        "android_client_info": {
+          "package_name": "com.desiride"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDGOnwzru0YnJTwpLmpD2bs61AWFAJc8zM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

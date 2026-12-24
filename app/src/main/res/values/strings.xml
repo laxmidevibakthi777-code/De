@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">Desiride</string>
+    <string name="cd_language_toggle">Toggle language between Hindi and English</string>
+    <string name="cd_verified_driver">Verified Local Driver</string>
+    <string name="cd_swap_stops">Swap origin and destination stops</string>
+    <string name="cd_clear_filters">Clear route filters</string>
+    <string name="cd_call_driver">Call Driver</string>
+    <string name="cd_book_seat">Book Seat</string>
+    <string name="cd_vehicle_icon">Vehicle type</string>
+    <string name="cd_increase_seats">Increase seat count</string>
+    <string name="cd_decrease_seats">Decrease seat count</string>
+    <string name="cd_sim_card">SIM card slot</string>
+    <string name="cd_sim_selected">Selected SIM card</string>
+    <string name="cd_sim_security">SIM verification security</string>
+    <string name="cd_zero_commission">Zero commission direct cash or UPI payment</string>
+    <string name="cd_kyc_photo_preview">KYC document photo preview</string>
+    <string name="cd_close_preview">Close full-screen photo preview</string>
+    <string name="cd_zoom_in">Zoom in photo</string>
+    <string name="cd_zoom_out">Zoom out photo</string>
+    <string name="cd_back">Go back</string>
+    <string name="cd_user_selfie">User selfie profile photo</string>
+    <string name="cd_biometric_unlock">Unlock with Fingerprint or Face</string>
+    <string name="cd_toggle_pin_visibility">Toggle PIN visibility</string>
+    <string name="cd_backspace">Delete last digit</string>
+    <string name="cd_my_location">Center map on my GPS location</string>
+    <string name="cd_pick_on_map">Pick location on map</string>
+    <string name="cd_map_pin">Selected map location pin</string>
+    <string name="cd_close_search">Close location search</string>
+    <string name="cd_search_location">Search location across India</string>
+    <string name="cd_route_info">Estimated route distance and fare</string>
+</resources>

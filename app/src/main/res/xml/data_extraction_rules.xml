@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="desiride_fcm_prefs.xml" />
+        <exclude domain="file" path="datastore/sim_binding_prefs.preferences_pb" />
+        <exclude domain="file" path="datastore/notification_prefs.preferences_pb" />
+        <exclude domain="database" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="desiride_fcm_prefs.xml" />
+        <exclude domain="file" path="datastore/sim_binding_prefs.preferences_pb" />
+        <exclude domain="file" path="datastore/notification_prefs.preferences_pb" />
+        <exclude domain="database" path="." />
+    </device-transfer>
+</data-extraction-rules>

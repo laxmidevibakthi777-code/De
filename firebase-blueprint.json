@@ -1,0 +1,389 @@
+{
+  "entities": {
+    "PendingVerification": {
+      "title": "PendingVerification",
+      "description": "Tracks an outgoing SMS SIM-binding token awaiting webhook verification.",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "description": "6-digit verification token sent via SMS."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user initiating SIM binding."
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "Android hardware identifier (ANDROID_ID)."
+        },
+        "simSubscriptionId": {
+          "type": "integer",
+          "description": "Subscription ID of the selected SIM slot."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "verified"],
+          "description": "Verification lifecycle state."
+        },
+        "verifiedPhoneNumber": {
+          "type": "string",
+          "description": "Verified +91 E.164 phone number populated upon webhook verification."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when verification started (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when verification updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "token",
+        "userId",
+        "deviceId",
+        "simSubscriptionId",
+        "status",
+        "createdAt"
+      ]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Verified DesiRide Madhubani user bound to a hardware SIM and device.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this verified phone profile."
+        },
+        "verifiedPhoneNumber": {
+          "type": "string",
+          "description": "Verified +91 E.164 phone number."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "User full name entered during Stage A profile setup."
+        },
+        "selfiePhotoData": {
+          "type": "string",
+          "description": "Compressed Base64 JPEG selfie photo captured during onboarding."
+        },
+        "biometricEnabled": {
+          "type": "boolean",
+          "description": "Whether fingerprint/face biometric unlock is enabled on the user's device."
+        },
+        "fcmToken": {
+          "type": "string",
+          "description": "Firebase Cloud Messaging device token for booking confirmation and trip status notifications."
+        },
+        "boundSubscriptionId": {
+          "type": "integer",
+          "description": "Bound SIM subscription ID."
+        },
+        "deviceId": {
+          "type": "string",
+          "description": "Bound Android hardware ID (ANDROID_ID)."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["rider", "driver"],
+          "description": "User role in DesiRide Madhubani."
+        },
+        "driverStatus": {
+          "type": "string",
+          "enum": ["none", "pending", "verified"],
+          "description": "Driver onboarding verification state."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "verifiedPhoneNumber",
+        "boundSubscriptionId",
+        "deviceId",
+        "role",
+        "driverStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DriverKycApplication": {
+      "title": "DriverKycApplication",
+      "description": "Driver onboarding KYC application with compressed vehicle plate, selfie, and ID photos for admin review.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the driver applicant."
+        },
+        "verifiedPhoneNumber": {
+          "type": "string",
+          "description": "SIM-verified +91 phone number."
+        },
+        "driverName": {
+          "type": "string",
+          "description": "Full name of the driver."
+        },
+        "villageName": {
+          "type": "string",
+          "description": "Madhubani village or town locality."
+        },
+        "vehicleType": {
+          "type": "string",
+          "enum": ["E_RICKSHAW", "AUTO", "BIKE", "BOLERO"],
+          "description": "Vehicle category."
+        },
+        "vehicleNumber": {
+          "type": "string",
+          "description": "Registration plate number (e.g. BR-32-XX-1234)."
+        },
+        "licenseNumber": {
+          "type": "string",
+          "description": "Driving license or government ID number."
+        },
+        "selfiePhotoData": {
+          "type": "string",
+          "description": "Compressed Base64 JPEG thumbnail of driver selfie."
+        },
+        "vehiclePlatePhotoData": {
+          "type": "string",
+          "description": "Compressed Base64 JPEG thumbnail of vehicle number plate."
+        },
+        "idCardPhotoData": {
+          "type": "string",
+          "description": "Compressed Base64 JPEG thumbnail of driving license or ID card."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "description": "KYC review status."
+        },
+        "rejectionReason": {
+          "type": "string",
+          "description": "Optional reason when rejected by admin."
+        },
+        "reviewedBy": {
+          "type": "string",
+          "description": "Optional admin identifier who approved or rejected the application."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "verifiedPhoneNumber",
+        "driverName",
+        "villageName",
+        "vehicleType",
+        "vehicleNumber",
+        "licenseNumber",
+        "selfiePhotoData",
+        "vehiclePlatePhotoData",
+        "idCardPhotoData",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Ride": {
+      "title": "Ride",
+      "description": "Published Pan-India shared ride with 9-character pickup and drop geohashes.",
+      "type": "object",
+      "properties": {
+        "rideId": { "type": "string" },
+        "userId": { "type": "string" },
+        "driverPhone": { "type": "string" },
+        "driverName": { "type": "string" },
+        "driverPhotoUrl": { "type": "string" },
+        "driverVillage": { "type": "string" },
+        "isVerified": { "type": "boolean" },
+        "vehicleType": { "type": "string", "enum": ["E_RICKSHAW", "AUTO", "BIKE", "BOLERO"] },
+        "vehicleNumber": { "type": "string" },
+        "fromName": { "type": "string" },
+        "fromLat": { "type": "number" },
+        "fromLng": { "type": "number" },
+        "pickupGeohash": { "type": "string" },
+        "toName": { "type": "string" },
+        "toLat": { "type": "number" },
+        "toLng": { "type": "number" },
+        "dropGeohash": { "type": "string" },
+        "landmarkNote": { "type": "string" },
+        "routePolylinePoints": { "type": "array" },
+        "distanceKm": { "type": "number" },
+        "durationMins": { "type": "integer" },
+        "departureTimestamp": { "type": "integer" },
+        "pricePerSeat": { "type": "integer" },
+        "totalSeats": { "type": "integer" },
+        "availableSeats": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "in_progress", "completed", "cancelled"] },
+        "driverLiveLat": { "type": "number", "description": "Latest driver latitude broadcast during active/in_progress ride." },
+        "driverLiveLng": { "type": "number", "description": "Latest driver longitude broadcast during active/in_progress ride." },
+        "driverLiveUpdatedAt": { "type": "integer", "description": "Epoch milliseconds timestamp when live GPS location was sent." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "rideId",
+        "userId",
+        "driverPhone",
+        "driverName",
+        "driverVillage",
+        "isVerified",
+        "vehicleType",
+        "vehicleNumber",
+        "fromName",
+        "fromLat",
+        "fromLng",
+        "pickupGeohash",
+        "toName",
+        "toLat",
+        "toLng",
+        "dropGeohash",
+        "routePolylinePoints",
+        "distanceKm",
+        "durationMins",
+        "departureTimestamp",
+        "pricePerSeat",
+        "totalSeats",
+        "availableSeats",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RideBooking": {
+      "title": "RideBooking",
+      "description": "Passenger booking inside a ride's live manifest storing a SHA-256 boardingPinHash (plaintext PIN stays strictly in UserBooking).",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string" },
+        "rideId": { "type": "string" },
+        "driverUserId": { "type": "string" },
+        "passengerUserId": { "type": "string" },
+        "passengerName": { "type": "string" },
+        "passengerPhone": { "type": "string" },
+        "pickupNote": { "type": "string" },
+        "seatsBooked": { "type": "integer" },
+        "totalFare": { "type": "integer" },
+        "boardingPin": { "type": "string" },
+        "boardingPinHash": { "type": "string" },
+        "status": { "type": "string", "enum": ["confirmed", "accepted", "onboard", "completed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "bookingId",
+        "rideId",
+        "driverUserId",
+        "passengerUserId",
+        "passengerName",
+        "passengerPhone",
+        "seatsBooked",
+        "totalFare",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserBooking": {
+      "title": "UserBooking",
+      "description": "Mirrored passenger booking under users/{phone}/bookings with 4-digit Boarding PIN and trip summary.",
+      "type": "object",
+      "properties": {
+        "bookingId": { "type": "string" },
+        "rideId": { "type": "string" },
+        "driverUserId": { "type": "string" },
+        "passengerUserId": { "type": "string" },
+        "driverPhone": { "type": "string" },
+        "driverName": { "type": "string" },
+        "vehicleNumber": { "type": "string" },
+        "vehicleType": { "type": "string", "enum": ["E_RICKSHAW", "AUTO", "BIKE", "BOLERO"] },
+        "fromName": { "type": "string" },
+        "toName": { "type": "string" },
+        "pickupNote": { "type": "string" },
+        "seatsBooked": { "type": "integer" },
+        "totalFare": { "type": "integer" },
+        "boardingPin": { "type": "string" },
+        "status": { "type": "string", "enum": ["confirmed", "onboard", "completed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "bookingId",
+        "rideId",
+        "driverUserId",
+        "passengerUserId",
+        "driverPhone",
+        "driverName",
+        "vehicleNumber",
+        "vehicleType",
+        "fromName",
+        "toName",
+        "seatsBooked",
+        "totalFare",
+        "boardingPin",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/pending_verifications/{token}": {
+      "schema": {
+        "$ref": "#/entities/PendingVerification"
+      },
+      "description": "Real-time SIM verification handshake records keyed by 6-digit token."
+    },
+    "/users/{verifiedPhoneNumber}": {
+      "schema": {
+        "$ref": "#/entities/UserAccount"
+      },
+      "description": "Verified user profiles keyed by +91 E.164 mobile number."
+    },
+    "/driver_kyc_applications/{verifiedPhoneNumber}": {
+      "schema": {
+        "$ref": "#/entities/DriverKycApplication"
+      },
+      "description": "Driver KYC verification submissions reviewed by admin."
+    },
+    "/rides/{rideId}": {
+      "schema": {
+        "$ref": "#/entities/Ride"
+      },
+      "description": "Published Pan-India shared rides indexed by 9-char pickup/drop geohash."
+    },
+    "/rides/{rideId}/bookings/{bookingId}": {
+      "schema": {
+        "$ref": "#/entities/RideBooking"
+      },
+      "description": "Live passenger manifest bookings for a published ride."
+    },
+    "/users/{verifiedPhoneNumber}/bookings/{bookingId}": {
+      "schema": {
+        "$ref": "#/entities/UserBooking"
+      },
+      "description": "Mirrored rider booking records with 4-digit Boarding PIN for real-time offline-cached My Bookings tracking."
+    }
+  }
+}

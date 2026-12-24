@@ -1,0 +1,1057 @@
+package com.example
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
+import androidx.fragment.app.FragmentActivity
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.remote.FirestoreProvider
+import com.example.data.repository.DriverKycRepository
+import com.example.ui.auth.AuthLockStage
+import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.SimBindingScreen
+import com.example.ui.auth.SimBindingViewModel
+import com.example.ui.auth.UnlockScreen
+import com.example.ui.auth.signOutFromGoogle
+import com.example.ui.components.DesiRideBottomBar
+import com.example.ui.components.DesiRideTopAppBar
+import com.example.ui.components.SeatBookingBottomSheet
+import com.example.ui.driver.DriverDashboardScreen
+import com.example.ui.driver.PostRideScreen
+import com.example.ui.rider.MyBookingsScreen
+import com.example.ui.screens.AdminApprovalScreen
+import com.example.ui.screens.AdminPortalScreen
+import com.example.ui.screens.AdminVaultGateScreen
+import com.example.ui.screens.DriverGateScreen
+import com.example.ui.screens.DriverKycScreen
+import com.example.ui.screens.RiderHomeScreen
+import com.example.ui.state.localizedCopy
+import com.example.ui.theme.DesiRideTheme
+import com.example.ui.theme.PrimaryGreen
+import com.example.ui.viewmodel.AdminPortalViewModel
+import com.example.ui.viewmodel.DriverRideToastType
+import com.example.ui.viewmodel.DriverRideViewModel
+import com.example.ui.viewmodel.DriverSubRoute
+import com.example.ui.viewmodel.DriverSuccessType
+import com.example.ui.viewmodel.DriverViewModel
+import com.example.ui.viewmodel.GpsErrorType
+import com.example.ui.viewmodel.MainTab
+import com.example.ui.viewmodel.MainViewModel
+import com.example.util.AppCheckInitializer
+import com.example.util.FcmTokenHelper
+import com.example.util.LocationHelper
+import com.example.util.NotificationDiffTracker
+import com.example.util.RideNotificationCenter
+import com.example.util.SafeUriHelper
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+
+class MainActivity : FragmentActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    AppCheckInitializer.initializeSafely(applicationContext)
+    FirestoreProvider.getDatabase(applicationContext)
+    enableEdgeToEdge(
+      statusBarStyle = SystemBarStyle.dark(PrimaryGreen.toArgb()),
+    )
+    setContent {
+      val mainViewModel: MainViewModel = viewModel(factory = MainViewModel.factory(applicationContext))
+      val mainUiState by mainViewModel.uiState.collectAsStateWithLifecycle()
+      val isDark = mainUiState.isDarkTheme
+      LaunchedEffect(isDark) {
+        enableEdgeToEdge(
+          statusBarStyle =
+            if (isDark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            else SystemBarStyle.dark(PrimaryGreen.toArgb()),
+          navigationBarStyle =
+            if (isDark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            else SystemBarStyle.light(
+              android.graphics.Color.TRANSPARENT,
+              android.graphics.Color.TRANSPARENT,
+            ),
+        )
+      }
+      DesiRideTheme(darkTheme = isDark) {
+        DesiRideRoot()
+      }
+    }
+  }
+}
+
+@Composable
+fun DesiRideRoot() {
+  val context = LocalContext.current
+  val mainViewModel: MainViewModel = viewModel(factory = MainViewModel.factory(context))
+  val scope = rememberCoroutineScope()
+  val credentialManager = remember(context) { CredentialManager.create(context) }
+  val mainUiState by mainViewModel.uiState.collectAsStateWithLifecycle()
+
+  var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+  DisposableEffect(Unit) {
+    val listener = FirebaseAuth.AuthStateListener { auth -> currentUser = auth.currentUser }
+    Firebase.auth.addAuthStateListener(listener)
+    onDispose { Firebase.auth.removeAuthStateListener(listener) }
+  }
+
+  val user = currentUser
+  if (user == null) {
+    AuthScreen(
+      language = mainUiState.selectedLanguage,
+      onToggleLanguage = mainViewModel::toggleLanguage,
+      onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+    )
+  } else {
+    val uid = user.uid
+    var hasAdminClaim by remember(uid) { mutableStateOf(false) }
+    LaunchedEffect(uid) {
+      hasAdminClaim =
+        runCatching {
+          user.getIdToken(false).await().claims["admin"] == true
+        }.getOrDefault(false)
+    }
+    // Prefer Admin-SDK custom claim (`admin: true`); keep verified email fallback ONLY until
+    // operator confirms custom-claim bootstrap and approves removing fallback from rules.
+    val isAdmin =
+      hasAdminClaim ||
+        (user.isEmailVerified &&
+          user.email.equals(DriverKycRepository.ADMIN_EMAIL, ignoreCase = true))
+
+    key(uid) {
+      val simBindingViewModel: SimBindingViewModel =
+        viewModel(key = uid, factory = SimBindingViewModel.factory(context))
+      val driverViewModel: DriverViewModel =
+        viewModel(key = "driver_$uid", factory = DriverViewModel.factory(context))
+      val driverRideViewModel: DriverRideViewModel =
+        viewModel(key = "driver_ride_$uid", factory = DriverRideViewModel.factory(context))
+      val adminPortalViewModel: AdminPortalViewModel =
+        viewModel(key = "admin_portal_$uid", factory = AdminPortalViewModel.factory(context))
+      val simUiState by simBindingViewModel.uiState.collectAsStateWithLifecycle()
+      val driverUiState by driverViewModel.uiState.collectAsStateWithLifecycle()
+
+      LaunchedEffect(uid) {
+        simBindingViewModel.checkHardwareLockAndSims(context)
+      }
+
+      LaunchedEffect(uid, isAdmin, simUiState.stage, simUiState.boundRecord?.phoneNumber, simUiState.boundRecord?.role) {
+        if (simUiState.stage == AuthLockStage.UNLOCKED_MAIN_APP) {
+          val isDriverOrAdmin = simUiState.boundRecord?.role == "driver" || isAdmin
+          if (isDriverOrAdmin) {
+            driverViewModel.startObserving(userId = uid, isAdmin = isAdmin)
+          }
+          if (simUiState.boundRecord?.role != "driver" || isAdmin) {
+            val gps = mainUiState.userGpsLocation
+            mainViewModel.startObservingLiveRides(gps.latitude, gps.longitude)
+            val boundPhone = simUiState.boundRecord?.phoneNumber.orEmpty()
+            if (boundPhone.isNotBlank()) {
+              mainViewModel.startObservingMyBookings(
+                riderPhone = boundPhone,
+                riderUserId = uid,
+              )
+              FcmTokenHelper.syncCurrentFcmToken(context, boundPhone)
+            }
+          }
+        }
+      }
+
+      LaunchedEffect(uid, mainUiState.hasRealGpsFix, mainUiState.userGpsLocation) {
+        if (mainUiState.hasRealGpsFix) {
+          driverRideViewModel.seedGpsLocation(
+            point = mainUiState.userGpsLocation,
+            accuracyMeters = mainUiState.userGpsAccuracyMeters,
+          )
+        }
+      }
+
+      LaunchedEffect(uid, driverUiState.myApplication?.status, simUiState.stage, simUiState.boundRecord?.role) {
+        val approvedApp = driverUiState.myApplication?.takeIf { it.status == "approved" }
+        val isDriverOrAdmin = simUiState.boundRecord?.role == "driver" || isAdmin
+        if (simUiState.stage == AuthLockStage.UNLOCKED_MAIN_APP && approvedApp != null && isDriverOrAdmin) {
+          driverRideViewModel.startObserving(
+            driverUserId = uid,
+            vehicleType = approvedApp.resolvedVehicleType(),
+          )
+          driverRideViewModel.refreshGpsLocation(context, recenterMap = true)
+        }
+      }
+
+      LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        driverRideViewModel.setLiveLocationForegroundContext(context, isForeground = true)
+      }
+
+      LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        driverRideViewModel.setLiveLocationForegroundContext(context, isForeground = false)
+      }
+
+      LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        simBindingViewModel.checkHardwareLockAndSims(context)
+      }
+
+      when (simUiState.stage) {
+        AuthLockStage.CHECKING -> {
+          Box(
+            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.Center,
+          ) {
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+          }
+        }
+
+        AuthLockStage.STAGE_A_PHONE_HINT,
+        AuthLockStage.STAGE_A_PROFILE_SETUP -> {
+          SimBindingScreen(
+            uiState = simUiState,
+            language = mainUiState.selectedLanguage,
+            onToggleLanguage = mainViewModel::toggleLanguage,
+            onPhoneNumberChanged = simBindingViewModel::onPhoneNumberChanged,
+            onRequestHintStarted = { simBindingViewModel.setRequestingPhoneHint(true) },
+            onPhoneHintSelected = simBindingViewModel::onPhoneHintSelected,
+            onPhoneHintUnavailable = simBindingViewModel::onPhoneHintUnavailable,
+            onPhoneHintCancelled = simBindingViewModel::onPhoneHintCancelled,
+            onConfirmPhoneClick = { simBindingViewModel.confirmPhoneNumber(context) },
+            onBackToPhoneStep = simBindingViewModel::backToPhoneStep,
+            onFullNameChanged = simBindingViewModel::onFullNameChanged,
+            onSelfieCaptured = simBindingViewModel::onSelfieBitmapCaptured,
+            onSetupPinChanged = simBindingViewModel::onSetupPinChanged,
+            onBiometricToggleChanged = simBindingViewModel::onBiometricToggleChanged,
+            onRoleSelected = simBindingViewModel::onRoleSelected,
+            onCompleteProfileSetup = { simBindingViewModel.completeProfileSetup(context) },
+            onTermsAcceptedChanged = simBindingViewModel::onTermsAcceptedChanged,
+            onSwitchGoogleAccount = {
+              FcmTokenHelper.clearCachedVerifiedPhone(context)
+              signOutFromGoogle(credentialManager = credentialManager, scope = scope)
+            },
+            onRetryExistingAccountCheck = {
+              simBindingViewModel.retryExistingAccountCheck(context)
+            },
+          )
+        }
+
+        AuthLockStage.STAGE_B_UNLOCK -> {
+          val record = simUiState.boundRecord
+          if (record != null) {
+            UnlockScreen(
+              record = record,
+              uiState = simUiState,
+              language = mainUiState.selectedLanguage,
+              onToggleLanguage = mainViewModel::toggleLanguage,
+              onBiometricPromptLaunched = simBindingViewModel::markBiometricPromptLaunched,
+              onBiometricSuccess = simBindingViewModel::onBiometricUnlockSuccess,
+              onBiometricError = simBindingViewModel::onBiometricUnlockError,
+              onPinDigitClick = simBindingViewModel::appendUnlockPinDigit,
+              onPinBackspace = simBindingViewModel::backspaceUnlockPin,
+              onPinTextChanged = simBindingViewModel::onUnlockPinChanged,
+              onVerifyPinClick = { simBindingViewModel.verifyUnlockPin() },
+              onContinueWithGoogleAccount = simBindingViewModel::onVerifiedGoogleSignInUnlock,
+              onSwitchGoogleAccount = {
+                FcmTokenHelper.clearCachedVerifiedPhone(context)
+                signOutFromGoogle(credentialManager = credentialManager, scope = scope)
+              },
+              onRebindSimClick = {
+                FcmTokenHelper.clearCachedVerifiedPhone(context)
+                simBindingViewModel.logoutAndRebindSim()
+              },
+            )
+          } else {
+            Box(
+              modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+              contentAlignment = Alignment.Center,
+            ) {
+              CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            }
+          }
+        }
+
+        AuthLockStage.UNLOCKED_MAIN_APP -> {
+          DesiRideApp(
+            mainViewModel = mainViewModel,
+            driverViewModel = driverViewModel,
+            driverRideViewModel = driverRideViewModel,
+            adminPortalViewModel = adminPortalViewModel,
+            userId = uid,
+            adminEmail = user.email.orEmpty(),
+            isAdmin = isAdmin,
+            boundPhoneNumber = simUiState.boundRecord?.phoneNumber,
+            boundFullName = simUiState.boundRecord?.fullName,
+            boundSelfieBase64 = simUiState.boundRecord?.selfieBase64,
+            boundCarrierName = simUiState.boundRecord?.carrierName,
+            boundRole = simUiState.boundRecord?.role ?: "rider",
+            onLogoutRebindSim = {
+              FcmTokenHelper.clearCachedVerifiedPhone(context)
+              simBindingViewModel.logoutAndRebindSim()
+            },
+            onSwitchGoogleAccount = {
+              FcmTokenHelper.clearCachedVerifiedPhone(context)
+              signOutFromGoogle(credentialManager = credentialManager, scope = scope)
+            },
+            onUpgradeToDriver = { simBindingViewModel.upgradeRoleToDriver(context) },
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun DesiRideApp(
+  mainViewModel: MainViewModel = viewModel(),
+  driverViewModel: DriverViewModel = remember { DriverViewModel(repository = null) },
+  driverRideViewModel: DriverRideViewModel = remember { DriverRideViewModel(repository = null) },
+  adminPortalViewModel: AdminPortalViewModel = remember { AdminPortalViewModel(repository = null) },
+  userId: String = "",
+  adminEmail: String = "",
+  isAdmin: Boolean = false,
+  boundPhoneNumber: String? = null,
+  boundFullName: String? = null,
+  boundSelfieBase64: String? = null,
+  boundCarrierName: String? = null,
+  boundRole: String = "rider",
+  onLogoutRebindSim: (() -> Unit)? = null,
+  onSwitchGoogleAccount: (() -> Unit)? = null,
+  onUpgradeToDriver: (() -> Unit)? = null,
+) {
+  val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
+  val driverUiState by driverViewModel.uiState.collectAsStateWithLifecycle()
+  val driverRideUiState by driverRideViewModel.uiState.collectAsStateWithLifecycle()
+  val adminPortalUiState by adminPortalViewModel.uiState.collectAsStateWithLifecycle()
+  val copy = remember(uiState.selectedLanguage) { localizedCopy(uiState.selectedLanguage) }
+
+  LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+    if (adminPortalUiState.isVisible) {
+      adminPortalViewModel.closeAndLock()
+    }
+  }
+  val snackbarHostState = remember { SnackbarHostState() }
+  val coroutineScope = rememberCoroutineScope()
+  val context = LocalContext.current
+
+  val diffTracker = remember(userId) { NotificationDiffTracker() }
+
+  val notificationPermissionLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+  LaunchedEffect(Unit) {
+    RideNotificationCenter.ensureAllChannels(context)
+    if (
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        !Build.FINGERPRINT.equals("robolectric", ignoreCase = true) &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+          PackageManager.PERMISSION_GRANTED
+    ) {
+      notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+  }
+
+  val latestIsHindi by androidx.compose.runtime.rememberUpdatedState(
+    uiState.selectedLanguage == com.example.data.model.AppLanguage.HINDI
+  )
+
+  LaunchedEffect(driverRideUiState.activeRide?.rideId, driverRideUiState.bookings) {
+    val events =
+      diffTracker.onDriverBookingsSnapshot(
+        activeRideId = driverRideUiState.activeRide?.rideId,
+        bookings = driverRideUiState.bookings,
+        isHindi = latestIsHindi,
+      )
+    events.forEach { event ->
+      RideNotificationCenter.dispatch(context, event, uiState.notificationPrefs)
+      coroutineScope.launch { snackbarHostState.showSnackbar(event.snackbarMessage) }
+    }
+  }
+
+  LaunchedEffect(uiState.myBookings) {
+    val events =
+      diffTracker.onRiderBookingsSnapshot(
+        bookings = uiState.myBookings,
+        isHindi = latestIsHindi,
+      )
+    events.forEach { event ->
+      RideNotificationCenter.dispatch(context, event, uiState.notificationPrefs)
+      coroutineScope.launch { snackbarHostState.showSnackbar(event.snackbarMessage) }
+    }
+  }
+
+  LaunchedEffect(driverUiState.myApplication?.verifiedPhoneNumber, driverUiState.myApplication?.status) {
+    val events =
+      diffTracker.onMyKycSnapshot(
+        application = driverUiState.myApplication,
+        isHindi = latestIsHindi,
+      )
+    events.forEach { event ->
+      RideNotificationCenter.dispatch(context, event, uiState.notificationPrefs)
+      coroutineScope.launch { snackbarHostState.showSnackbar(event.snackbarMessage) }
+    }
+  }
+
+  LaunchedEffect(isAdmin, driverUiState.adminApplications) {
+    if (isAdmin) {
+      val events =
+        diffTracker.onAdminApplicationsSnapshot(
+          applications = driverUiState.adminApplications,
+          isHindi = latestIsHindi,
+        )
+      events.forEach { event ->
+        RideNotificationCenter.dispatch(context, event, uiState.notificationPrefs)
+        coroutineScope.launch { snackbarHostState.showSnackbar(event.snackbarMessage) }
+      }
+    }
+  }
+
+  LaunchedEffect(uiState.activeTab) {
+    snackbarHostState.currentSnackbarData?.dismiss()
+  }
+
+  LaunchedEffect(driverUiState.successEventId) {
+    if (driverUiState.successEventId > 0) {
+      val message =
+        when (driverUiState.successMessageType) {
+          DriverSuccessType.KYC_SUBMITTED -> copy.kycSubmitSuccess
+          DriverSuccessType.ADMIN_APPROVED -> copy.adminApprovedToast
+          DriverSuccessType.ADMIN_REJECTED -> copy.adminRejectedToast
+          null -> null
+        }
+      if (!message.isNullOrBlank()) {
+        snackbarHostState.showSnackbar(message)
+      }
+    }
+  }
+
+  LaunchedEffect(driverRideUiState.toastEventId) {
+    if (driverRideUiState.toastEventId > 0) {
+      val msg =
+        when (driverRideUiState.toastType) {
+          DriverRideToastType.RIDE_PUBLISHED -> copy.postRideSuccessToast
+          DriverRideToastType.BOOKING_ACCEPTED -> copy.bookingAcceptedToast
+          DriverRideToastType.BOOKING_DECLINED -> copy.bookingDeclinedToast
+          DriverRideToastType.PASSENGER_ONBOARD -> copy.passengerOnboardSuccess
+          DriverRideToastType.TRIP_STARTED -> copy.tripStartedToast
+          DriverRideToastType.TRIP_COMPLETED -> copy.tripCompletedToast
+          DriverRideToastType.RIDE_CANCELLED -> copy.rideCancelledToast
+          null -> null
+        }
+      if (!msg.isNullOrBlank()) {
+        snackbarHostState.showSnackbar(msg)
+      }
+    }
+  }
+
+  val latestCopy by androidx.compose.runtime.rememberUpdatedState(copy)
+
+  LaunchedEffect(driverUiState.isOfflineError, driverUiState.errorMessage) {
+    val msg =
+      when {
+        driverUiState.isOfflineError -> latestCopy.offlineErrorMessage
+        driverUiState.errorMessage != null -> driverUiState.errorMessage
+        else -> null
+      }
+    if (!msg.isNullOrBlank()) {
+      snackbarHostState.showSnackbar(msg)
+      driverViewModel.clearError()
+    }
+  }
+
+  LaunchedEffect(
+    driverRideUiState.isOfflineError,
+    driverRideUiState.errorMessage,
+    driverRideUiState.validationError,
+  ) {
+    val msg =
+      when {
+        driverRideUiState.isOfflineError -> latestCopy.offlineErrorMessage
+        driverRideUiState.errorMessage == "CANNOT_CANCEL_ONBOARD" -> latestCopy.cancelBlockedOnboardNote
+        driverRideUiState.errorMessage != null -> driverRideUiState.errorMessage
+        driverRideUiState.validationError -> latestCopy.postRideValidationError
+        else -> null
+      }
+    if (!msg.isNullOrBlank()) {
+      snackbarHostState.showSnackbar(msg)
+      driverRideViewModel.clearError()
+    }
+  }
+
+  LaunchedEffect(uiState.gpsErrorEventId) {
+    val errType = uiState.gpsErrorType
+    if (uiState.gpsErrorEventId > 0 && errType != null) {
+      val msg =
+        when (errType) {
+          GpsErrorType.PERMISSION_DENIED -> copy.gpsPermissionDeniedError
+          GpsErrorType.GPS_DISABLED -> copy.gpsDisabledError
+          GpsErrorType.UNAVAILABLE -> copy.gpsUnavailableError
+        }
+      val action = if (errType == GpsErrorType.GPS_DISABLED) copy.enableGpsAction else null
+      val res = snackbarHostState.showSnackbar(message = msg, actionLabel = action)
+      if (res == SnackbarResult.ActionPerformed && errType == GpsErrorType.GPS_DISABLED) {
+        LocationHelper.openLocationSettings(context)
+      }
+      mainViewModel.clearGpsError()
+    }
+  }
+
+  LaunchedEffect(driverRideUiState.gpsErrorEventId) {
+    val errType = driverRideUiState.gpsErrorType
+    if (driverRideUiState.gpsErrorEventId > 0 && errType != null) {
+      val msg =
+        when (errType) {
+          GpsErrorType.PERMISSION_DENIED -> copy.gpsPermissionDeniedError
+          GpsErrorType.GPS_DISABLED -> copy.gpsDisabledError
+          GpsErrorType.UNAVAILABLE -> copy.gpsUnavailableError
+        }
+      val action = if (errType == GpsErrorType.GPS_DISABLED) copy.enableGpsAction else null
+      val res = snackbarHostState.showSnackbar(message = msg, actionLabel = action)
+      if (res == SnackbarResult.ActionPerformed && errType == GpsErrorType.GPS_DISABLED) {
+        LocationHelper.openLocationSettings(context)
+      }
+      driverRideViewModel.clearGpsError()
+    }
+  }
+
+  LaunchedEffect(boundRole, isAdmin) {
+    if (boundRole == "driver" && uiState.activeTab != MainTab.DRIVER) {
+      mainViewModel.selectTab(MainTab.DRIVER)
+    } else if (boundRole != "driver" && !isAdmin && uiState.activeTab == MainTab.DRIVER) {
+      mainViewModel.selectTab(MainTab.RIDER)
+    }
+  }
+
+  val homeTab = if (boundRole == "driver") MainTab.DRIVER else MainTab.RIDER
+  BackHandler(
+    enabled =
+      uiState.activeTab != homeTab &&
+        !(uiState.activeTab == MainTab.DRIVER && driverUiState.subRoute != DriverSubRoute.GATE)
+  ) {
+    mainViewModel.selectTab(homeTab)
+  }
+
+  BackHandler(
+    enabled = uiState.activeTab == MainTab.DRIVER && driverUiState.subRoute != DriverSubRoute.GATE
+  ) {
+    if (driverUiState.subRoute == DriverSubRoute.POST_RIDE) {
+      driverViewModel.openDriverDashboard()
+    } else {
+      driverViewModel.backToGate()
+    }
+  }
+
+  val showStandardTopBar = uiState.activeTab == MainTab.DRIVER
+
+  Scaffold(
+    modifier = Modifier.fillMaxSize(),
+    containerColor = MaterialTheme.colorScheme.background,
+    contentWindowInsets =
+      if (showStandardTopBar) WindowInsets.safeDrawing else WindowInsets(0, 0, 0, 0),
+    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+    topBar = {
+      if (showStandardTopBar) {
+        DesiRideTopAppBar(
+          language = uiState.selectedLanguage,
+          copy = copy,
+          onToggleLanguage = mainViewModel::toggleLanguage,
+          boundPhoneNumber = boundPhoneNumber,
+          boundFullName = boundFullName,
+          boundCarrierName = boundCarrierName,
+          boundRole = boundRole,
+          isDarkTheme = uiState.isDarkTheme,
+          onToggleTheme = mainViewModel::toggleTheme,
+          notificationPrefs = uiState.notificationPrefs,
+          onSetAlertsEnabled = mainViewModel::setAlertsEnabled,
+          onSetSoundEnabled = mainViewModel::setSoundEnabled,
+          onSetVibrationEnabled = mainViewModel::setVibrationEnabled,
+          emergencyContacts = uiState.emergencyContacts,
+          onAddEmergencyContact = mainViewModel::addEmergencyContact,
+          onRemoveEmergencyContact = mainViewModel::removeEmergencyContact,
+          userGpsLocation = uiState.userGpsLocation,
+          onLogoutRebindSim = onLogoutRebindSim,
+          onSwitchGoogleAccount = onSwitchGoogleAccount,
+          onUpgradeToDriver = onUpgradeToDriver,
+          onSecretAdminTrigger = { adminPortalViewModel.openSecretVaultGate(isAdmin) },
+        )
+      }
+    },
+    bottomBar = {
+      if (boundRole != "driver" || isAdmin) {
+        DesiRideBottomBar(
+          activeTab = uiState.activeTab,
+          role = if (isAdmin) "driver" else boundRole,
+          copy = copy,
+          onSelectTab = mainViewModel::selectTab,
+        )
+      }
+    },
+  ) { innerPadding ->
+    Crossfade(
+      targetState = uiState.activeTab,
+      label = "main_tab_crossfade",
+      modifier = Modifier.padding(innerPadding),
+    ) { tab ->
+      when (tab) {
+        MainTab.RIDER ->
+          RiderHomeScreen(
+            uiState = uiState,
+            language = uiState.selectedLanguage,
+            copy = copy,
+            boundPhoneNumber = boundPhoneNumber,
+            boundFullName = boundFullName,
+            boundSelfieBase64 = boundSelfieBase64,
+            boundCarrierName = boundCarrierName,
+            boundRole = boundRole,
+            onToggleLanguage = mainViewModel::toggleLanguage,
+            onToggleTheme = mainViewModel::toggleTheme,
+            onSetAlertsEnabled = mainViewModel::setAlertsEnabled,
+            onSetSoundEnabled = mainViewModel::setSoundEnabled,
+            onSetVibrationEnabled = mainViewModel::setVibrationEnabled,
+            onAddEmergencyContact = mainViewModel::addEmergencyContact,
+            onRemoveEmergencyContact = mainViewModel::removeEmergencyContact,
+            onLogoutRebindSim = onLogoutRebindSim,
+            onSwitchGoogleAccount = onSwitchGoogleAccount,
+            onUpgradeToDriver = onUpgradeToDriver,
+            onSecretAdminTrigger = { adminPortalViewModel.openSecretVaultGate(isAdmin) },
+            onRefreshGpsLocation = { recenter ->
+              mainViewModel.refreshGpsLocation(context, recenterMap = recenter)
+            },
+            onRecenterMap = { mainViewModel.requestMapRecenter(context) },
+            onOpenSearchSheet = mainViewModel::openSearchSheet,
+            onCloseSearchSheet = mainViewModel::closeSearchSheet,
+            onSearchQueryChanged = mainViewModel::onSearchQueryChanged,
+            onSelectSearchPlace = mainViewModel::selectSearchPlace,
+            onUseCurrentGpsForSearch = { mainViewModel.useCurrentGpsForActiveSearch(context) },
+            onEnterMapPickMode = mainViewModel::enterMapPickMode,
+            onMapCenterChanged = mainViewModel::onMapCenterChanged,
+            onConfirmMapPin = mainViewModel::confirmMapPickedLocation,
+            onCancelMapPin = mainViewModel::cancelMapPickMode,
+            onSwapLocations = mainViewModel::swapLocations,
+            onClearFilters = mainViewModel::clearFilters,
+            onSelectVehicleFilter = mainViewModel::selectVehicleFilter,
+            onSelectRideCard = mainViewModel::selectRideCard,
+            onClearSelectedRidePreview = mainViewModel::clearSelectedRidePreview,
+            onRefreshLiveRides = {
+              val ref = uiState.pickupLocation
+              val lat = ref?.latitude ?: uiState.userGpsLocation.latitude
+              val lng = ref?.longitude ?: uiState.userGpsLocation.longitude
+              mainViewModel.startObservingLiveRides(lat, lng, forceRestart = true)
+            },
+            onOpenDriverMode = if (isAdmin || boundRole == "driver") {
+              { mainViewModel.selectTab(MainTab.DRIVER) }
+            } else {
+              null
+            },
+            onBookClick = mainViewModel::openBookingDialog,
+            onToggleSavePlace = mainViewModel::toggleFavoritePlace,
+            onRemoveSavedPlace = mainViewModel::removeFavoritePlace,
+            onApplyRecentRoute = mainViewModel::applyRecentRoute,
+            onCallClick = { ride ->
+              val phone = SafeUriHelper.sanitizePhoneForDial(ride.driverPhone)
+              if (phone.isBlank()) {
+                coroutineScope.launch { snackbarHostState.showSnackbar(copy.dialerErrorText) }
+              } else {
+                val dialIntent = Intent(Intent.ACTION_DIAL, "tel:$phone".toUri())
+                try {
+                  context.startActivity(dialIntent)
+                } catch (_: ActivityNotFoundException) {
+                  coroutineScope.launch { snackbarHostState.showSnackbar(copy.dialerErrorText) }
+                }
+              }
+            },
+          )
+
+        MainTab.DRIVER ->
+          Crossfade(
+            targetState = driverUiState.subRoute,
+            label = "driver_subroute_crossfade",
+          ) { subRoute ->
+            when (subRoute) {
+              DriverSubRoute.GATE ->
+                DriverGateScreen(
+                  uiState = driverUiState,
+                  language = uiState.selectedLanguage,
+                  copy = copy,
+                  onStartOrEditKyc = driverViewModel::openKycForm,
+                  onRefreshStatus = {
+                    driverViewModel.refreshStatus(userId = userId, isAdmin = isAdmin)
+                  },
+                  onOpenAdminApproval = driverViewModel::openAdminApproval,
+                  onOpenDriverDashboard = driverViewModel::openDriverDashboard,
+                  onOpenPostRide = driverViewModel::openPostRide,
+                )
+
+              DriverSubRoute.KYC_FORM ->
+                DriverKycScreen(
+                  uiState = driverUiState,
+                  language = uiState.selectedLanguage,
+                  copy = copy,
+                  onBackClick = driverViewModel::backToGate,
+                  onDriverNameChanged = driverViewModel::onDriverNameChanged,
+                  onVillageNameChanged = driverViewModel::onVillageNameChanged,
+                  onVehicleTypeSelected = driverViewModel::onVehicleTypeSelected,
+                  onVehicleNumberChanged = driverViewModel::onVehicleNumberChanged,
+                  onLicenseNumberChanged = driverViewModel::onLicenseNumberChanged,
+                  onAttachPhotoUri = { slot, uri ->
+                    driverViewModel.attachPhotoFromUri(context, slot, uri)
+                  },
+                  onAttachPhotoBitmap = driverViewModel::attachPhotoFromBitmap,
+                  onSubmitKyc = {
+                    val phone = boundPhoneNumber?.trim().orEmpty()
+                    if (phone.isBlank()) {
+                      coroutineScope.launch {
+                        snackbarHostState.showSnackbar(copy.simNotVerifiedError)
+                      }
+                    } else {
+                      driverViewModel.submitKyc(
+                        context = context,
+                        verifiedPhoneNumber = phone,
+                      )
+                    }
+                  },
+                  onTermsAcceptedChanged = driverViewModel::onTermsAcceptedChanged,
+                )
+
+              DriverSubRoute.ADMIN_APPROVAL ->
+                if (isAdmin) {
+                  AdminApprovalScreen(
+                    uiState = driverUiState,
+                    language = uiState.selectedLanguage,
+                    copy = copy,
+                    onBackClick = driverViewModel::backToGate,
+                    onSelectFilter = driverViewModel::setAdminFilter,
+                    onApprove = { phone ->
+                      driverViewModel.reviewApplication(
+                        context = context,
+                        verifiedPhoneNumber = phone,
+                        approve = true,
+                      )
+                    },
+                    onReject = { phone, reason ->
+                      driverViewModel.reviewApplication(
+                        context = context,
+                        verifiedPhoneNumber = phone,
+                        approve = false,
+                        rejectionReason = reason,
+                      )
+                    },
+                  )
+                } else {
+                  DriverGateScreen(
+                    uiState = driverUiState,
+                    language = uiState.selectedLanguage,
+                    copy = copy,
+                    onStartOrEditKyc = driverViewModel::openKycForm,
+                    onRefreshStatus = {
+                      driverViewModel.refreshStatus(userId = userId, isAdmin = false)
+                    },
+                    onOpenAdminApproval = {},
+                  )
+                }
+
+              DriverSubRoute.DRIVER_DASHBOARD -> {
+                val approvedApp = driverUiState.myApplication
+                if (approvedApp != null && approvedApp.status == "approved") {
+                  DriverDashboardScreen(
+                    uiState = driverRideUiState,
+                    driverName = approvedApp.driverName,
+                    vehicleType = approvedApp.resolvedVehicleType(),
+                    vehicleNumber = approvedApp.vehicleNumber,
+                    language = uiState.selectedLanguage,
+                    copy = copy,
+                    onBackClick = driverViewModel::backToGate,
+                    onOpenPostRide = driverViewModel::openPostRide,
+                    onCallPassenger = { phone ->
+                      val cleanPhone = SafeUriHelper.sanitizePhoneForDial(phone)
+                      if (cleanPhone.isBlank()) {
+                        coroutineScope.launch { snackbarHostState.showSnackbar(copy.dialerErrorText) }
+                      } else {
+                        val dialIntent = Intent(Intent.ACTION_DIAL, "tel:$cleanPhone".toUri())
+                        try {
+                          context.startActivity(dialIntent)
+                        } catch (_: ActivityNotFoundException) {
+                          coroutineScope.launch { snackbarHostState.showSnackbar(copy.dialerErrorText) }
+                        }
+                      }
+                    },
+                    onAcceptBooking = { booking ->
+                      driverRideViewModel.acceptBooking(context, booking)
+                    },
+                    onDeclineBooking = { booking, onSuccess ->
+                      driverRideViewModel.declineBooking(context, booking, onSuccess)
+                    },
+                    onVerifyBoardingPin = { booking, pin, onSuccess ->
+                      driverRideViewModel.verifyBoardingPin(context, booking, pin, onSuccess)
+                    },
+                    onClearPinError = driverRideViewModel::clearPinError,
+                    onStartTrip = { driverRideViewModel.startTrip(context) },
+                    onCompleteTrip = { driverRideViewModel.completeTrip(context) },
+                    onCancelRide = { driverRideViewModel.cancelRide(context) },
+                    driverUpiId = uiState.driverUpiId,
+                    onSaveDriverUpiId = mainViewModel::setDriverUpiId,
+                    onToggleLiveLocationSharing = {
+                      driverRideViewModel.toggleLiveLocationSharing(context)
+                    },
+                  )
+                } else {
+                  DriverGateScreen(
+                    uiState = driverUiState,
+                    language = uiState.selectedLanguage,
+                    copy = copy,
+                    onStartOrEditKyc = driverViewModel::openKycForm,
+                    onRefreshStatus = {
+                      driverViewModel.refreshStatus(userId = userId, isAdmin = isAdmin)
+                    },
+                    onOpenAdminApproval = driverViewModel::openAdminApproval,
+                  )
+                }
+              }
+
+              DriverSubRoute.POST_RIDE -> {
+                val approvedApp = driverUiState.myApplication
+                if (approvedApp != null && approvedApp.status == "approved") {
+                  val vehicleType = approvedApp.resolvedVehicleType()
+                  PostRideScreen(
+                    uiState = driverRideUiState,
+                    driverName = approvedApp.driverName,
+                    vehicleType = vehicleType,
+                    vehicleNumber = approvedApp.vehicleNumber,
+                    language = uiState.selectedLanguage,
+                    copy = copy,
+                    onBackClick = driverViewModel::openDriverDashboard,
+                    onOpenSearch = driverRideViewModel::openSearch,
+                    onCloseSearch = driverRideViewModel::closeSearch,
+                    onSearchQueryChanged = driverRideViewModel::onSearchQueryChanged,
+                    onSelectSearchPlace = { place ->
+                      driverRideViewModel.selectPlace(place, vehicleType)
+                    },
+                    onUseCurrentGpsForSearch = {
+                      driverRideViewModel.useCurrentGpsForActiveSearch(context, vehicleType)
+                    },
+                    onEnterMapPickMode = driverRideViewModel::enterMapPickMode,
+                    onMapCenterChanged = driverRideViewModel::onMapCenterChanged,
+                    onConfirmMapPick = { driverRideViewModel.confirmMapPick(vehicleType) },
+                    onCancelMapPick = driverRideViewModel::cancelMapPick,
+                    onLandmarkChanged = driverRideViewModel::onLandmarkChanged,
+                    onFareInputChanged = driverRideViewModel::onFareInputChanged,
+                    onApplyQuickFare = driverRideViewModel::applyQuickFare,
+                    onApplySuggestedFare = { driverRideViewModel.applySuggestedFare(vehicleType) },
+                    onSelectDeparturePreset = driverRideViewModel::selectDeparturePreset,
+                    onSetCustomDepartureTimestamp = driverRideViewModel::setCustomDepartureTimestamp,
+                    onStepSeats = { delta -> driverRideViewModel.stepSeats(delta, vehicleType) },
+                    onPublishRide = {
+                      driverRideViewModel.publishRide(
+                        context = context,
+                        driverKyc = approvedApp,
+                        onPublished = { driverViewModel.openDriverDashboard() },
+                      )
+                    },
+                    onMyLocationClick = {
+                      driverRideViewModel.refreshGpsLocation(
+                        context = context,
+                        recenterMap = true,
+                        showErrorOnFailure = true,
+                      )
+                    },
+                  )
+                } else {
+                  DriverGateScreen(
+                    uiState = driverUiState,
+                    language = uiState.selectedLanguage,
+                    copy = copy,
+                    onStartOrEditKyc = driverViewModel::openKycForm,
+                    onRefreshStatus = {
+                      driverViewModel.refreshStatus(userId = userId, isAdmin = isAdmin)
+                    },
+                    onOpenAdminApproval = driverViewModel::openAdminApproval,
+                  )
+                }
+              }
+            }
+          }
+
+        MainTab.BOOKINGS ->
+          MyBookingsScreen(
+            bookings = uiState.myBookings,
+            isLoading = uiState.isLoadingBookings,
+            cancellingBookingId = uiState.cancellingBookingId,
+            language = uiState.selectedLanguage,
+            copy = copy,
+            onToggleLanguage = mainViewModel::toggleLanguage,
+            onCallDriver = { phone ->
+              val cleanPhone = SafeUriHelper.sanitizePhoneForDial(phone)
+              if (cleanPhone.isBlank()) {
+                coroutineScope.launch { snackbarHostState.showSnackbar(copy.dialerErrorText) }
+              } else {
+                val dialIntent = Intent(Intent.ACTION_DIAL, "tel:$cleanPhone".toUri())
+                try {
+                  context.startActivity(dialIntent)
+                } catch (_: ActivityNotFoundException) {
+                  coroutineScope.launch { snackbarHostState.showSnackbar(copy.dialerErrorText) }
+                }
+              }
+            },
+            onCancelBooking = { booking ->
+              mainViewModel.cancelBookingAsync(
+                booking = booking,
+                riderPhone = boundPhoneNumber.orEmpty(),
+                onSuccess = {
+                  coroutineScope.launch {
+                    snackbarHostState.showSnackbar(copy.seatCancelledToast)
+                  }
+                },
+                onError = { err ->
+                  coroutineScope.launch { snackbarHostState.showSnackbar(err) }
+                },
+              )
+            },
+            onFindRideClick = { mainViewModel.selectTab(MainTab.RIDER) },
+            trackedRidesById = uiState.trackedRidesById,
+            userGpsLocation = uiState.userGpsLocation,
+            hasRealGpsFix = uiState.hasRealGpsFix,
+          )
+      }
+    }
+  }
+
+  val activeDialogRide = uiState.bookingDialogRide
+  if (activeDialogRide != null) {
+    SeatBookingBottomSheet(
+      ride = activeDialogRide,
+      language = uiState.selectedLanguage,
+      copy = copy,
+      isBookingInProgress = uiState.isBookingInProgress,
+      soldOutError = uiState.bookingSoldOutError,
+      onDismiss = mainViewModel::dismissBookingDialog,
+      onConfirm = { seats, pickupNote ->
+        mainViewModel.confirmSeatBookingAsync(
+          ride = activeDialogRide,
+          riderPhone = boundPhoneNumber.orEmpty(),
+          riderName = boundFullName.orEmpty().ifBlank { "Desiride Passenger" },
+          seatCount = seats,
+          pickupNote = pickupNote,
+          onSuccess = { confirmed ->
+            mainViewModel.selectTab(MainTab.BOOKINGS)
+            coroutineScope.launch {
+              snackbarHostState.showSnackbar(
+                copy.bookingSuccessMessage(
+                  seats = confirmed.seatsBooked,
+                  driverName = confirmed.driverName,
+                )
+              )
+            }
+          },
+          onError = { err ->
+            coroutineScope.launch { snackbarHostState.showSnackbar(err) }
+          },
+        )
+      },
+    )
+  }
+
+  if (adminPortalUiState.isVisible && isAdmin) {
+    if (!adminPortalUiState.isVaultUnlocked) {
+      AdminVaultGateScreen(
+        adminEmail = adminEmail.ifBlank { DriverKycRepository.ADMIN_EMAIL },
+        language = uiState.selectedLanguage,
+        errorMessage = adminPortalUiState.vaultError,
+        onUnlockSuccess = { adminPortalViewModel.unlockVault(isAdmin = isAdmin) },
+        onAuthError = adminPortalViewModel::setVaultError,
+        onCancel = adminPortalViewModel::closeAndLock,
+      )
+    } else {
+      AdminPortalScreen(
+        portalState = adminPortalUiState,
+        driverUiState = driverUiState,
+        adminEmail = adminEmail.ifBlank { DriverKycRepository.ADMIN_EMAIL },
+        language = uiState.selectedLanguage,
+        copy = copy,
+        onSelectTab = adminPortalViewModel::selectTab,
+        onRefresh = adminPortalViewModel::refreshData,
+        onLockAndExit = adminPortalViewModel::closeAndLock,
+        onSelectKycFilter = driverViewModel::setAdminFilter,
+        onApproveKyc = { phone ->
+          driverViewModel.reviewApplication(
+            context = context,
+            verifiedPhoneNumber = phone,
+            approve = true,
+          )
+        },
+        onRejectKyc = { phone, reason ->
+          driverViewModel.reviewApplication(
+            context = context,
+            verifiedPhoneNumber = phone,
+            approve = false,
+            rejectionReason = reason,
+          )
+        },
+        onRideFilterChange = adminPortalViewModel::setRideFilter,
+        onRideSearchChange = adminPortalViewModel::onRideSearchChanged,
+        onModerateRide = { ride, newStatus ->
+          adminPortalViewModel.updateRideStatus(
+            context = context,
+            rideId = ride.rideId,
+            newStatus = newStatus,
+            successNotice =
+              if (uiState.selectedLanguage == com.example.data.model.AppLanguage.HINDI) {
+                "सवारी की स्थिति अपडेट हो गई।"
+              } else {
+                "Ride status updated."
+              },
+          )
+        },
+        onUserFilterChange = adminPortalViewModel::setUserFilter,
+        onUserSearchChange = adminPortalViewModel::onUserSearchChanged,
+        onUpdateUserRole = { targetUser, role, driverStatus ->
+          adminPortalViewModel.updateUserRole(
+            context = context,
+            phoneNumber = targetUser.verifiedPhoneNumber,
+            newRole = role,
+            newDriverStatus = driverStatus,
+            successNotice =
+              if (uiState.selectedLanguage == com.example.data.model.AppLanguage.HINDI) {
+                "यूज़र एक्सेस अपडेट हो गया।"
+              } else {
+                "User access updated."
+              },
+          )
+        },
+      )
+    }
+  }
+}

@@ -1,0 +1,1217 @@
+package com.example.ui.state
+
+import com.example.data.model.AppLanguage
+
+interface LocalizedCopy {
+  val language: AppLanguage
+  val appTitle: String
+  val riderTab: String
+  val driverTab: String
+  val bookingsTab: String
+  val riderSubtitle: String
+  val riderGreetingPrefix: String
+  val zeroCommissionBannerTitle: String
+  val zeroCommissionBannerSubtitle: String
+  val fromLabel: String
+  val toLabel: String
+  val pickupBarPlaceholder: String
+  val dropBarPlaceholder: String
+  val allStopsLabel: String
+  val clearFiltersLabel: String
+  val availableRidesHeader: String
+  val verifiedDriverBadge: String
+  val localDriverLabel: String
+  val villagePrefix: String
+  val perSeatSuffix: String
+  val bookSeatButton: String
+  val callDriverButton: String
+  val fullSeatsLabel: String
+  val bookedSessionBadge: String
+  val emptyFilterTitle: String
+  val emptyFilterSubtitle: String
+  val showAllRidesButton: String
+  val dialogTitle: String
+  val dialogSelectSeats: String
+  val dialogTotalFare: String
+  val dialogCancel: String
+  val dialogConfirm: String
+  val driverPlaceholderTitle: String
+  val driverPlaceholderSubtitle: String
+  val driverPlaceholderChip: String
+  val driverPlaceholderAction: String
+  val bookingsPlaceholderTitle: String
+  val bookingsPlaceholderSubtitle: String
+  val bookingsPlaceholderChip: String
+  val bookingsFindRideButton: String
+  val dialerErrorText: String
+  val departureLabel: String
+  val offlineErrorMessage: String
+  // Map & Pan-India Search
+  val myLocationButton: String
+  val pickOnMapButton: String
+  val pickPickupPinButton: String
+  val pickDropPinButton: String
+  val dragMapToPinHint: String
+  val reverseGeocodingLoading: String
+  val searchPickupTitle: String
+  val searchDropTitle: String
+  val searchInputPlaceholder: String
+  val useCurrentGpsLabel: String
+  val popularNearbyHeader: String
+  val searchingPlacesLabel: String
+  val noPlacesFoundLabel: String
+  val suggestedFareTitle: String
+  val calculatingRouteLabel: String
+  val offlineRouteBadge: String
+  val allVehiclesFilterLabel: String
+  val pickupCorridorTitle: String
+  val authWelcomeTitle: String
+  val authWelcomeSubtitle: String
+  val authGoogleButton: String
+  val authSigningInLabel: String
+  val simVerifiedBadgeText: String
+  val profileRebindLabel: String
+  val sessionDialogTitle: String
+  val sessionDialogHint: String
+  val switchGoogleAccountButton: String
+  val logoutRebindSimButton: String
+  val closeButton: String
+  val simBindingHeroTitle: String
+  val simBindingHeroSubtitle: String
+  val simNotVerifiedError: String
+  val simNumberMismatchError: String
+  val simSwapLockedNotice: String
+  val simPermissionTitle: String
+  val simPermissionBody: String
+  val simPermissionButton: String
+  val selectSimSlotLabel: String
+  val simSlotActiveCarrier: String
+  val simSlotNoSimLabel: String
+  val demoSimButtonLabel: String
+  val demoSimActiveLabel: String
+  val phoneInputTitle: String
+  val verifySimActionButton: String
+  val zeroOtpTrustNote: String
+  val setupScreenTitle: String
+  val setupScreenSubtitle: String
+  val setupRiderTitle: String
+  val setupRiderSubtitle: String
+  val setupDriverTitle: String
+  val setupDriverSubtitle: String
+  val setupDriverLockTitle: String
+  val setupFullNameLabel: String
+  val setupSelfieTitle: String
+  val setupCaptureSelfieButton: String
+  val setupRetakeSelfieButton: String
+  val setupPinLabel: String
+  val setupPinHelper: String
+  val setupBiometricTitle: String
+  val setupBiometricSubtitle: String
+  val setupCompleteButton: String
+  val setupRiderCompleteButton: String
+  val setupDriverCompleteButton: String
+  val setupSavingLabel: String
+  val setupValidationError: String
+  val setupCameraUnavailableError: String
+  val checkingExistingAccountLabel: String
+  val existingAccountAutoNote: String
+  val unlockScreenTitle: String
+  val unlockSimLockedBadge: String
+  val unlockBiometricButton: String
+  val unlockEnterPinPrompt: String
+  val unlockWrongPinError: String
+  val unlockConfirmButton: String
+  val unlockRebindButton: String
+  val driverGateTitle: String
+  val driverGateSubtitle: String
+  val driverStartKycButton: String
+  val driverOpenAdminButton: String
+  val driverPendingTitle: String
+  val driverPendingSubtitle: String
+  val driverRefreshStatusButton: String
+  val driverUpdateKycButton: String
+  val driverRejectedTitle: String
+  val driverResubmitKycButton: String
+  val driverVerifiedTitle: String
+  val driverVerifiedSubtitle: String
+  val driverPhase5ReadyNote: String
+  val kycScreenTitle: String
+  val kycScreenSubtitle: String
+  val kycDriverNameLabel: String
+  val kycVillageLabel: String
+  val kycVehicleTypeLabel: String
+  val kycVehicleNumberLabel: String
+  val kycVehicleNumberHint: String
+  val kycLicenseNumberLabel: String
+  val kycPhotoSectionTitle: String
+  val kycSelfieLabel: String
+  val kycPlatePhotoLabel: String
+  val kycIdPhotoLabel: String
+  val kycSelectPhotoButton: String
+  val kycCameraPhotoButton: String
+  val kycRetakeButton: String
+  val kycSubmitButton: String
+  val kycSubmittingLabel: String
+  val kycValidationError: String
+  val kycSubmitSuccess: String
+  val adminTitle: String
+  val adminSubtitle: String
+  val adminFilterPending: String
+  val adminFilterApproved: String
+  val adminFilterRejected: String
+  val adminEmptyPending: String
+  val adminEmptyFiltered: String
+  val adminApproveButton: String
+  val adminRejectButton: String
+  val adminTapToExpandHint: String
+  val adminRejectDialogTitle: String
+  val adminRejectReasonLabel: String
+  val adminConfirmRejectButton: String
+  val adminApprovedToast: String
+  val adminRejectedToast: String
+  // Phase 5 — Approved Driver Dashboard & Post-Ride
+  val driverOpenDashboardButton: String
+  val driverPostRideButton: String
+  val driverDashboardTitle: String
+  val driverDashboardSubtitle: String
+  val liveOnMapBadge: String
+  val tripInProgressBadge: String
+  val noActiveRideTitle: String
+  val noActiveRideSubtitle: String
+  val activeRideAlreadyExistsWarning: String
+  val geohashIndexedLabel: String
+  val expectedCollectionLabel: String
+  val passengerManifestTitle: String
+  val passengerManifestEmptyTitle: String
+  val passengerManifestEmptySubtitle: String
+  val callPassengerButton: String
+  val verifyBoardingPinButton: String
+  val boardingPinLabel: String
+  val savedPlacesTitle: String
+  val saveFavoritePrompt: String
+  val homePlaceTitle: String
+  val workPlaceTitle: String
+  val stationPlaceTitle: String
+  val marketPlaceTitle: String
+  val saveAsFavoriteButton: String
+  val savedPlaceAddedToast: String
+  val sosButtonLabel: String
+  val sosDialogTitle: String
+  val sosDialogBody: String
+  val call112Button: String
+  val sendWhatsAppSosButton: String
+  val sendSmsSosButton: String
+  val emergencyContactsHeader: String
+  val addContactButton: String
+  val darkModeLabel: String
+  val lightModeLabel: String
+  val boardingStatusConfirmed: String
+  val boardingStatusWaiting: String
+  val boardingStatusAccepted: String
+  val boardingStatusOnboard: String
+  val boardingStatusCompleted: String
+  val boardingStatusCancelled: String
+  val acceptBookingButton: String
+  val declineBookingButton: String
+  val declineDialogTitle: String
+  val declineDialogBody: String
+  val declineDialogConfirm: String
+  val bookingAcceptedToast: String
+  val bookingDeclinedToast: String
+  val statusWaitingForDriverLabel: String
+  val statusAcceptedByDriverLabel: String
+  val pinWaitForAcceptInstruction: String
+  val pinAcceptedShareInstruction: String
+  val notifSettingsTitle: String
+  val notifAlertsToggle: String
+  val notifSoundToggle: String
+  val notifVibrationToggle: String
+  val notifTestButton: String
+  val notifPermissionHint: String
+  val notifOpenSettingsButton: String
+  val notifTestTitle: String
+  val notifTestBody: String
+  val payViaUpiButton: String
+  val upiFallbackDialogTitle: String
+  val upiFallbackDialogBody: String
+  val upiCopiedToast: String
+  val showQrCodeButton: String
+  val driverQrDialogTitle: String
+  val driverVpaLabel: String
+  val copyUpiIdButton: String
+  val zeroCommissionNote: String
+  val dialogClose: String
+  val offlineMapBadge: String
+  val pinDialogTitle: String
+  val pinDialogSubtitle: String
+  val pinDialogInputLabel: String
+  val pinDialogConfirmButton: String
+  val pinDialogWrongError: String
+  val passengerOnboardSuccess: String
+  val startTripButton: String
+  val completeTripButton: String
+  val cancelRideButton: String
+  val cancelBlockedOnboardNote: String
+  val confirmCompleteTitle: String
+  val confirmCompleteBody: String
+  val confirmCancelTitle: String
+  val confirmCancelBody: String
+  val tripStartedToast: String
+  val tripCompletedToast: String
+  val rideCancelledToast: String
+  val postRideTitle: String
+  val postRideSubtitle: String
+  val postRideLandmarkLabel: String
+  val postRideLandmarkHint: String
+  val postRideRoutePreviewTitle: String
+  val postRideSmartFareTitle: String
+  val postRideSmartFareSubtitle: String
+  val postRideCustomFareLabel: String
+  val postRideApplySuggested: String
+  val postRideDepartureTitle: String
+  val postRideDepartNow: String
+  val postRideDepart15m: String
+  val postRideDepart30m: String
+  val postRideDepart1h: String
+  val postRideScheduleCustom: String
+  val postRideSeatsTitle: String
+  val postRidePublishButton: String
+  val postRidePublishingLabel: String
+  val postRideSuccessToast: String
+  val postRideValidationError: String
+  val postRidePickupNotePrefix: String
+  val postRideSeatsBookedSuffix: String
+  val postRideCollectFarePrefix: String
+  val postRideConfirmDateTitle: String
+  val postRideConfirmTimeTitle: String
+  val postRideNextTimeButton: String
+  val postRideDoneButton: String
+  // Phase 6 — Live Rider Geohash Queries, Atomic Booking Sheet & My Bookings
+  val liveRidesLoadingLabel: String
+  val liveRidesOfflineHint: String
+  val liveRidesEmptyTitle: String
+  val liveRidesEmptySubtitle: String
+  val tapRideToViewRouteHint: String
+  val showingRideRouteBadge: String
+  val clearRoutePreviewButton: String
+  val bookingPickupNoteLabel: String
+  val bookingPickupNoteHint: String
+  val bookingPayCashUpiNote: String
+  val bookingConfirmingLabel: String
+  val bookingSoldOutAlert: String
+  val bookingGenericError: String
+  val myBookingsTitle: String
+  val myBookingsSubtitle: String
+  val myBookingsActiveSection: String
+  val myBookingsPastSection: String
+  val myBookingsEmptyTitle: String
+  val myBookingsEmptySubtitle: String
+  val myBookingsLoadingLabel: String
+  val myBookingsOfflineBadge: String
+  val boardingPinShareInstruction: String
+  val callDriverFullButton: String
+  val shareWhatsAppButton: String
+  val cancelSeatButton: String
+  val cancellingSeatLabel: String
+  val cancelSeatDialogTitle: String
+  val cancelSeatDialogBody: String
+  val keepSeatButton: String
+  val confirmCancelSeatButton: String
+  val seatCancelledToast: String
+  val statusConfirmedLabel: String
+  val statusOnboardLabel: String
+  val statusCompletedLabel: String
+  val statusCancelledLabel: String
+  val bookingConfirmedNotifTitle: String
+  val gpsLocatingLabel: String
+  val defaultCityWaitingLabel: String
+  val gpsPermissionDeniedError: String
+  val gpsDisabledError: String
+  val gpsUnavailableError: String
+  val enableGpsAction: String
+  val stepOneOfTwoLabel: String
+  val stepTwoOfTwoLabel: String
+  val orEnterManuallyLabel: String
+  val phoneVerifiedViaGoogleChip: String
+  val phoneManualEntryChip: String
+  val phoneErrorIncomplete: String
+  val phoneErrorStartDigit: String
+  val phoneErrorDummy: String
+  val manualConfirmDialogTitle: String
+  val manualConfirmDialogBody: String
+  val manualConfirmYesButton: String
+  val manualConfirmEditButton: String
+  val phoneAlreadyLinkedError: String
+  val trustFreeBadge: String
+  val trustNoOtpBadge: String
+  val trustNoPermissionBadge: String
+  val changeNumberInlineButton: String
+  val setupMissingChecklistTitle: String
+  val setupCheckNameItem: String
+  val setupCheckSelfieItem: String
+  val setupCheckPinItem: String
+  val accountRoleTitle: String
+  val accountRoleRiderTitle: String
+  val accountRoleRiderSubtitle: String
+  val accountRoleDriverTitle: String
+  val accountRoleDriverSubtitle: String
+  val profileUpgradeToDriver: String
+  val profileUpgradePromptTitle: String
+  val profileUpgradePromptBody: String
+  val profileUpgradeConfirmButton: String
+  val profileUpgradeSuccess: String
+  val roleBadgeRider: String
+  val roleBadgeDriver: String
+  // Live Driver Tracking
+  val driverLiveGpsActiveLabel: String
+  val driverLiveGpsPausedLabel: String
+  val driverLiveGpsToggleOnDesc: String
+  val driverLiveGpsToggleOffDesc: String
+  val trackLiveDriverButton: String
+  val liveTrackingTitle: String
+  val liveTrackingSubtitleApproaching: String
+  val liveTrackingSubtitleOnboard: String
+  val liveTrackingWaitingGpsLabel: String
+  val liveTrackingUpdatedPrefix: String
+  val liveTrackingSignalStaleLabel: String
+  val liveTrackingRecenterDriverButton: String
+  // Daily-use shortcuts & compact driver strip
+  val recentRoutesTitle: String
+  val driverStatBookedLabel: String
+  val driverStatFareLabel: String
+  val driverStatOnboardLabel: String
+
+  fun liveDistanceEtaSummary(distanceKm: Double, etaMinutes: Int, isToDrop: Boolean): String =
+    if (language == AppLanguage.HINDI) {
+      val km = "%.1f".format(distanceKm)
+      if (isToDrop) "गंतव्य $km किमी दूर • ~$etaMinutes मिनट"
+      else "ड्राइवर $km किमी दूर • ~$etaMinutes मिनट में"
+    } else {
+      val km = "%.1f".format(distanceKm)
+      if (isToDrop) "$km km to drop • ~$etaMinutes min"
+      else "$km km away • ~$etaMinutes min"
+    }
+
+  fun seatsAvailableLabel(available: Int, total: Int): String =
+    when {
+      available <= 0 -> fullSeatsLabel
+      available == 1 ->
+        if (language == AppLanguage.HINDI) "1 सीट बची (कुल $total)" else "1 seat left (of $total)"
+      else ->
+        if (language == AppLanguage.HINDI) "$available सीटें बचीं (कुल $total)"
+        else "$available seats left (of $total)"
+    }
+
+  fun bookingSuccessMessage(seats: Int, driverName: String): String =
+    if (language == AppLanguage.HINDI) {
+      "$seats सीट बुक हो गई! $driverName से पिकअप के लिए कॉल करें।"
+    } else {
+      "Booked $seats seat(s)! Call $driverName for pickup."
+    }
+
+  fun sessionBookingsSummary(count: Int): String =
+    if (language == AppLanguage.HINDI) {
+      "इस सत्र में बुक की गई सीटें: $count"
+    } else {
+      "Seats booked in this session: $count"
+    }
+
+  fun routeDurationSummary(distanceKm: Double, minutes: Int): String {
+    val kmStr = "%.1f".format(distanceKm)
+    return if (language == AppLanguage.HINDI) {
+      "$kmStr किमी • लगभग $minutes मिनट"
+    } else {
+      "$kmStr km • approx $minutes min"
+    }
+  }
+
+  fun payDirectlyBanner(totalFare: Int): String =
+    if (language == AppLanguage.HINDI) {
+      "ड्राइवर को सीधे ₹$totalFare नकद या UPI दें"
+    } else {
+      "Pay ₹$totalFare Cash or UPI directly to Driver"
+    }
+
+  fun boardingPinBadgeText(pin: String): String =
+    if (language == AppLanguage.HINDI) {
+      "बोर्डिंग PIN: $pin — ड्राइवर को यह पिन बताएं"
+    } else {
+      "Boarding PIN: $pin — Share with Driver"
+    }
+
+  fun whatsappShareMessage(
+    driverName: String,
+    vehicleNumber: String,
+    fromName: String,
+    toName: String,
+    driverPhone: String,
+  ): String =
+    if (language == AppLanguage.HINDI) {
+      "Desiride लाइव सवारी अपडेट:\nड्राइवर: $driverName\nगाड़ी नंबर: $vehicleNumber\nरूट: $fromName → $toName\nड्राइवर फ़ोन: $driverPhone"
+    } else {
+      "Desiride Live Ride Details:\nDriver: $driverName\nVehicle Plate: $vehicleNumber\nRoute: $fromName → $toName\nDriver Phone: $driverPhone"
+    }
+
+  fun bookingConfirmedNotifBody(pin: String, driverName: String, totalFare: Int): String =
+    if (language == AppLanguage.HINDI) {
+      "PIN: $pin • ड्राइवर: $driverName • ₹$totalFare नकद/UPI दें।"
+    } else {
+      "PIN: $pin • Driver: $driverName • Pay ₹$totalFare Cash/UPI."
+    }
+}
+
+private object HindiCopy : LocalizedCopy {
+  override val language = AppLanguage.HINDI
+  override val appTitle = "Desiride"
+  override val riderTab = "यात्री"
+  override val driverTab = "ड्राइवर"
+  override val bookingsTab = "मेरी बुकिंग"
+  override val riderSubtitle = "पूरे भारत में गाँव-शहर की साझा सवारी"
+  override val riderGreetingPrefix = "नमस्ते,"
+  override val zeroCommissionBannerTitle = "सीधे नकद / UPI"
+  override val zeroCommissionBannerSubtitle = ""
+  override val fromLabel = "कहाँ से"
+  override val toLabel = "कहाँ तक"
+  override val pickupBarPlaceholder = "पिकअप स्थान चुनें"
+  override val dropBarPlaceholder = "ड्रॉप स्थान चुनें"
+  override val allStopsLabel = "सभी स्थान"
+  override val clearFiltersLabel = "साफ़ करें"
+  override val availableRidesHeader = "उपलब्ध सवारियाँ"
+  override val verifiedDriverBadge = "सत्यापित"
+  override val localDriverLabel = "स्थानीय ड्राइवर"
+  override val villagePrefix = ""
+  override val perSeatSuffix = "/ सीट"
+  override val bookSeatButton = "बुक करें"
+  override val callDriverButton = "कॉल"
+  override val fullSeatsLabel = "सीट भरी"
+  override val bookedSessionBadge = "सीट बुक"
+  override val emptyFilterTitle = "इस रूट पर सवारी नहीं है"
+  override val emptyFilterSubtitle = "दूसरा स्टॉप चुनें।"
+  override val showAllRidesButton = "सभी सवारियाँ"
+  override val dialogTitle = "सीट बुकिंग"
+  override val dialogSelectSeats = "कितनी सीटें?"
+  override val dialogTotalFare = "कुल किराया"
+  override val dialogCancel = "रद्द करें"
+  override val dialogConfirm = "बुक करें"
+  override val driverPlaceholderTitle = "ड्राइवर मोड"
+  override val driverPlaceholderSubtitle = "सवारी देने के लिए KYC पूरा करें।"
+  override val driverPlaceholderChip = "ड्राइवर KYC"
+  override val driverPlaceholderAction = "सवारी दें"
+  override val bookingsPlaceholderTitle = "मेरी बुकिंग"
+  override val bookingsPlaceholderSubtitle = "यात्री टैब से सीट बुक करें।"
+  override val bookingsPlaceholderChip = "बुकिंग"
+  override val bookingsFindRideButton = "सवारी खोजें"
+  override val dialerErrorText = "फ़ोन डायलर उपलब्ध नहीं है।"
+  override val departureLabel = "समय"
+  override val offlineErrorMessage = "इंटरनेट बंद है। दोबारा कोशिश करें।"
+  override val myLocationButton = "मेरी लोकेशन"
+  override val pickOnMapButton = "मैप पर चुनें"
+  override val pickPickupPinButton = "पिकअप चुनें"
+  override val pickDropPinButton = "ड्रॉप चुनें"
+  override val dragMapToPinHint = "पिन रखने के लिए मैप खिसकाएँ"
+  override val reverseGeocodingLoading = "पता खोज रहे हैं..."
+  override val searchPickupTitle = "पिकअप स्थान"
+  override val searchDropTitle = "ड्रॉप स्थान"
+  override val searchInputPlaceholder = "गाँव, स्टेशन या शहर..."
+  override val useCurrentGpsLabel = "वर्तमान लोकेशन"
+  override val popularNearbyHeader = "आस-पास के स्थान"
+  override val searchingPlacesLabel = "खोज रहे हैं..."
+  override val noPlacesFoundLabel = "कोई स्थान नहीं मिला"
+  override val suggestedFareTitle = "अनुमानित किराया"
+  override val calculatingRouteLabel = "रूट लोड हो रहा है..."
+  override val offlineRouteBadge = "अनुमानित"
+  override val allVehiclesFilterLabel = "सभी"
+  override val pickupCorridorTitle = "नज़दीकी रूट"
+  override val authWelcomeTitle = "Desiride"
+  override val authWelcomeSubtitle = "जारी रखने के लिए साइन इन करें।"
+  override val authGoogleButton = "Google से साइन इन करें"
+  override val authSigningInLabel = "साइन इन हो रहा है..."
+  override val simVerifiedBadgeText = "सत्यापित"
+  override val profileRebindLabel = "प्रोफ़ाइल"
+  override val sessionDialogTitle = "खाता"
+  override val sessionDialogHint = ""
+  override val switchGoogleAccountButton = "खाता बदलें"
+  override val logoutRebindSimButton = "नंबर बदलें / लॉगआउट"
+  override val closeButton = "बंद करें"
+  override val simBindingHeroTitle = "मोबाइल नंबर"
+  override val simBindingHeroSubtitle = "पुराने यूज़र अपने-आप लॉगिन हो जाएंगे"
+  override val simNotVerifiedError = "6–9 से शुरू 10 अंकों का नंबर डालें।"
+  override val simNumberMismatchError = "सही 10 अंकों का नंबर डालें।"
+  override val simSwapLockedNotice = "नए फ़ोन पर अपना नंबर दोबारा चुनें।"
+  override val simPermissionTitle = "फ़ोन से चुनें"
+  override val simPermissionBody = "या नीचे टाइप करें"
+  override val simPermissionButton = "फ़ोन से नंबर चुनें"
+  override val selectSimSlotLabel = "मोबाइल नंबर"
+  override val simSlotActiveCarrier = "चयनित"
+  override val simSlotNoSimLabel = "नीचे 10 अंक टाइप करें।"
+  override val demoSimButtonLabel = "फ़ोन से नंबर चुनें"
+  override val demoSimActiveLabel = "चयनित"
+  override val phoneInputTitle = "10 अंकों का नंबर"
+  override val verifySimActionButton = "आगे बढ़ें"
+  override val zeroOtpTrustNote = ""
+  override val setupScreenTitle = "प्रोफ़ाइल और पिन"
+  override val setupScreenSubtitle = "नाम, सेल्फ़ी और 4-अंकों का पिन।"
+  override val setupRiderTitle = "यात्री प्रोफ़ाइल"
+  override val setupRiderSubtitle = "केवल नाम और सेल्फ़ी डालें।"
+  override val setupDriverTitle = "ड्राइवर प्रोफ़ाइल और लॉक"
+  override val setupDriverSubtitle = "नाम, सेल्फ़ी, 4-अंकों का पिन और फ़िंगरप्रिंट।"
+  override val setupDriverLockTitle = "ड्राइवर सुरक्षा लॉक"
+  override val setupFullNameLabel = "पूरा नाम"
+  override val setupSelfieTitle = "सेल्फ़ी"
+  override val setupCaptureSelfieButton = "सेल्फ़ी लें"
+  override val setupRetakeSelfieButton = "बदलें"
+  override val setupPinLabel = "4-अंकों का पिन"
+  override val setupPinHelper = "अनलॉक पिन"
+  override val setupBiometricTitle = "फ़िंगरप्रिंट लॉक"
+  override val setupBiometricSubtitle = "ड्राइवर के लिए तुरंत अनलॉक"
+  override val setupCompleteButton = "सेव करें"
+  override val setupRiderCompleteButton = "DesiRide शुरू करें"
+  override val setupDriverCompleteButton = "ड्राइवर प्रोफ़ाइल सेव करें"
+  override val setupSavingLabel = "सेव हो रहा है..."
+  override val setupValidationError = "सभी ज़रूरी जानकारी पूरी करें।"
+  override val setupCameraUnavailableError = "कैमरा उपलब्ध नहीं है।"
+  override val checkingExistingAccountLabel = "खाता जांच रहे हैं..."
+  override val existingAccountAutoNote = "पुराने उपयोगकर्ता नंबर या Gmail से अपने-आप लॉगिन हो जाएंगे।"
+  override val unlockScreenTitle = "ड्राइवर अनलॉक"
+  override val unlockSimLockedBadge = "ड्राइवर लॉक"
+  override val unlockBiometricButton = "फ़िंगरप्रिंट से खोलें"
+  override val unlockEnterPinPrompt = "4-अंकों का पिन डालें"
+  override val unlockWrongPinError = "गलत पिन।"
+  override val unlockConfirmButton = "खोलें"
+  override val unlockRebindButton = "नंबर बदलें"
+  override val driverGateTitle = "ड्राइवर KYC"
+  override val driverGateSubtitle = "सवारी पोस्ट करने के लिए 1-बार सत्यापन।"
+  override val driverStartKycButton = "KYC शुरू करें"
+  override val driverOpenAdminButton = "एडमिन KYC"
+  override val driverPendingTitle = "समीक्षा जारी"
+  override val driverPendingSubtitle = "आवेदन जांच में है।"
+  override val driverRefreshStatusButton = "रीफ़्रेश"
+  override val driverUpdateKycButton = "KYC बदलें"
+  override val driverRejectedTitle = "KYC दोबारा जमा करें"
+  override val driverResubmitKycButton = "दोबारा जमा करें"
+  override val driverVerifiedTitle = "सत्यापित ड्राइवर"
+  override val driverVerifiedSubtitle = "आपका ड्राइवर खाता और वाहन सत्यापित है।"
+  override val driverPhase5ReadyNote = ""
+  override val kycScreenTitle = "ड्राइवर KYC फ़ॉर्म"
+  override val kycScreenSubtitle = "साफ़ फ़ोटो और सही गाड़ी विवरण डालें।"
+  override val kycDriverNameLabel = "ड्राइवर का पूरा नाम"
+  override val kycVillageLabel = "गाँव / चौक"
+  override val kycVehicleTypeLabel = "वाहन चुनें"
+  override val kycVehicleNumberLabel = "गाड़ी नंबर (BR-32 ER 4108)"
+  override val kycVehicleNumberHint = "BR-32 ER 4108"
+  override val kycLicenseNumberLabel = "लाइसेंस / ID नंबर"
+  override val kycPhotoSectionTitle = "3 ज़रूरी फ़ोटो"
+  override val kycSelfieLabel = "1. ड्राइवर सेल्फ़ी"
+  override val kycPlatePhotoLabel = "2. गाड़ी नंबर प्लेट"
+  override val kycIdPhotoLabel = "3. ड्राइविंग लाइसेंस / ID"
+  override val kycSelectPhotoButton = "गैलरी"
+  override val kycCameraPhotoButton = "कैमरा"
+  override val kycRetakeButton = "बदलें / Retake"
+  override val kycSubmitButton = "KYC जमा करें"
+  override val kycSubmittingLabel = "अपलोड हो रहा है..."
+  override val kycValidationError = "सभी जानकारी और तीनों फ़ोटो भरें।"
+  override val kycSubmitSuccess = "ड्राइवर KYC जमा हो गया!"
+  override val adminTitle = "एडमिन KYC अनुमोदन"
+  override val adminSubtitle = "फ़ोटो पर टैप करके जांचें, फिर स्वीकृत या अस्वीकार करें।"
+  override val adminFilterPending = "लंबित"
+  override val adminFilterApproved = "स्वीकृत"
+  override val adminFilterRejected = "अस्वीकृत"
+  override val adminEmptyPending = "कोई लंबित आवेदन नहीं।"
+  override val adminEmptyFiltered = "कोई आवेदन नहीं।"
+  override val adminApproveButton = "स्वीकृत करें"
+  override val adminRejectButton = "अस्वीकार करें"
+  override val adminTapToExpandHint = "बड़ा देखने के लिए टैप करें"
+  override val adminRejectDialogTitle = "अस्वीकार का कारण"
+  override val adminRejectReasonLabel = "कारण लिखें"
+  override val adminConfirmRejectButton = "अस्वीकार करें"
+  override val adminApprovedToast = "KYC स्वीकृत!"
+  override val adminRejectedToast = "आवेदन अस्वीकार।"
+  override val driverOpenDashboardButton = "ड्राइवर डैशबोर्ड"
+  override val driverPostRideButton = "नई सवारी पोस्ट करें"
+  override val driverDashboardTitle = "ड्राइवर डैशबोर्ड"
+  override val driverDashboardSubtitle = "लाइव सवारी और यात्री सूची"
+  override val liveOnMapBadge = "मैप पर लाइव"
+  override val tripInProgressBadge = "यात्रा जारी"
+  override val noActiveRideTitle = "कोई लाइव सवारी नहीं"
+  override val noActiveRideSubtitle = "नई सवारी पोस्ट करें और सीधे नकद/UPI किराया लें।"
+  override val activeRideAlreadyExistsWarning = "आपकी एक सवारी पहले से लाइव है। नई पोस्ट करने से पहले उसे पूरा या रद्द करें।"
+  override val geohashIndexedLabel = "सक्रिय"
+  override val expectedCollectionLabel = "कुल वसूली (नकद/UPI)"
+  override val passengerManifestTitle = "यात्री सूची"
+  override val passengerManifestEmptyTitle = "अभी कोई बुकिंग नहीं"
+  override val passengerManifestEmptySubtitle = "यात्रियों की बुकिंग यहाँ दिखेगी।"
+  override val callPassengerButton = "कॉल"
+  override val verifyBoardingPinButton = "पिन जांचें"
+  override val boardingPinLabel = "बोर्डिंग PIN"
+  override val boardingStatusConfirmed = "कन्फ़र्म"
+  override val boardingStatusOnboard = "सवार"
+  override val boardingStatusCompleted = "पूरा हुआ"
+  override val boardingStatusCancelled = "रद्द"
+  override val pinDialogTitle = "बोर्डिंग PIN जांचें"
+  override val pinDialogSubtitle = "यात्री का 4-अंकों का पिन डालें।"
+  override val pinDialogInputLabel = "4-अंकों का पिन"
+  override val pinDialogConfirmButton = "सत्यापित करें"
+  override val pinDialogWrongError = "गलत पिन! सही 4-अंकों का पिन डालें।"
+  override val passengerOnboardSuccess = "पिन सत्यापित! यात्री सवार।"
+  override val startTripButton = "यात्रा शुरू करें"
+  override val completeTripButton = "यात्रा पूरी करें"
+  override val cancelRideButton = "सवारी रद्द करें"
+  override val cancelBlockedOnboardNote = "यात्री सवार है — यात्रा पूरी करें।"
+  override val confirmCompleteTitle = "यात्रा पूरी करें?"
+  override val confirmCompleteBody = "सुनिश्चित करें कि किराया प्राप्त हो गया है।"
+  override val confirmCancelTitle = "सवारी रद्द करें?"
+  override val confirmCancelBody = "सवारी मैप से हट जाएगी।"
+  override val tripStartedToast = "यात्रा शुरू हुई!"
+  override val tripCompletedToast = "यात्रा पूरी हुई!"
+  override val rideCancelledToast = "सवारी रद्द की गई।"
+  override val postRideTitle = "नई सवारी पोस्ट करें"
+  override val postRideSubtitle = "रूट, किराया और सीटें चुनें।"
+  override val postRideLandmarkLabel = "लैंडमार्क नोट (वैकल्पिक)"
+  override val postRideLandmarkHint = "जैसे: स्टेशन चौक के पास"
+  override val postRideRoutePreviewTitle = "रूट प्रीव्यू"
+  override val postRideSmartFareTitle = "सुझाया किराया"
+  override val postRideSmartFareSubtitle = "अनुमानित प्रति-सीट किराया:"
+  override val postRideCustomFareLabel = "किराया प्रति सीट (₹)"
+  override val postRideApplySuggested = "सुझाव लागू करें"
+  override val postRideDepartureTitle = "प्रस्थान समय"
+  override val postRideDepartNow = "अभी"
+  override val postRideDepart15m = "15 मिनट"
+  override val postRideDepart30m = "30 मिनट"
+  override val postRideDepart1h = "1 घंटा"
+  override val postRideScheduleCustom = "समय चुनें"
+  override val postRideSeatsTitle = "खाली सीटें"
+  override val postRidePublishButton = "सवारी लाइव करें"
+  override val postRidePublishingLabel = "पोस्ट हो रहा है..."
+  override val postRideSuccessToast = "सवारी लाइव हो गई!"
+  override val postRideValidationError = "पिकअप, ड्रॉप, किराया और सीटें चुनें।"
+  override val postRidePickupNotePrefix = "पिकअप:"
+  override val postRideSeatsBookedSuffix = "सीट बुक"
+  override val postRideCollectFarePrefix = "किराया:"
+  override val postRideConfirmDateTitle = "तारीख चुनें"
+  override val postRideConfirmTimeTitle = "समय चुनें"
+  override val postRideNextTimeButton = "समय चुनें"
+  override val postRideDoneButton = "तय करें"
+  override val liveRidesLoadingLabel = "आस-पास सवारियाँ खोज रहे हैं..."
+  override val liveRidesOfflineHint = "इंटरनेट बंद या धीमा है।"
+  override val liveRidesEmptyTitle = "आस-पास कोई सवारी नहीं मिली"
+  override val liveRidesEmptySubtitle = "दूसरा स्टॉप चुनें या दोबारा जांचें।"
+  override val tapRideToViewRouteHint = "रूट देखने के लिए कार्ड पर टैप करें"
+  override val showingRideRouteBadge = "चयनित रूट"
+  override val clearRoutePreviewButton = "हटाएँ"
+  override val bookingPickupNoteLabel = "पिकअप नोट (वैकल्पिक)"
+  override val bookingPickupNoteHint = "जैसे: शिव मंदिर के पास"
+  override val bookingPayCashUpiNote = "ड्राइवर को सीधे नकद या UPI दें।"
+  override val bookingConfirmingLabel = "बुक हो रहा है..."
+  override val bookingSoldOutAlert = "माफ़ करें, सीट अभी बुक हो गई है।"
+  override val bookingGenericError = "बुकिंग नहीं हो सकी। दोबारा कोशिश करें।"
+  override val myBookingsTitle = "मेरी बुकिंग"
+  override val myBookingsSubtitle = "PIN और स्थिति"
+  override val myBookingsActiveSection = "सक्रिय"
+  override val myBookingsPastSection = "पिछली"
+  override val myBookingsEmptyTitle = "कोई बुकिंग नहीं"
+  override val myBookingsEmptySubtitle = "यात्री टैब से सीट बुक करें।"
+  override val myBookingsLoadingLabel = "लोड हो रहा है..."
+  override val myBookingsOfflineBadge = "सेव"
+  override val boardingPinShareInstruction = "बैठते समय PIN बताएं"
+  override val callDriverFullButton = "कॉल"
+  override val shareWhatsAppButton = "WhatsApp"
+  override val cancelSeatButton = "रद्द करें"
+  override val cancellingSeatLabel = "रद्द हो रहा है..."
+  override val cancelSeatDialogTitle = "सीट रद्द करें?"
+  override val cancelSeatDialogBody = "आपकी सीट वापस उपलब्ध हो जाएगी।"
+  override val keepSeatButton = "नहीं"
+  override val confirmCancelSeatButton = "रद्द करें"
+  override val seatCancelledToast = "सीट रद्द हो गई।"
+  override val statusConfirmedLabel = "पक्की"
+  override val statusOnboardLabel = "सवार"
+  override val statusCompletedLabel = "पूरी"
+  override val statusCancelledLabel = "रद्द"
+  override val bookingConfirmedNotifTitle = "सीट पक्की!"
+  override val gpsLocatingLabel = "GPS..."
+  override val defaultCityWaitingLabel = "लोकेशन चुनें"
+  override val gpsPermissionDeniedError = "लोकेशन अनुमति दें।"
+  override val gpsDisabledError = "GPS चालू करें।"
+  override val gpsUnavailableError = "GPS नहीं मिला।"
+  override val enableGpsAction = "GPS चालू करें"
+  override val stepOneOfTwoLabel = "1 / 2 • नंबर"
+  override val stepTwoOfTwoLabel = "2 / 2 • प्रोफ़ाइल"
+  override val orEnterManuallyLabel = "या टाइप करें"
+  override val phoneVerifiedViaGoogleChip = "फ़ोन से चयनित"
+  override val phoneManualEntryChip = "मैनुअल"
+  override val phoneErrorIncomplete = "पूरे 10 अंक डालें।"
+  override val phoneErrorStartDigit = "6–9 से शुरू होना चाहिए।"
+  override val phoneErrorDummy = "सही मोबाइल नंबर डालें।"
+  override val manualConfirmDialogTitle = "नंबर जांचें"
+  override val manualConfirmDialogBody = "क्या यह नंबर सही है?"
+  override val manualConfirmYesButton = "हाँ"
+  override val manualConfirmEditButton = "बदलें"
+  override val phoneAlreadyLinkedError = "यह नंबर अभी जोड़ा नहीं जा सकता। दूसरा नंबर आज़माएँ या साइन इन करें।"
+  override val trustFreeBadge = ""
+  override val trustNoOtpBadge = ""
+  override val trustNoPermissionBadge = ""
+  override val changeNumberInlineButton = "बदलें"
+  override val setupMissingChecklistTitle = "बाकी:"
+  override val setupCheckNameItem = "नाम"
+  override val setupCheckSelfieItem = "सेल्फ़ी"
+  override val setupCheckPinItem = "4-अंक पिन"
+  override val accountRoleTitle = "खाता प्रकार"
+  override val accountRoleRiderTitle = "यात्री"
+  override val accountRoleRiderSubtitle = "सवारी खोजें और बुक करें।"
+  override val accountRoleDriverTitle = "ड्राइवर"
+  override val accountRoleDriverSubtitle = "सवारी पोस्ट करें और कमाएँ।"
+  override val profileUpgradeToDriver = "ड्राइवर बनें"
+  override val profileUpgradePromptTitle = "ड्राइवर खाता खोलें?"
+  override val profileUpgradePromptBody = "KYC सत्यापन शुरू होगा।"
+  override val profileUpgradeConfirmButton = "हाँ"
+  override val profileUpgradeSuccess = "अब ड्राइवर KYC पूरा करें।"
+  override val roleBadgeRider = "यात्री"
+  override val roleBadgeDriver = "ड्राइवर"
+  override val savedPlacesTitle = "सहेजे स्थान"
+  override val saveFavoritePrompt = "त्वरित स्थान"
+  override val homePlaceTitle = "घर"
+  override val workPlaceTitle = "कार्यस्थल"
+  override val stationPlaceTitle = "स्टेशन"
+  override val marketPlaceTitle = "बाज़ार"
+  override val saveAsFavoriteButton = "सहेजें"
+  override val savedPlaceAddedToast = "स्थान सहेजा गया!"
+  override val sosButtonLabel = "SOS"
+  override val sosDialogTitle = "आपातकालीन SOS"
+  override val sosDialogBody = "112 पर कॉल करें या लोकेशन भेजें।"
+  override val call112Button = "112 कॉल"
+  override val sendWhatsAppSosButton = "WhatsApp SOS"
+  override val sendSmsSosButton = "SMS SOS"
+  override val emergencyContactsHeader = "आपातकालीन नंबर"
+  override val addContactButton = "जोड़ें"
+  override val darkModeLabel = "डार्क मोड"
+  override val lightModeLabel = "लाइट मोड"
+  override val boardingStatusWaiting = "स्वीकृति बाकी"
+  override val boardingStatusAccepted = "स्वीकृत"
+  override val acceptBookingButton = "स्वीकार करें"
+  override val declineBookingButton = "अस्वीकार"
+  override val declineDialogTitle = "बुकिंग अस्वीकार करें?"
+  override val declineDialogBody = "सीट वापस उपलब्ध हो जाएगी।"
+  override val declineDialogConfirm = "अस्वीकार करें"
+  override val bookingAcceptedToast = "बुकिंग स्वीकार की गई।"
+  override val bookingDeclinedToast = "बुकिंग अस्वीकार की गई।"
+  override val statusWaitingForDriverLabel = "स्वीकृति की प्रतीक्षा"
+  override val statusAcceptedByDriverLabel = "ड्राइवर तैयार"
+  override val pinWaitForAcceptInstruction = "स्वीकृति के बाद बैठते समय बताएं।"
+  override val pinAcceptedShareInstruction = "बैठते समय ड्राइवर को बताएं।"
+  override val notifSettingsTitle = "अलर्ट सेटिंग"
+  override val notifAlertsToggle = "सवारी अलर्ट"
+  override val notifSoundToggle = "ध्वनि"
+  override val notifVibrationToggle = "वाइब्रेशन"
+  override val notifTestButton = "टेस्ट अलर्ट"
+  override val notifPermissionHint = "अलर्ट के लिए अनुमति दें।"
+  override val notifOpenSettingsButton = "चालू करें"
+  override val notifTestTitle = "Desiride अलर्ट"
+  override val notifTestBody = "साउंड और वाइब्रेशन काम कर रहे हैं।"
+  override val payViaUpiButton = "UPI से भुगतान"
+  override val upiFallbackDialogTitle = "UPI ऐप नहीं मिला"
+  override val upiFallbackDialogBody = "UPI ID कॉपी हो गई है:"
+  override val upiCopiedToast = "UPI ID कॉपी!"
+  override val showQrCodeButton = "QR दिखाएं"
+  override val driverQrDialogTitle = "पेमेंट QR"
+  override val driverVpaLabel = "UPI ID"
+  override val copyUpiIdButton = "कॉपी करें"
+  override val zeroCommissionNote = ""
+  override val dialogClose = "बंद करें"
+  override val offlineMapBadge = "ऑफ़लाइन मैप"
+  override val driverLiveGpsActiveLabel = "लाइव GPS चालू"
+  override val driverLiveGpsPausedLabel = "लाइव GPS बंद"
+  override val driverLiveGpsToggleOnDesc = "यात्री आपकी लोकेशन देख सकते हैं"
+  override val driverLiveGpsToggleOffDesc = "चालू करने के लिए टैप करें"
+  override val trackLiveDriverButton = "लाइव ट्रैक करें"
+  override val liveTrackingTitle = "लाइव ट्रैकिंग"
+  override val liveTrackingSubtitleApproaching = "ड्राइवर पिकअप की ओर"
+  override val liveTrackingSubtitleOnboard = "गंतव्य की ओर"
+  override val liveTrackingWaitingGpsLabel = "GPS की प्रतीक्षा..."
+  override val liveTrackingUpdatedPrefix = "अपडेट:"
+  override val liveTrackingSignalStaleLabel = "सिग्नल पुराना"
+  override val liveTrackingRecenterDriverButton = "ड्राइवर"
+  override val recentRoutesTitle = "हाल के रूट"
+  override val driverStatBookedLabel = "बुक सीटें"
+  override val driverStatFareLabel = "किराया"
+  override val driverStatOnboardLabel = "सवार"
+}
+
+private object EnglishCopy : LocalizedCopy {
+  override val language = AppLanguage.ENGLISH
+  override val appTitle = "Desiride"
+  override val riderTab = "Rider"
+  override val driverTab = "Driver"
+  override val bookingsTab = "My Bookings"
+  override val riderSubtitle = "Shared rides across villages & cities in India"
+  override val riderGreetingPrefix = "Namaste,"
+  override val zeroCommissionBannerTitle = "Direct Cash / UPI"
+  override val zeroCommissionBannerSubtitle = ""
+  override val fromLabel = "Pickup"
+  override val toLabel = "Drop"
+  override val pickupBarPlaceholder = "Pickup location"
+  override val dropBarPlaceholder = "Drop location"
+  override val allStopsLabel = "All Stops"
+  override val clearFiltersLabel = "Clear"
+  override val availableRidesHeader = "Available Rides"
+  override val verifiedDriverBadge = "Verified"
+  override val localDriverLabel = "Local Driver"
+  override val villagePrefix = ""
+  override val perSeatSuffix = "/ seat"
+  override val bookSeatButton = "Book Seat"
+  override val callDriverButton = "Call"
+  override val fullSeatsLabel = "Full"
+  override val bookedSessionBadge = "Booked"
+  override val emptyFilterTitle = "No rides on this route"
+  override val emptyFilterSubtitle = "Try another stop."
+  override val showAllRidesButton = "All Rides"
+  override val dialogTitle = "Confirm Booking"
+  override val dialogSelectSeats = "Seats"
+  override val dialogTotalFare = "Total Fare"
+  override val dialogCancel = "Cancel"
+  override val dialogConfirm = "Book Seat"
+  override val driverPlaceholderTitle = "Driver Mode"
+  override val driverPlaceholderSubtitle = "Complete KYC to post rides."
+  override val driverPlaceholderChip = "Driver KYC"
+  override val driverPlaceholderAction = "Offer Ride"
+  override val bookingsPlaceholderTitle = "My Bookings"
+  override val bookingsPlaceholderSubtitle = "Book a ride from the Rider tab."
+  override val bookingsPlaceholderChip = "Bookings"
+  override val bookingsFindRideButton = "Find a Ride"
+  override val dialerErrorText = "Phone dialer unavailable."
+  override val departureLabel = "Time"
+  override val offlineErrorMessage = "No internet. Try again."
+  override val myLocationButton = "My Location"
+  override val pickOnMapButton = "Pick on Map"
+  override val pickPickupPinButton = "Confirm Pickup"
+  override val pickDropPinButton = "Confirm Drop"
+  override val dragMapToPinHint = "Drag map to place pin"
+  override val reverseGeocodingLoading = "Finding address..."
+  override val searchPickupTitle = "Pickup"
+  override val searchDropTitle = "Drop"
+  override val searchInputPlaceholder = "Village, station, or city..."
+  override val useCurrentGpsLabel = "Current Location"
+  override val popularNearbyHeader = "Nearby Places"
+  override val searchingPlacesLabel = "Searching..."
+  override val noPlacesFoundLabel = "No places found"
+  override val suggestedFareTitle = "Estimated Fare"
+  override val calculatingRouteLabel = "Loading route..."
+  override val offlineRouteBadge = "Estimate"
+  override val allVehiclesFilterLabel = "All"
+  override val pickupCorridorTitle = "Nearby match"
+  override val authWelcomeTitle = "Desiride"
+  override val authWelcomeSubtitle = "Sign in to continue."
+  override val authGoogleButton = "Sign in with Google"
+  override val authSigningInLabel = "Signing in..."
+  override val simVerifiedBadgeText = "Verified"
+  override val profileRebindLabel = "Profile"
+  override val sessionDialogTitle = "Account"
+  override val sessionDialogHint = ""
+  override val switchGoogleAccountButton = "Switch Account"
+  override val logoutRebindSimButton = "Change Number / Logout"
+  override val closeButton = "Close"
+  override val simBindingHeroTitle = "Mobile Number"
+  override val simBindingHeroSubtitle = "Returning users sign in automatically"
+  override val simNotVerifiedError = "Enter 10 digits starting with 6–9."
+  override val simNumberMismatchError = "Enter a valid 10-digit number."
+  override val simSwapLockedNotice = "Re-select your number on this device."
+  override val simPermissionTitle = "Pick from Phone"
+  override val simPermissionBody = "Or type below"
+  override val simPermissionButton = "Pick Number"
+  override val selectSimSlotLabel = "Mobile Number"
+  override val simSlotActiveCarrier = "Selected"
+  override val simSlotNoSimLabel = "Type your 10-digit number below."
+  override val demoSimButtonLabel = "Pick Number"
+  override val demoSimActiveLabel = "Selected"
+  override val phoneInputTitle = "10-Digit Number"
+  override val verifySimActionButton = "Continue"
+  override val zeroOtpTrustNote = ""
+  override val setupScreenTitle = "Profile & PIN"
+  override val setupScreenSubtitle = "Name, selfie, and 4-digit PIN."
+  override val setupRiderTitle = "Rider Profile"
+  override val setupRiderSubtitle = "Quick setup — name & selfie only."
+  override val setupDriverTitle = "Driver Profile & Lock"
+  override val setupDriverSubtitle = "Name, selfie, 4-digit PIN & fingerprint."
+  override val setupDriverLockTitle = "Driver Security Lock"
+  override val setupFullNameLabel = "Full Name"
+  override val setupSelfieTitle = "Selfie"
+  override val setupCaptureSelfieButton = "Take Selfie"
+  override val setupRetakeSelfieButton = "Change"
+  override val setupPinLabel = "4-Digit PIN"
+  override val setupPinHelper = "Unlock PIN"
+  override val setupBiometricTitle = "Fingerprint Lock"
+  override val setupBiometricSubtitle = "Quick unlock for drivers"
+  override val setupCompleteButton = "Save"
+  override val setupRiderCompleteButton = "Continue to DesiRide"
+  override val setupDriverCompleteButton = "Save Driver Profile"
+  override val setupSavingLabel = "Saving..."
+  override val setupValidationError = "Complete all required details."
+  override val setupCameraUnavailableError = "Camera unavailable."
+  override val checkingExistingAccountLabel = "Checking account..."
+  override val existingAccountAutoNote = "Returning users sign in automatically with their number or Gmail."
+  override val unlockScreenTitle = "Driver Unlock"
+  override val unlockSimLockedBadge = "Driver Lock"
+  override val unlockBiometricButton = "Unlock with Fingerprint"
+  override val unlockEnterPinPrompt = "Enter 4-Digit PIN"
+  override val unlockWrongPinError = "Incorrect PIN."
+  override val unlockConfirmButton = "Unlock"
+  override val unlockRebindButton = "Switch Number"
+  override val driverGateTitle = "Driver KYC"
+  override val driverGateSubtitle = "One-time verification to post rides."
+  override val driverStartKycButton = "Start KYC"
+  override val driverOpenAdminButton = "Admin Approval"
+  override val driverPendingTitle = "Under Review"
+  override val driverPendingSubtitle = "Application awaiting review."
+  override val driverRefreshStatusButton = "Refresh"
+  override val driverUpdateKycButton = "Edit KYC"
+  override val driverRejectedTitle = "KYC Rejected"
+  override val driverResubmitKycButton = "Resubmit KYC"
+  override val driverVerifiedTitle = "Verified Driver"
+  override val driverVerifiedSubtitle = "Your driver account and vehicle are verified."
+  override val driverPhase5ReadyNote = ""
+  override val kycScreenTitle = "Driver KYC"
+  override val kycScreenSubtitle = "Upload clear photos and vehicle details."
+  override val kycDriverNameLabel = "Driver Full Name"
+  override val kycVillageLabel = "Village / Chowk"
+  override val kycVehicleTypeLabel = "Vehicle Type"
+  override val kycVehicleNumberLabel = "Vehicle Plate (BR-32 ER 4108)"
+  override val kycVehicleNumberHint = "BR-32 ER 4108"
+  override val kycLicenseNumberLabel = "License / ID Number"
+  override val kycPhotoSectionTitle = "3 Required Photos"
+  override val kycSelfieLabel = "1. Driver Selfie"
+  override val kycPlatePhotoLabel = "2. Vehicle Plate"
+  override val kycIdPhotoLabel = "3. License / ID"
+  override val kycSelectPhotoButton = "Gallery"
+  override val kycCameraPhotoButton = "Camera"
+  override val kycRetakeButton = "Retake / बदलें"
+  override val kycSubmitButton = "Submit KYC"
+  override val kycSubmittingLabel = "Uploading..."
+  override val kycValidationError = "Fill all fields and upload all 3 photos."
+  override val kycSubmitSuccess = "KYC submitted!"
+  override val adminTitle = "Admin KYC Approval"
+  override val adminSubtitle = "Tap any photo to zoom before approving."
+  override val adminFilterPending = "Pending"
+  override val adminFilterApproved = "Approved"
+  override val adminFilterRejected = "Rejected"
+  override val adminEmptyPending = "No pending applications."
+  override val adminEmptyFiltered = "No matching applications."
+  override val adminApproveButton = "Approve"
+  override val adminRejectButton = "Reject"
+  override val adminTapToExpandHint = "Tap photo to zoom"
+  override val adminRejectDialogTitle = "Rejection Reason"
+  override val adminRejectReasonLabel = "Reason"
+  override val adminConfirmRejectButton = "Reject"
+  override val adminApprovedToast = "Driver KYC approved!"
+  override val adminRejectedToast = "Application rejected."
+  override val driverOpenDashboardButton = "Driver Dashboard"
+  override val driverPostRideButton = "Post Ride"
+  override val driverDashboardTitle = "Driver Dashboard"
+  override val driverDashboardSubtitle = "Active ride & passengers"
+  override val liveOnMapBadge = "Live on Map"
+  override val tripInProgressBadge = "Trip In Progress"
+  override val noActiveRideTitle = "No Active Ride"
+  override val noActiveRideSubtitle = "Post a ride and collect Cash or UPI directly."
+  override val activeRideAlreadyExistsWarning = "Complete or cancel your active ride before posting a new one."
+  override val geohashIndexedLabel = "Live"
+  override val expectedCollectionLabel = "Total Collection (Cash/UPI)"
+  override val passengerManifestTitle = "Passengers"
+  override val passengerManifestEmptyTitle = "No bookings yet"
+  override val passengerManifestEmptySubtitle = "Booked passengers appear here."
+  override val callPassengerButton = "Call"
+  override val verifyBoardingPinButton = "Verify PIN"
+  override val boardingPinLabel = "Boarding PIN"
+  override val boardingStatusConfirmed = "Confirmed"
+  override val boardingStatusOnboard = "Onboard"
+  override val boardingStatusCompleted = "Completed"
+  override val boardingStatusCancelled = "Cancelled"
+  override val pinDialogTitle = "Verify Boarding PIN"
+  override val pinDialogSubtitle = "Enter passenger's 4-digit PIN."
+  override val pinDialogInputLabel = "4-digit PIN"
+  override val pinDialogConfirmButton = "Verify & Board"
+  override val pinDialogWrongError = "Incorrect PIN. Try again."
+  override val passengerOnboardSuccess = "Passenger marked onboard!"
+  override val startTripButton = "Start Trip"
+  override val completeTripButton = "Complete Trip"
+  override val cancelRideButton = "Cancel Ride"
+  override val cancelBlockedOnboardNote = "Passenger onboard — complete the trip."
+  override val confirmCompleteTitle = "Complete Trip?"
+  override val confirmCompleteBody = "Confirm all fares are collected."
+  override val confirmCancelTitle = "Cancel Ride?"
+  override val confirmCancelBody = "Your ride will be removed from the map."
+  override val tripStartedToast = "Trip started!"
+  override val tripCompletedToast = "Trip completed!"
+  override val rideCancelledToast = "Ride cancelled."
+  override val postRideTitle = "Post Ride"
+  override val postRideSubtitle = "Select route, fare, and seats."
+  override val postRideLandmarkLabel = "Landmark Note (Optional)"
+  override val postRideLandmarkHint = "e.g., Near Station Chowk"
+  override val postRideRoutePreviewTitle = "Route Preview"
+  override val postRideSmartFareTitle = "Suggested Fare"
+  override val postRideSmartFareSubtitle = "Per-seat estimate:"
+  override val postRideCustomFareLabel = "Fare per seat (₹)"
+  override val postRideApplySuggested = "Apply Suggested"
+  override val postRideDepartureTitle = "Departure Time"
+  override val postRideDepartNow = "Now"
+  override val postRideDepart15m = "15 mins"
+  override val postRideDepart30m = "30 mins"
+  override val postRideDepart1h = "1 hour"
+  override val postRideScheduleCustom = "Custom Time"
+  override val postRideSeatsTitle = "Available Seats"
+  override val postRidePublishButton = "Publish Ride"
+  override val postRidePublishingLabel = "Publishing..."
+  override val postRideSuccessToast = "Ride is live!"
+  override val postRideValidationError = "Select Pickup, Drop, fare, and seats."
+  override val postRidePickupNotePrefix = "Pickup:"
+  override val postRideSeatsBookedSuffix = "booked"
+  override val postRideCollectFarePrefix = "Collect:"
+  override val postRideConfirmDateTitle = "Departure Date"
+  override val postRideConfirmTimeTitle = "Departure Time"
+  override val postRideNextTimeButton = "Next: Time"
+  override val postRideDoneButton = "Done"
+  override val liveRidesLoadingLabel = "Finding nearby rides..."
+  override val liveRidesOfflineHint = "Offline or slow network."
+  override val liveRidesEmptyTitle = "No rides nearby"
+  override val liveRidesEmptySubtitle = "Try another pickup point or refresh."
+  override val tapRideToViewRouteHint = "Tap a ride card to preview its route"
+  override val showingRideRouteBadge = "Selected ride route"
+  override val clearRoutePreviewButton = "Clear"
+  override val bookingPickupNoteLabel = "Pickup Note (Optional)"
+  override val bookingPickupNoteHint = "e.g., Near Shiv Mandir"
+  override val bookingPayCashUpiNote = "Pay Cash or UPI directly to driver."
+  override val bookingConfirmingLabel = "Booking..."
+  override val bookingSoldOutAlert = "Seat just sold out."
+  override val bookingGenericError = "Booking failed. Try again."
+  override val myBookingsTitle = "My Bookings"
+  override val myBookingsSubtitle = "PIN & status"
+  override val myBookingsActiveSection = "Active"
+  override val myBookingsPastSection = "Past"
+  override val myBookingsEmptyTitle = "No bookings"
+  override val myBookingsEmptySubtitle = "Book a ride on the Rider tab."
+  override val myBookingsLoadingLabel = "Loading..."
+  override val myBookingsOfflineBadge = "Saved"
+  override val boardingPinShareInstruction = "Share PIN when boarding"
+  override val callDriverFullButton = "Call"
+  override val shareWhatsAppButton = "WhatsApp"
+  override val cancelSeatButton = "Cancel"
+  override val cancellingSeatLabel = "Cancelling..."
+  override val cancelSeatDialogTitle = "Cancel seat?"
+  override val cancelSeatDialogBody = "Your seat will become available again."
+  override val keepSeatButton = "No"
+  override val confirmCancelSeatButton = "Cancel"
+  override val seatCancelledToast = "Seat cancelled."
+  override val statusConfirmedLabel = "Confirmed"
+  override val statusOnboardLabel = "Onboard"
+  override val statusCompletedLabel = "Done"
+  override val statusCancelledLabel = "Cancelled"
+  override val bookingConfirmedNotifTitle = "Seat Booked"
+  override val gpsLocatingLabel = "GPS..."
+  override val defaultCityWaitingLabel = "Location"
+  override val gpsPermissionDeniedError = "Allow location access."
+  override val gpsDisabledError = "Turn on GPS."
+  override val gpsUnavailableError = "GPS unavailable."
+  override val enableGpsAction = "Turn on GPS"
+  override val stepOneOfTwoLabel = "1 / 2 • Number"
+  override val stepTwoOfTwoLabel = "2 / 2 • Profile"
+  override val orEnterManuallyLabel = "Or type"
+  override val phoneVerifiedViaGoogleChip = "Selected"
+  override val phoneManualEntryChip = "Manual"
+  override val phoneErrorIncomplete = "Enter 10 digits."
+  override val phoneErrorStartDigit = "Must start with 6–9."
+  override val phoneErrorDummy = "Enter a valid number."
+  override val manualConfirmDialogTitle = "Check number"
+  override val manualConfirmDialogBody = "Is this number correct?"
+  override val manualConfirmYesButton = "Yes"
+  override val manualConfirmEditButton = "Edit"
+  override val phoneAlreadyLinkedError = "Unable to link this number. Try another or sign in."
+  override val trustFreeBadge = ""
+  override val trustNoOtpBadge = ""
+  override val trustNoPermissionBadge = ""
+  override val changeNumberInlineButton = "Edit"
+  override val setupMissingChecklistTitle = "Missing:"
+  override val setupCheckNameItem = "Name"
+  override val setupCheckSelfieItem = "Selfie"
+  override val setupCheckPinItem = "4-digit PIN"
+  override val accountRoleTitle = "Account Role"
+  override val accountRoleRiderTitle = "Rider"
+  override val accountRoleRiderSubtitle = "Find and book rides."
+  override val accountRoleDriverTitle = "Driver"
+  override val accountRoleDriverSubtitle = "Post rides and earn."
+  override val profileUpgradeToDriver = "Become a Driver"
+  override val profileUpgradePromptTitle = "Switch to Driver?"
+  override val profileUpgradePromptBody = "Starts KYC verification."
+  override val profileUpgradeConfirmButton = "Continue"
+  override val profileUpgradeSuccess = "Complete Driver KYC next."
+  override val roleBadgeRider = "Rider"
+  override val roleBadgeDriver = "Driver"
+  override val savedPlacesTitle = "Saved Places"
+  override val saveFavoritePrompt = "Quick places"
+  override val homePlaceTitle = "Home"
+  override val workPlaceTitle = "Work"
+  override val stationPlaceTitle = "Station"
+  override val marketPlaceTitle = "Market"
+  override val saveAsFavoriteButton = "Save"
+  override val savedPlaceAddedToast = "Saved!"
+  override val sosButtonLabel = "SOS"
+  override val sosDialogTitle = "Emergency SOS"
+  override val sosDialogBody = "Call 112 or share location."
+  override val call112Button = "Call 112"
+  override val sendWhatsAppSosButton = "WhatsApp SOS"
+  override val sendSmsSosButton = "SMS SOS"
+  override val emergencyContactsHeader = "Emergency Numbers"
+  override val addContactButton = "Add"
+  override val darkModeLabel = "Dark Mode"
+  override val lightModeLabel = "Light Mode"
+  override val boardingStatusWaiting = "Pending"
+  override val boardingStatusAccepted = "Accepted"
+  override val acceptBookingButton = "Accept"
+  override val declineBookingButton = "Decline"
+  override val declineDialogTitle = "Decline booking?"
+  override val declineDialogBody = "Seat will become available again."
+  override val declineDialogConfirm = "Decline"
+  override val bookingAcceptedToast = "Booking accepted."
+  override val bookingDeclinedToast = "Booking declined."
+  override val statusWaitingForDriverLabel = "Waiting for driver"
+  override val statusAcceptedByDriverLabel = "Driver ready"
+  override val pinWaitForAcceptInstruction = "Share after driver accepts."
+  override val pinAcceptedShareInstruction = "Share when boarding."
+  override val notifSettingsTitle = "Alerts"
+  override val notifAlertsToggle = "Ride alerts"
+  override val notifSoundToggle = "Sound"
+  override val notifVibrationToggle = "Vibration"
+  override val notifTestButton = "Test Alert"
+  override val notifPermissionHint = "Allow notifications for alerts."
+  override val notifOpenSettingsButton = "Allow"
+  override val notifTestTitle = "Desiride Alert"
+  override val notifTestBody = "Sound and vibration are working."
+  override val payViaUpiButton = "Pay via UPI"
+  override val upiFallbackDialogTitle = "No UPI app found"
+  override val upiFallbackDialogBody = "UPI ID copied:"
+  override val upiCopiedToast = "UPI ID copied!"
+  override val showQrCodeButton = "Show QR"
+  override val driverQrDialogTitle = "Payment QR"
+  override val driverVpaLabel = "UPI ID"
+  override val copyUpiIdButton = "Copy ID"
+  override val zeroCommissionNote = ""
+  override val dialogClose = "Close"
+  override val offlineMapBadge = "Offline map"
+  override val driverLiveGpsActiveLabel = "Live GPS On"
+  override val driverLiveGpsPausedLabel = "Live GPS Off"
+  override val driverLiveGpsToggleOnDesc = "Riders can see your location"
+  override val driverLiveGpsToggleOffDesc = "Tap to resume"
+  override val trackLiveDriverButton = "Track Live"
+  override val liveTrackingTitle = "Live Tracking"
+  override val liveTrackingSubtitleApproaching = "Heading to pickup"
+  override val liveTrackingSubtitleOnboard = "Heading to drop"
+  override val liveTrackingWaitingGpsLabel = "Waiting for GPS..."
+  override val liveTrackingUpdatedPrefix = "Updated:"
+  override val liveTrackingSignalStaleLabel = "Signal stale"
+  override val liveTrackingRecenterDriverButton = "Driver"
+  override val recentRoutesTitle = "Recent Routes"
+  override val driverStatBookedLabel = "Booked"
+  override val driverStatFareLabel = "Fare"
+  override val driverStatOnboardLabel = "Onboard"
+}
+
+fun localizedCopy(language: AppLanguage): LocalizedCopy =
+  when (language) {
+    AppLanguage.HINDI -> HindiCopy
+    AppLanguage.ENGLISH -> EnglishCopy
+  }
