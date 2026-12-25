@@ -352,6 +352,10 @@ fun DesiRideRoot() {
         }
 
         AuthLockStage.UNLOCKED_MAIN_APP -> {
+          val isPhoneHintVerified =
+            simUiState.phoneHintSelected ||
+              simUiState.boundRecord?.boundSubscriptionId ==
+                SimBindingViewModel.VERIFICATION_SOURCE_GOOGLE_HINT
           DesiRideApp(
             mainViewModel = mainViewModel,
             driverViewModel = driverViewModel,
@@ -365,6 +369,7 @@ fun DesiRideRoot() {
             boundSelfieBase64 = simUiState.boundRecord?.selfieBase64,
             boundCarrierName = simUiState.boundRecord?.carrierName,
             boundRole = simUiState.boundRecord?.role ?: "rider",
+            isPhoneHintVerified = isPhoneHintVerified,
             onLogoutRebindSim = {
               FcmTokenHelper.clearCachedVerifiedPhone(context)
               simBindingViewModel.logoutAndRebindSim()
@@ -395,6 +400,7 @@ fun DesiRideApp(
   boundSelfieBase64: String? = null,
   boundCarrierName: String? = null,
   boundRole: String = "rider",
+  isPhoneHintVerified: Boolean = false,
   onLogoutRebindSim: (() -> Unit)? = null,
   onSwitchGoogleAccount: (() -> Unit)? = null,
   onUpgradeToDriver: (() -> Unit)? = null,
@@ -683,6 +689,7 @@ fun DesiRideApp(
             boundSelfieBase64 = boundSelfieBase64,
             boundCarrierName = boundCarrierName,
             boundRole = boundRole,
+            currentUserId = userId,
             onToggleLanguage = mainViewModel::toggleLanguage,
             onToggleTheme = mainViewModel::toggleTheme,
             onSetAlertsEnabled = mainViewModel::setAlertsEnabled,
@@ -701,6 +708,8 @@ fun DesiRideApp(
             onOpenSearchSheet = mainViewModel::openSearchSheet,
             onCloseSearchSheet = mainViewModel::closeSearchSheet,
             onSearchQueryChanged = mainViewModel::onSearchQueryChanged,
+            onRetrySearch = mainViewModel::retrySearch,
+            onUseTypedSearchPlace = mainViewModel::useTypedSearchPlace,
             onSelectSearchPlace = mainViewModel::selectSearchPlace,
             onUseCurrentGpsForSearch = { mainViewModel.useCurrentGpsForActiveSearch(context) },
             onEnterMapPickMode = mainViewModel::enterMapPickMode,
@@ -727,7 +736,7 @@ fun DesiRideApp(
             } else {
               null
             },
-            onBookClick = mainViewModel::openBookingDialog,
+            onBookClick = { ride -> mainViewModel.openBookingDialog(ride, userId) },
             onToggleSavePlace = mainViewModel::toggleFavoritePlace,
             onRemoveSavedPlace = mainViewModel::removeFavoritePlace,
             onApplyRecentRoute = mainViewModel::applyRecentRoute,
@@ -877,6 +886,11 @@ fun DesiRideApp(
                     onToggleLiveLocationSharing = {
                       driverRideViewModel.toggleLiveLocationSharing(context)
                     },
+                    onNavigationUnavailable = {
+                      coroutineScope.launch {
+                        snackbarHostState.showSnackbar(copy.mapsAppUnavailableError)
+                      }
+                    },
                   )
                 } else {
                   DriverGateScreen(
@@ -946,6 +960,10 @@ fun DesiRideApp(
                     },
                     onMoveStopClick = { from, to ->
                       driverRideViewModel.moveIntermediateStop(from, to, vehicleType)
+                    },
+                    onRetrySearch = driverRideViewModel::retrySearch,
+                    onUseTypedSearchPlace = { query ->
+                      driverRideViewModel.useTypedSearchPlace(query, vehicleType)
                     },
                   )
                 } else {
@@ -1019,16 +1037,35 @@ fun DesiRideApp(
       ride = activeDialogRide,
       language = uiState.selectedLanguage,
       copy = copy,
+      alreadyBookedSeats = uiState.bookedSeatsByRideId[activeDialogRide.id] ?: 0,
       isBookingInProgress = uiState.isBookingInProgress,
       soldOutError = uiState.bookingSoldOutError,
       onDismiss = mainViewModel::dismissBookingDialog,
       onConfirm = { seats, pickupNote ->
+        val effectivePickup =
+          uiState.pickupLocation
+            ?: if (uiState.hasRealGpsFix) {
+              com.example.data.model.PlaceLocation(
+                id = "gps_${uiState.userGpsLocation.latitude}_${uiState.userGpsLocation.longitude}",
+                name = copy.pickupAutoGpsTag,
+                nameHindi = copy.pickupAutoGpsTag,
+                locality = uiState.detectedCityDistrict,
+                latitude = uiState.userGpsLocation.latitude,
+                longitude = uiState.userGpsLocation.longitude,
+                isCurrentGps = true,
+              )
+            } else {
+              null
+            }
         mainViewModel.confirmSeatBookingAsync(
           ride = activeDialogRide,
           riderPhone = boundPhoneNumber.orEmpty(),
           riderName = boundFullName.orEmpty().ifBlank { "Desiride Passenger" },
           seatCount = seats,
           pickupNote = pickupNote,
+          pickupLocation = effectivePickup,
+          phoneVerifiedViaHint = isPhoneHintVerified,
+          currentUserId = userId,
           onSuccess = { confirmed ->
             mainViewModel.selectTab(MainTab.BOOKINGS)
             coroutineScope.launch {

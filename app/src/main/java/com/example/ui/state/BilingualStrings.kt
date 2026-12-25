@@ -503,6 +503,81 @@ interface LocalizedCopy {
   val driverArrivingNowTitle: String
   val quickRebookButton: String
   val shareTripButton: String
+  // v1.1.0 multi-seat, exact pickup pin, location reliability & zero-cost verification
+  val ownRideBadgeLabel: String
+  val ownRideBookingBlockedError: String
+  val startTripConfirmTitle: String
+  val startTripConfirmConfirmButton: String
+  val viewPickupPinButton: String
+  val navigatePickupButton: String
+  val riderPickupPinTitle: String
+  val bookedPickupPrefix: String
+  val mapsAppUnavailableError: String
+  val simPickedVerifiedChip: String
+  val verifyByCallChip: String
+  val verifyByCallButton: String
+  val callVerifiedDoneBadge: String
+  val zeroCostVerificationNote: String
+  val retrySearchButton: String
+  val useTypedPlacePrefix: String
+  val samePickupDropError: String
+
+  fun alreadyBookedSummary(bookedSeats: Int, remainingSeats: Int): String =
+    if (language == AppLanguage.HINDI) {
+      "आपने पहले $bookedSeats सीट बुक की है • $remainingSeats और खाली हैं"
+    } else {
+      "You already booked $bookedSeats seat(s) • $remainingSeats more open"
+    }
+
+  fun driverOpenSeatsBanner(bookedSeats: Int, totalSeats: Int, availableSeats: Int): String =
+    if (language == AppLanguage.HINDI) {
+      "$bookedSeats/$totalSeats सीटें बुक • $availableSeats सीटें अभी भी यात्रियों के लिए खुली हैं। और यात्रियों का इंतज़ार करें या यात्रा शुरू करें।"
+    } else {
+      "$bookedSeats/$totalSeats booked • $availableSeats seats still open for riders. Wait for more riders or tap Start Trip."
+    }
+
+  fun startTripConfirmBody(availableSeats: Int): String =
+    if (language == AppLanguage.HINDI) {
+      if (availableSeats > 0) {
+        "यात्रा शुरू करने पर बाकी $availableSeats खाली सीटों पर नई बुकिंग बंद हो जाएगी। क्या अभी निकलना है?"
+      } else {
+        "क्या आप यात्रा शुरू करने के लिए तैयार हैं?"
+      }
+    } else {
+      if (availableSeats > 0) {
+        "Starting the trip locks the remaining $availableSeats open seat(s) from new rider bookings. Ready to depart?"
+      } else {
+        "Ready to start the trip now?"
+      }
+    }
+
+  fun completeTripUnboardedWarning(unboardedCount: Int): String =
+    if (language == AppLanguage.HINDI) {
+      "चेतावनी: $unboardedCount यात्री अभी बोर्ड (सवार) नहीं हुए हैं — यात्रा पूरी करने पर उनकी बुकिंग रद्द हो जाएगी।"
+    } else {
+      "Warning: $unboardedCount booking(s) are not marked onboard yet and will be cancelled if you complete the trip now."
+    }
+
+  fun liveDriverDistanceText(distanceLabel: String): String =
+    if (language == AppLanguage.HINDI) {
+      "लाइव ड्राइवर: $distanceLabel दूर"
+    } else {
+      "Live driver: $distanceLabel away"
+    }
+
+  fun standDistanceText(distanceLabel: String): String =
+    if (language == AppLanguage.HINDI) {
+      "स्टैंड दूरी: $distanceLabel"
+    } else {
+      "Stand: $distanceLabel away"
+    }
+
+  fun riderDistanceAwayEtaText(distanceLabel: String, etaMinutes: Int): String =
+    if (language == AppLanguage.HINDI) {
+      "आपसे $distanceLabel दूर • लगभग $etaMinutes मिनट"
+    } else {
+      "$distanceLabel away • ~$etaMinutes min"
+    }
 
   fun liveEtaBannerText(etaMinutes: Int, distanceLabel: String): String =
     if (language == AppLanguage.HINDI) {
@@ -984,6 +1059,23 @@ private object HindiCopy : LocalizedCopy {
   override val driverArrivingNowTitle = "ड्राइवर पास पहुंच गए हैं!"
   override val quickRebookButton = "फिर से बुक करें"
   override val shareTripButton = "यात्रा शेयर करें"
+  override val ownRideBadgeLabel = "आपकी सवारी"
+  override val ownRideBookingBlockedError = "आप अपनी खुद की सवारी में सीट बुक नहीं कर सकते।"
+  override val startTripConfirmTitle = "यात्रा शुरू करें?"
+  override val startTripConfirmConfirmButton = "हाँ, शुरू करें"
+  override val viewPickupPinButton = "मैप देखें"
+  override val navigatePickupButton = "रास्ता"
+  override val riderPickupPinTitle = "यात्री पिकअप पिन"
+  override val bookedPickupPrefix = "पिकअप पिन:"
+  override val mapsAppUnavailableError = "नेविगेशन के लिए मैप्स ऐप नहीं मिला।"
+  override val simPickedVerifiedChip = "SIM सत्यापित"
+  override val verifyByCallChip = "कॉल से जांचें"
+  override val verifyByCallButton = "कॉल जांच"
+  override val callVerifiedDoneBadge = "कॉल जांचा गया"
+  override val zeroCostVerificationNote = "बिना किसी SMS OTP शुल्क के तेज़ सत्यापन: Google अकाउंट + फ़ोन SIM चयन + बोर्डिंग PIN।"
+  override val retrySearchButton = "फिर से खोजें"
+  override val useTypedPlacePrefix = "चुनें:"
+  override val samePickupDropError = "पिकअप और ड्रॉप कम से कम 100 मीटर अलग होने चाहिए।"
 }
 
 private object EnglishCopy : LocalizedCopy {
@@ -1428,6 +1520,23 @@ private object EnglishCopy : LocalizedCopy {
   override val driverArrivingNowTitle = "Driver is arriving nearby!"
   override val quickRebookButton = "Book Again"
   override val shareTripButton = "Share Trip"
+  override val ownRideBadgeLabel = "Your Ride"
+  override val ownRideBookingBlockedError = "You cannot book seats on your own published ride."
+  override val startTripConfirmTitle = "Start Trip Now?"
+  override val startTripConfirmConfirmButton = "Start Trip"
+  override val viewPickupPinButton = "Pickup Map"
+  override val navigatePickupButton = "Navigate"
+  override val riderPickupPinTitle = "Rider Pickup Pin"
+  override val bookedPickupPrefix = "Pickup pin:"
+  override val mapsAppUnavailableError = "No maps app available for turn-by-turn navigation."
+  override val simPickedVerifiedChip = "SIM Picked"
+  override val verifyByCallChip = "Verify by Call"
+  override val verifyByCallButton = "Call Check"
+  override val callVerifiedDoneBadge = "Call Checked"
+  override val zeroCostVerificationNote = "Fast ₹0 verification: Google Sign-In + SIM phone picker + 4-digit Boarding PIN."
+  override val retrySearchButton = "Search Again"
+  override val useTypedPlacePrefix = "Use"
+  override val samePickupDropError = "Pickup and Drop must be at least 100 m apart."
 }
 
 fun localizedCopy(language: AppLanguage): LocalizedCopy =

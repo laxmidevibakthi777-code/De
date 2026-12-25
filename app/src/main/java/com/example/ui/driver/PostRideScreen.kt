@@ -134,6 +134,8 @@ fun PostRideScreen(
   onEditStopMapPick: (Int) -> Unit = {},
   onRemoveStopClick: (Int) -> Unit = {},
   onMoveStopClick: (Int, Int) -> Unit = { _, _ -> },
+  onRetrySearch: () -> Unit = {},
+  onUseTypedSearchPlace: (String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -673,6 +675,23 @@ fun PostRideScreen(
           }
         }
 
+        if (uiState.sameLocationError) {
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.errorContainer,
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.error),
+            modifier = Modifier.fillMaxWidth().testTag("post_ride_same_location_error"),
+          ) {
+            Text(
+              text = copy.samePickupDropError,
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onErrorContainer,
+              modifier = Modifier.padding(14.dp),
+            )
+          }
+        }
+
         if (uiState.validationError) {
           Text(
             text = copy.postRideValidationError,
@@ -746,6 +765,8 @@ fun PostRideScreen(
           }
         },
         onPickOnMap = { onEnterMapPickMode(activeSearchTarget) },
+        onRetrySearch = onRetrySearch,
+        onUseTypedPlace = onUseTypedSearchPlace,
         onClose = onCloseSearch,
       )
     }

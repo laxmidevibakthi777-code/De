@@ -11,6 +11,7 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.BookingStatus
 import com.example.data.model.DriverRideUtils
 import com.example.data.model.GeoPointData
+import com.example.data.model.PlaceLocation
 import com.example.data.model.PostRideDraft
 import com.example.data.model.RideBookingDoc
 import com.example.data.model.RideDoc
@@ -234,6 +235,8 @@ class LiveDriverTrackingTest {
             riderName: String,
             seatsRequested: Int,
             pickupNote: String,
+            pickupLocation: PlaceLocation?,
+            phoneVerifiedViaHint: Boolean?,
           ): Result<UserBookingDoc> = error("unused")
 
           override suspend fun cancelSeatTransaction(

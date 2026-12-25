@@ -221,7 +221,9 @@ service cloud.firestore {
                          incoming().keys().hasOnly([
                            'bookingId', 'rideId', 'driverUserId', 'passengerUserId',
                            'driverPhone', 'driverName', 'vehicleNumber', 'vehicleType',
-                           'fromName', 'toName', 'pickupNote', 'seatsBooked', 'totalFare',
+                           'fromName', 'toName', 'pickupNote',
+                           'pickupLat', 'pickupLng', 'pickupLabel', 'phoneVerifiedViaHint',
+                           'seatsBooked', 'totalFare',
                            'boardingPin', 'status', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidUserBooking(incoming());
@@ -368,6 +370,10 @@ service cloud.firestore {
              data.passengerName.size() <= 80 &&
              isValidPhoneId(data.passengerPhone) &&
              (!('pickupNote' in data) || (data.pickupNote is string && data.pickupNote.size() <= 160)) &&
+             (!('pickupLat' in data) || (data.pickupLat is number && data.pickupLat >= -90 && data.pickupLat <= 90)) &&
+             (!('pickupLng' in data) || (data.pickupLng is number && data.pickupLng >= -180 && data.pickupLng <= 180)) &&
+             (!('pickupLabel' in data) || (data.pickupLabel is string && data.pickupLabel.size() <= 120)) &&
+             (!('phoneVerifiedViaHint' in data) || data.phoneVerifiedViaHint is bool) &&
              data.seatsBooked is int && data.seatsBooked >= 1 && data.seatsBooked <= 10 &&
              data.totalFare is int && data.totalFare >= 1 && data.totalFare <= 100000 &&
              (
@@ -399,6 +405,10 @@ service cloud.firestore {
              data.fromName is string && data.fromName.size() >= 2 && data.fromName.size() <= 120 &&
              data.toName is string && data.toName.size() >= 2 && data.toName.size() <= 120 &&
              (!('pickupNote' in data) || (data.pickupNote is string && data.pickupNote.size() <= 160)) &&
+             (!('pickupLat' in data) || (data.pickupLat is number && data.pickupLat >= -90 && data.pickupLat <= 90)) &&
+             (!('pickupLng' in data) || (data.pickupLng is number && data.pickupLng >= -180 && data.pickupLng <= 180)) &&
+             (!('pickupLabel' in data) || (data.pickupLabel is string && data.pickupLabel.size() <= 120)) &&
+             (!('phoneVerifiedViaHint' in data) || data.phoneVerifiedViaHint is bool) &&
              data.seatsBooked is int && data.seatsBooked >= 1 && data.seatsBooked <= 10 &&
              data.totalFare is int && data.totalFare >= 1 && data.totalFare <= 100000 &&
              data.boardingPin is string && data.boardingPin.matches('^[0-9]{4}$') &&
@@ -506,7 +516,9 @@ service cloud.firestore {
                          ]) &&
                          incoming().keys().hasOnly([
                            'bookingId', 'rideId', 'driverUserId', 'passengerUserId',
-                           'passengerName', 'passengerPhone', 'pickupNote', 'seatsBooked', 'totalFare',
+                           'passengerName', 'passengerPhone', 'pickupNote',
+                           'pickupLat', 'pickupLng', 'pickupLabel', 'phoneVerifiedViaHint',
+                           'seatsBooked', 'totalFare',
                            'boardingPin', 'boardingPinHash', 'status', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidRideBooking(incoming()) &&

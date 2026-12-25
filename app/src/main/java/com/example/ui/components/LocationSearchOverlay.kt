@@ -79,6 +79,8 @@ fun LocationSearchOverlay(
   onSelectSavedPlace: (PlaceLocation) -> Unit = onSelectPlace,
   onToggleSavePlace: ((PlaceLocation) -> Unit)? = null,
   onRemoveSavedPlace: ((String) -> Unit)? = null,
+  onRetrySearch: (() -> Unit)? = null,
+  onUseTypedPlace: ((String) -> Unit)? = null,
 ) {
   BackHandler(onBack = onClose)
 
@@ -331,12 +333,13 @@ fun LocationSearchOverlay(
         if (results.isEmpty() && !isSearching) {
           item(key = "empty_search_results") {
             Box(
-              modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
+              modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
               contentAlignment = Alignment.Center,
             ) {
               Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
               ) {
                 Icon(
                   imageVector = Icons.Rounded.SearchOff,
@@ -350,6 +353,39 @@ fun LocationSearchOverlay(
                   fontWeight = FontWeight.SemiBold,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val cleanTyped = query.trim()
+                if (cleanTyped.length >= 2) {
+                  if (onRetrySearch != null) {
+                    OutlinedButton(
+                      onClick = onRetrySearch,
+                      shape = RoundedCornerShape(14.dp),
+                      modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("retry_search_button"),
+                    ) {
+                      Text(text = copy.retrySearchButton, fontWeight = FontWeight.Bold)
+                    }
+                  }
+                  if (onUseTypedPlace != null) {
+                    OutlinedButton(
+                      onClick = { onUseTypedPlace(cleanTyped) },
+                      shape = RoundedCornerShape(14.dp),
+                      modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("use_typed_place_button"),
+                    ) {
+                      Text(
+                        text = "${copy.useTypedPlacePrefix} \"$cleanTyped\"",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    }
+                  }
+                  OutlinedButton(
+                    onClick = onPickOnMap,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("empty_results_pick_on_map_button"),
+                  ) {
+                    Text(text = copy.pickOnMapButton, fontWeight = FontWeight.Bold)
+                  }
+                }
               }
             }
           }

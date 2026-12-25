@@ -102,6 +102,8 @@ data class DesiRideUiState(
   val notificationPrefs: NotificationPrefs = NotificationPrefs(),
   val driverUpiId: String? = null,
   val emergencyContacts: List<String> = listOf("112"),
+  val sameLocationError: Boolean = false,
+  val isSearchError: Boolean = false,
 ) {
   val routeMatchedRides: List<MatchedRide>
     get() =
@@ -465,25 +467,41 @@ class MainViewModel(
     val state = _uiState.value
     val gps = state.userGpsLocation
     val stopIndex = if (target == SearchFieldTarget.VIA_STOP) state.activeStopEditIndex else null
-    val initialQuery =
+    val rawName =
       when (target) {
         SearchFieldTarget.PICKUP -> state.pickupLocation?.name.orEmpty()
         SearchFieldTarget.DROP -> state.dropLocation?.name.orEmpty()
         SearchFieldTarget.VIA_STOP ->
           stopIndex?.let { state.intermediateStops.getOrNull(it)?.name }.orEmpty()
       }
+    val initialQuery = sanitizeInitialSearchQuery(rawName)
     _uiState.update {
       it.copy(
         searchSheetTarget = target,
         activeStopEditIndex = stopIndex,
         searchQuery = initialQuery,
         isSearchingPlaces = false,
+        isSearchError = false,
         searchResults = GeocodingService.localPopularHubsNear(gps.latitude, gps.longitude).take(8),
       )
     }
     if (initialQuery.length >= 2) {
       onSearchQueryChanged(initialQuery)
     }
+  }
+
+  private fun sanitizeInitialSearchQuery(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return ""
+    val lower = trimmed.lowercase()
+    val isSynthetic =
+      lower.startsWith("pinned location") ||
+        lower.startsWith("pin (") ||
+        lower.startsWith("पिन") ||
+        lower == "current gps" ||
+        lower == "वर्तमान gps" ||
+        lower == "map pin"
+    return if (isSynthetic) "" else trimmed
   }
 
   fun openAddStopSearch() {
@@ -534,7 +552,7 @@ class MainViewModel(
   }
 
   fun onSearchQueryChanged(rawQuery: String) {
-    _uiState.update { it.copy(searchQuery = rawQuery) }
+    _uiState.update { it.copy(searchQuery = rawQuery, isSearchError = false) }
     searchJob?.cancel()
 
     val trimmed = rawQuery.trim()
@@ -543,6 +561,7 @@ class MainViewModel(
       _uiState.update {
         it.copy(
           isSearchingPlaces = false,
+          isSearchError = false,
           searchResults = GeocodingService.localPopularHubsNear(gps.latitude, gps.longitude).take(8),
         )
       }
@@ -551,27 +570,70 @@ class MainViewModel(
 
     searchJob =
       viewModelScope.launch {
-        _uiState.update { it.copy(isSearchingPlaces = true) }
+        _uiState.update { it.copy(isSearchingPlaces = true, isSearchError = false) }
         delay(searchDebounceMs)
+        var failed = false
         val results =
-          geocodingGateway.searchIndiaPlaces(
-            query = trimmed,
-            biasLat = gps.latitude,
-            biasLon = gps.longitude,
-          )
+          try {
+            geocodingGateway.searchIndiaPlaces(
+              query = trimmed,
+              biasLat = gps.latitude,
+              biasLon = gps.longitude,
+            )
+          } catch (e: CancellationException) {
+            throw e
+          } catch (_: Exception) {
+            failed = true
+            emptyList()
+          }
         _uiState.update {
           it.copy(
             isSearchingPlaces = false,
+            isSearchError = failed,
             searchResults = results,
           )
         }
       }
   }
 
+  fun retrySearch() {
+    val currentQuery = _uiState.value.searchQuery
+    if (currentQuery.trim().length >= 2) {
+      onSearchQueryChanged(currentQuery)
+    }
+  }
+
+  fun useTypedSearchPlace(rawName: String) {
+    val cleanName = rawName.trim().take(80)
+    if (cleanName.length < 2) return
+    val state = _uiState.value
+    val target = state.searchSheetTarget ?: return
+    val anchor =
+      when (target) {
+        SearchFieldTarget.DROP ->
+          state.dropLocation?.let { GeoPointData(it.latitude, it.longitude) }
+            ?: state.pickupLocation?.let { GeoPointData(it.latitude, it.longitude) }
+            ?: state.userGpsLocation
+        else ->
+          state.pickupLocation?.let { GeoPointData(it.latitude, it.longitude) }
+            ?: state.userGpsLocation
+      }
+    val typedPlace =
+      PlaceLocation(
+        id = "typed_${cleanName.lowercase().hashCode()}_${anchor.latitude}_${anchor.longitude}",
+        name = cleanName,
+        nameHindi = cleanName,
+        locality = state.detectedCityDistrict,
+        latitude = anchor.latitude,
+        longitude = anchor.longitude,
+      )
+    selectSearchPlace(typedPlace)
+  }
+
   fun selectSearchPlace(place: PlaceLocation) {
     val target = _uiState.value.searchSheetTarget ?: return
     setPlaceForTarget(target, place)
-    _uiState.update { it.copy(searchSheetTarget = null, isSearchingPlaces = false) }
+    _uiState.update { it.copy(searchSheetTarget = null, isSearchingPlaces = false, isSearchError = false) }
   }
 
   fun useCurrentGpsForActiveSearch(context: Context) {
@@ -814,6 +876,7 @@ class MainViewModel(
         isLoadingRoute = false,
         selectedRideId = null,
         selectedRidePolyline = emptyList(),
+        sameLocationError = false,
       )
     }
     startObservingLiveRides(gps.latitude, gps.longitude)
@@ -894,8 +957,8 @@ class MainViewModel(
       _uiState.value.mapPickerResolvedPlace
         ?: PlaceLocation(
           id = "pin_${center.latitude}_${center.longitude}",
-          name = "Pinned Location (%.4f, %.4f)".format(center.latitude, center.longitude),
-          nameHindi = "पिन लोकेशन (%.4f, %.4f)".format(center.latitude, center.longitude),
+          name = "Pin (%.4f, %.4f)".format(center.latitude, center.longitude),
+          nameHindi = "पिन (%.4f, %.4f)".format(center.latitude, center.longitude),
           locality = "Map Pin",
           district = _uiState.value.detectedCityDistrict,
           latitude = center.latitude,
@@ -918,10 +981,29 @@ class MainViewModel(
     val drop = state.dropLocation
     val stops = state.intermediateStops
     if (pickup == null || drop == null) {
-      _uiState.update { it.copy(routeEstimate = null, isLoadingRoute = false) }
+      _uiState.update { it.copy(routeEstimate = null, isLoadingRoute = false, sameLocationError = false) }
       return
     }
 
+    val straightKm =
+      RideMatcherAlgorithm.haversineKm(
+        pickup.latitude,
+        pickup.longitude,
+        drop.latitude,
+        drop.longitude,
+      )
+    if (stops.isEmpty() && straightKm < 0.1) {
+      _uiState.update {
+        it.copy(
+          routeEstimate = null,
+          isLoadingRoute = false,
+          sameLocationError = true,
+        )
+      }
+      return
+    }
+
+    _uiState.update { it.copy(sameLocationError = false) }
     routeJob =
       viewModelScope.launch {
         _uiState.update { it.copy(isLoadingRoute = true) }
@@ -935,7 +1017,10 @@ class MainViewModel(
       }
   }
 
-  fun openBookingDialog(ride: RidePost) {
+  fun openBookingDialog(ride: RidePost, currentUserId: String = "") {
+    if (currentUserId.isNotBlank() && ride.driverUserId == currentUserId) {
+      return
+    }
     if (ride.availableSeats > 0) {
       _uiState.update {
         it.copy(
@@ -962,12 +1047,22 @@ class MainViewModel(
     riderName: String,
     seatCount: Int,
     pickupNote: String,
+    pickupLocation: PlaceLocation? = null,
+    phoneVerifiedViaHint: Boolean? = null,
+    currentUserId: String = "",
     onSuccess: (UserBookingDoc) -> Unit,
     onError: (String) -> Unit,
   ) {
     if (_uiState.value.isBookingInProgress) return
+    val copy = localizedCopy(_uiState.value.selectedLanguage)
+    if (currentUserId.isNotBlank() && ride.driverUserId == currentUserId) {
+      val msg = copy.ownRideBookingBlockedError
+      _uiState.update { it.copy(bookingSoldOutError = msg) }
+      onError(msg)
+      return
+    }
     val gateway = rideGateway ?: run {
-      onError(localizedCopy(_uiState.value.selectedLanguage).bookingGenericError)
+      onError(copy.bookingGenericError)
       return
     }
 
@@ -980,16 +1075,29 @@ class MainViewModel(
           riderName = riderName,
           seatsRequested = seatCount,
           pickupNote = pickupNote,
+          pickupLocation = pickupLocation,
+          phoneVerifiedViaHint = phoneVerifiedViaHint,
         )
       result
         .onSuccess { confirmed ->
           _uiState.update { state ->
             val nextBookings =
               listOf(confirmed) + state.myBookings.filterNot { it.bookingId == confirmed.bookingId }
+            val updatedRides =
+              state.allRides.map { existing ->
+                if (existing.id == ride.id) {
+                  existing.copy(
+                    availableSeats = (existing.availableSeats - confirmed.seatsBooked).coerceAtLeast(0)
+                  )
+                } else {
+                  existing
+                }
+              }
             state.copy(
               isBookingInProgress = false,
               bookingDialogRide = null,
               bookingSoldOutError = null,
+              allRides = updatedRides,
               myBookings = nextBookings,
               bookedSeatsByRideId = computeActiveBookedSeats(nextBookings),
             )
@@ -997,17 +1105,13 @@ class MainViewModel(
           onSuccess(confirmed)
         }
         .onFailure { error ->
-          val copy = localizedCopy(_uiState.value.selectedLanguage)
+          val latestCopy = localizedCopy(_uiState.value.selectedLanguage)
           val msg =
             when (error) {
-              is RideSoldOutException -> copy.bookingSoldOutAlert
+              is RideSoldOutException -> latestCopy.bookingSoldOutAlert
               is com.example.data.repository.SelfBookingNotAllowedException ->
-                if (_uiState.value.selectedLanguage == AppLanguage.HINDI) {
-                  "आप अपनी ही सवारी में सीट बुक नहीं कर सकते।"
-                } else {
-                  "You cannot book a seat on your own ride."
-                }
-              else -> copy.bookingGenericError
+                latestCopy.ownRideBookingBlockedError
+              else -> latestCopy.bookingGenericError
             }
           _uiState.update {
             it.copy(
@@ -1038,7 +1142,19 @@ class MainViewModel(
               state.myBookings.map {
                 if (it.bookingId == booking.bookingId) it.copy(status = "cancelled") else it
               }
+            val restoredRides =
+              state.allRides.map { existing ->
+                if (existing.id == booking.rideId) {
+                  existing.copy(
+                    availableSeats =
+                      (existing.availableSeats + booking.seatsBooked).coerceAtMost(existing.totalSeats)
+                  )
+                } else {
+                  existing
+                }
+              }
             state.copy(
+              allRides = restoredRides,
               myBookings = updatedList,
               bookedSeatsByRideId = computeActiveBookedSeats(updatedList),
               cancellingBookingId = null,

@@ -149,15 +149,18 @@ fun MyBookingsScreen(
           val ride = trackedRidesById[booking.rideId] ?: return@forEach
           val driverPoint = ride.liveDriverGeoPoint() ?: return@forEach
           val isOnboard = booking.resolvedStatus() == BookingStatus.ONBOARD
+          val pickupPin = booking.pickupGeoPoint()
           val targetLat =
             when {
               isOnboard -> ride.toLat
+              pickupPin != null -> pickupPin.latitude
               hasRealGpsFix -> userGpsLocation.latitude
               else -> ride.fromLat
             }
           val targetLng =
             when {
               isOnboard -> ride.toLng
+              pickupPin != null -> pickupPin.longitude
               hasRealGpsFix -> userGpsLocation.longitude
               else -> ride.fromLng
             }
@@ -282,6 +285,8 @@ fun MyBookingsScreen(
               booking = booking,
               trackedRide = trackedRide,
               arrivalEta = arrivalEta,
+              userGpsLocation = userGpsLocation,
+              hasRealGpsFix = hasRealGpsFix,
               isCancelling = cancellingBookingId == booking.bookingId,
               language = language,
               copy = copy,
@@ -468,6 +473,8 @@ private fun BookingTrackerCard(
   booking: UserBookingDoc,
   trackedRide: RideDoc? = null,
   arrivalEta: LiveArrivalEta? = null,
+  userGpsLocation: GeoPointData = LocationHelper.DEFAULT_MADHUBANI_CENTER,
+  hasRealGpsFix: Boolean = false,
   isCancelling: Boolean,
   language: AppLanguage,
   copy: LocalizedCopy,
@@ -749,6 +756,16 @@ private fun BookingTrackerCard(
         )
       }
 
+      if (booking.pickupLabel.isNotBlank()) {
+        Text(
+          text = "${copy.bookedPickupPrefix} ${booking.pickupLabel}",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.primary,
+          fontWeight = FontWeight.Bold,
+          modifier = Modifier.testTag("booked_pickup_label_${booking.bookingId}"),
+        )
+      }
+
       if (booking.pickupNote.isNotBlank()) {
         Text(
           text = "${copy.postRidePickupNotePrefix} ${booking.pickupNote}",
@@ -824,6 +841,8 @@ private fun BookingTrackerCard(
         LiveTrackingStatusPanel(
           booking = booking,
           ride = trackedRide,
+          userGpsLocation = userGpsLocation,
+          hasRealGpsFix = hasRealGpsFix,
           language = language,
           copy = copy,
           onOpenLiveTracking = onOpenLiveTracking,
@@ -1069,6 +1088,8 @@ private fun shareRideOnWhatsApp(context: Context, message: String) {
 private fun LiveTrackingStatusPanel(
   booking: UserBookingDoc,
   ride: RideDoc,
+  userGpsLocation: GeoPointData,
+  hasRealGpsFix: Boolean,
   language: AppLanguage,
   copy: LocalizedCopy,
   onOpenLiveTracking: () -> Unit,
@@ -1076,8 +1097,21 @@ private fun LiveTrackingStatusPanel(
   val nowMs = System.currentTimeMillis()
   val hasLiveFix = ride.hasLiveDriverLocation()
   val isToDrop = booking.resolvedStatus() == BookingStatus.ONBOARD
-  val targetLat = if (isToDrop) ride.toLat else ride.fromLat
-  val targetLng = if (isToDrop) ride.toLng else ride.fromLng
+  val pickupPin = booking.pickupGeoPoint()
+  val targetLat =
+    when {
+      isToDrop -> ride.toLat
+      pickupPin != null -> pickupPin.latitude
+      hasRealGpsFix -> userGpsLocation.latitude
+      else -> ride.fromLat
+    }
+  val targetLng =
+    when {
+      isToDrop -> ride.toLng
+      pickupPin != null -> pickupPin.longitude
+      hasRealGpsFix -> userGpsLocation.longitude
+      else -> ride.fromLng
+    }
   val livePoint = ride.liveDriverPoint()
   val distKm =
     if (livePoint != null) {
@@ -1201,8 +1235,21 @@ private fun LiveDriverTrackingDialog(
   val nowMs = System.currentTimeMillis()
   val livePoint = ride.liveDriverPoint()
   val isToDrop = booking.resolvedStatus() == BookingStatus.ONBOARD
-  val targetLat = if (isToDrop) ride.toLat else ride.fromLat
-  val targetLng = if (isToDrop) ride.toLng else ride.fromLng
+  val pickupPin = booking.pickupGeoPoint()
+  val targetLat =
+    when {
+      isToDrop -> ride.toLat
+      pickupPin != null -> pickupPin.latitude
+      hasRealGpsFix -> userGpsLocation.latitude
+      else -> ride.fromLat
+    }
+  val targetLng =
+    when {
+      isToDrop -> ride.toLng
+      pickupPin != null -> pickupPin.longitude
+      hasRealGpsFix -> userGpsLocation.longitude
+      else -> ride.fromLng
+    }
   val distKm =
     livePoint?.let {
       DriverRideUtils.haversineKm(it.latitude, it.longitude, targetLat, targetLng)
@@ -1217,7 +1264,10 @@ private fun LiveDriverTrackingDialog(
     remember(ride.routePolylinePoints) {
       ride.routePolylinePoints.map { it.toGeoPointData() }
     }
-  val pickupPlace = remember(ride.rideId, ride.fromLat, ride.fromLng) { ride.toPickupPlace() }
+  val pickupPlace =
+    remember(booking.bookingId, booking.pickupLat, booking.pickupLng, booking.pickupLabel, ride.rideId, ride.fromLat, ride.fromLng) {
+      booking.toPickupPlaceOrNull() ?: ride.toPickupPlace()
+    }
   val dropPlace = remember(ride.rideId, ride.toLat, ride.toLng) { ride.toDropPlace() }
   val etaBadgeText =
     if (livePoint != null) {
@@ -1336,6 +1386,15 @@ private fun LiveDriverTrackingDialog(
                   style = MaterialTheme.typography.titleMedium,
                   fontWeight = FontWeight.ExtraBold,
                 )
+                if (booking.pickupLabel.isNotBlank()) {
+                  Text(
+                    text = "${copy.bookedPickupPrefix} ${booking.pickupLabel}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
               }
 
               if (livePoint != null) {

@@ -181,6 +181,9 @@ data class RideDoc(
       landmarkNote = landmarkNote,
       departureTimestamp = departureTimestamp,
       routePolylinePoints = routePolylinePoints.map { it.toGeoPointData() },
+      driverLiveLat = driverLiveLat,
+      driverLiveLng = driverLiveLng,
+      driverLiveUpdatedAt = driverLiveUpdatedAt,
     )
   }
 }
@@ -195,6 +198,10 @@ data class RideBookingDoc(
   val passengerName: String = "",
   val passengerPhone: String = "",
   val pickupNote: String = "",
+  val pickupLat: Double? = null,
+  val pickupLng: Double? = null,
+  val pickupLabel: String = "",
+  val phoneVerifiedViaHint: Boolean? = null,
   val seatsBooked: Int = 1,
   val totalFare: Int = 0,
   val boardingPin: String = "",
@@ -204,6 +211,31 @@ data class RideBookingDoc(
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
   fun resolvedStatus(): BookingStatus = BookingStatus.fromValue(status)
+
+  fun hasPickupPin(): Boolean {
+    val lat = pickupLat ?: return false
+    val lng = pickupLng ?: return false
+    return lat in -90.0..90.0 && lng in -180.0..180.0 && !(lat == 0.0 && lng == 0.0)
+  }
+
+  fun pickupGeoPoint(): GeoPointData? {
+    if (!hasPickupPin()) return null
+    val lat = pickupLat ?: return null
+    val lng = pickupLng ?: return null
+    return GeoPointData(lat, lng)
+  }
+
+  fun toPickupPlaceOrNull(): PlaceLocation? {
+    val point = pickupGeoPoint() ?: return null
+    val cleanLabel = pickupLabel.trim().ifBlank { passengerName.ifBlank { "Pickup Pin" } }
+    return PlaceLocation(
+      id = "rider_pickup_$bookingId",
+      name = cleanLabel,
+      nameHindi = cleanLabel,
+      latitude = point.latitude,
+      longitude = point.longitude,
+    )
+  }
 }
 
 @Keep
@@ -220,6 +252,10 @@ data class UserBookingDoc(
   val fromName: String = "",
   val toName: String = "",
   val pickupNote: String = "",
+  val pickupLat: Double? = null,
+  val pickupLng: Double? = null,
+  val pickupLabel: String = "",
+  val phoneVerifiedViaHint: Boolean? = null,
   val seatsBooked: Int = 1,
   val totalFare: Int = 0,
   val boardingPin: String = "",
@@ -231,6 +267,31 @@ data class UserBookingDoc(
 
   fun resolvedVehicleType(): VehicleType =
     VehicleType.entries.firstOrNull { it.name == vehicleType } ?: VehicleType.E_RICKSHAW
+
+  fun hasPickupPin(): Boolean {
+    val lat = pickupLat ?: return false
+    val lng = pickupLng ?: return false
+    return lat in -90.0..90.0 && lng in -180.0..180.0 && !(lat == 0.0 && lng == 0.0)
+  }
+
+  fun pickupGeoPoint(): GeoPointData? {
+    if (!hasPickupPin()) return null
+    val lat = pickupLat ?: return null
+    val lng = pickupLng ?: return null
+    return GeoPointData(lat, lng)
+  }
+
+  fun toPickupPlaceOrNull(): PlaceLocation? {
+    val point = pickupGeoPoint() ?: return null
+    val cleanLabel = pickupLabel.trim().ifBlank { fromName.ifBlank { "Pickup Pin" } }
+    return PlaceLocation(
+      id = "booking_pickup_$bookingId",
+      name = cleanLabel,
+      nameHindi = cleanLabel,
+      latitude = point.latitude,
+      longitude = point.longitude,
+    )
+  }
 }
 
 data class PostRideDraft(

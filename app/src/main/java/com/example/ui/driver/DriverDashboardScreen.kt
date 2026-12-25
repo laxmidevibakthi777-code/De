@@ -1,5 +1,9 @@
 package com.example.ui.driver
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,11 +40,14 @@ import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Directions
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LocationOff
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -56,6 +64,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,15 +88,20 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.model.AppLanguage
 import com.example.data.model.BookingStatus
 import com.example.data.model.DriverRideUtils
+import com.example.data.model.GeoPointData
 import com.example.data.model.RideBookingDoc
 import com.example.data.model.RideDoc
 import com.example.data.model.RideLifecycleStatus
 import com.example.data.model.VehicleType
+import com.example.domain.LiveArrivalTracker
 import com.example.ui.components.IndianNumberPlateBadge
+import com.example.ui.components.OsmdroidMapView
 import com.example.ui.state.LocalizedCopy
 import com.example.ui.theme.SeatLowAmber
 import com.example.ui.theme.VerifiedBadgeBg
@@ -116,11 +130,16 @@ fun DriverDashboardScreen(
   driverUpiId: String? = null,
   onSaveDriverUpiId: ((String) -> Unit)? = null,
   onToggleLiveLocationSharing: (() -> Unit)? = null,
+  onNavigationUnavailable: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
   var pinDialogBooking by remember { mutableStateOf<RideBookingDoc?>(null) }
   var declineDialogBooking by remember { mutableStateOf<RideBookingDoc?>(null) }
+  var pickupMapBooking by remember { mutableStateOf<RideBookingDoc?>(null) }
+  var callCheckedBookingIds by remember { mutableStateOf(emptySet<String>()) }
   var enteredPin by remember { mutableStateOf("") }
+  var showStartTripDialog by remember { mutableStateOf(false) }
   var showCompleteDialog by remember { mutableStateOf(false) }
   var showCancelDialog by remember { mutableStateOf(false) }
   var qrDialogAmount by remember { mutableStateOf<Int?>(null) }
@@ -253,14 +272,40 @@ fun DriverDashboardScreen(
                 }
               }
             } else {
+              val driverRefPoint =
+                activeRide.liveDriverPoint()
+                  ?: if (uiState.hasRealGpsFix) uiState.userGpsLocation
+                  else GeoPointData(activeRide.fromLat, activeRide.fromLng)
               items(items = uiState.bookings, key = { it.bookingId }) { booking ->
                 PassengerManifestCard(
                   booking = booking,
+                  driverRefPoint = driverRefPoint,
+                  vehicleType = vehicleType,
+                  language = language,
+                  isCallVerified = booking.bookingId in callCheckedBookingIds,
                   isAccepting = uiState.acceptingBookingId == booking.bookingId,
                   isDeclining = uiState.decliningBookingId == booking.bookingId,
                   isVerifying = uiState.verifyingBookingId == booking.bookingId,
                   copy = copy,
                   onCallClick = { onCallPassenger(booking.passengerPhone) },
+                  onVerifyByCallClick = {
+                    callCheckedBookingIds = callCheckedBookingIds + booking.bookingId
+                    onCallPassenger(booking.passengerPhone)
+                  },
+                  onViewPickupMapClick = { pickupMapBooking = booking },
+                  onNavigatePickupClick = {
+                    val lat = booking.pickupLat
+                    val lng = booking.pickupLng
+                    if (lat != null && lng != null) {
+                      launchMapsNavigation(
+                        context = context,
+                        lat = lat,
+                        lng = lng,
+                        label = booking.pickupLabel.ifBlank { booking.passengerName },
+                        onUnavailable = onNavigationUnavailable,
+                      )
+                    }
+                  },
                   onShowQrClick = {
                     qrDialogAmount = booking.totalFare
                     qrDialogSubtitle = "${booking.passengerName} (${booking.seatsBooked} ${copy.postRideSeatsBookedSuffix})"
@@ -342,7 +387,7 @@ fun DriverDashboardScreen(
                     }
 
                     Button(
-                      onClick = onStartTrip,
+                      onClick = { showStartTripDialog = true },
                       enabled = !uiState.isUpdatingLifecycle,
                       shape = RoundedCornerShape(14.dp),
                       modifier =
@@ -486,12 +531,68 @@ fun DriverDashboardScreen(
     )
   }
 
+  val currentActiveForDialogs = uiState.activeRide
+  if (showStartTripDialog && currentActiveForDialogs != null) {
+    AlertDialog(
+      onDismissRequest = { showStartTripDialog = false },
+      title = { Text(copy.startTripConfirmTitle, fontWeight = FontWeight.Bold) },
+      text = {
+        Text(
+          text = copy.startTripConfirmBody(currentActiveForDialogs.availableSeats),
+          style = MaterialTheme.typography.bodyMedium,
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showStartTripDialog = false
+            onStartTrip()
+          },
+          modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_start_trip_button"),
+        ) {
+          Text(copy.startTripConfirmConfirmButton, fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { showStartTripDialog = false },
+          modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+          Text(copy.dialogCancel)
+        }
+      },
+    )
+  }
+
   if (showCompleteDialog) {
+    val unboardedCount =
+      uiState.bookings.count {
+        val st = it.resolvedStatus()
+        st == BookingStatus.CONFIRMED || st == BookingStatus.ACCEPTED
+      }
     AlertDialog(
       onDismissRequest = { showCompleteDialog = false },
       title = { Text(copy.confirmCompleteTitle, fontWeight = FontWeight.Bold) },
       text = {
-        Text("${copy.confirmCompleteBody}\n\n${copy.expectedCollectionLabel}: ₹${uiState.totalCashToCollect}")
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text("${copy.confirmCompleteBody}\n\n${copy.expectedCollectionLabel}: ₹${uiState.totalCashToCollect}")
+          if (unboardedCount > 0) {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.errorContainer,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+              modifier = Modifier.fillMaxWidth().testTag("complete_trip_unboarded_warning"),
+            ) {
+              Text(
+                text = copy.completeTripUnboardedWarning(unboardedCount),
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.padding(10.dp),
+              )
+            }
+          }
+        }
       },
       confirmButton = {
         Button(
@@ -575,6 +676,37 @@ fun DriverDashboardScreen(
       copy = copy,
       onSaveCustomVpa = onSaveDriverUpiId,
       onDismiss = { qrDialogAmount = null },
+    )
+  }
+
+  val targetPickupMapBooking = pickupMapBooking
+  if (targetPickupMapBooking != null && currentActiveRide != null && targetPickupMapBooking.hasPickupPin()) {
+    val driverRef =
+      currentActiveRide.liveDriverPoint()
+        ?: if (uiState.hasRealGpsFix) uiState.userGpsLocation
+        else GeoPointData(currentActiveRide.fromLat, currentActiveRide.fromLng)
+    DriverPickupMapDialog(
+      booking = targetPickupMapBooking,
+      ride = currentActiveRide,
+      driverLocation = driverRef,
+      vehicleType = vehicleType,
+      language = language,
+      copy = copy,
+      onCallPassenger = { onCallPassenger(targetPickupMapBooking.passengerPhone) },
+      onNavigate = {
+        val lat = targetPickupMapBooking.pickupLat
+        val lng = targetPickupMapBooking.pickupLng
+        if (lat != null && lng != null) {
+          launchMapsNavigation(
+            context = context,
+            lat = lat,
+            lng = lng,
+            label = targetPickupMapBooking.pickupLabel.ifBlank { targetPickupMapBooking.passengerName },
+            onUnavailable = onNavigationUnavailable,
+          )
+        }
+      },
+      onDismiss = { pickupMapBooking = null },
     )
   }
 }
@@ -836,6 +968,28 @@ private fun ActiveRideHeroCard(
         }
       }
 
+      if (isLive && ride.availableSeats > 0) {
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = VerifiedBadgeBg,
+          border = BorderStroke(1.dp, VerifiedBadgeFg.copy(alpha = 0.45f)),
+          modifier = Modifier.fillMaxWidth().testTag("driver_open_seats_banner"),
+        ) {
+          Text(
+            text =
+              copy.driverOpenSeatsBanner(
+                bookedSeats = ride.bookedSeatsCount(),
+                totalSeats = ride.totalSeats,
+                availableSeats = ride.availableSeats,
+              ),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Bold,
+            color = VerifiedBadgeFg,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+          )
+        }
+      }
+
       Surface(
         onClick = { onToggleLiveSharing?.invoke() },
         enabled = onToggleLiveSharing != null,
@@ -932,11 +1086,18 @@ private fun ActiveRideHeroCard(
 @Composable
 private fun PassengerManifestCard(
   booking: RideBookingDoc,
+  driverRefPoint: GeoPointData? = null,
+  vehicleType: VehicleType = VehicleType.AUTO,
+  language: AppLanguage = AppLanguage.HINDI,
+  isCallVerified: Boolean = false,
   isAccepting: Boolean,
   isDeclining: Boolean,
   isVerifying: Boolean,
   copy: LocalizedCopy,
   onCallClick: () -> Unit,
+  onVerifyByCallClick: () -> Unit = onCallClick,
+  onViewPickupMapClick: () -> Unit = {},
+  onNavigatePickupClick: () -> Unit = {},
   onShowQrClick: () -> Unit,
   onAcceptClick: () -> Unit,
   onDeclineClick: () -> Unit,
@@ -964,6 +1125,23 @@ private fun PassengerManifestCard(
       BookingStatus.ACCEPTED -> MaterialTheme.colorScheme.onPrimaryContainer
       BookingStatus.CANCELLED -> MaterialTheme.colorScheme.error
       BookingStatus.CONFIRMED -> MaterialTheme.colorScheme.onSecondaryContainer
+    }
+
+  val riderPickupEta =
+    remember(driverRefPoint, booking.pickupLat, booking.pickupLng, vehicleType) {
+      val lat = booking.pickupLat
+      val lng = booking.pickupLng
+      if (driverRefPoint != null && booking.hasPickupPin() && lat != null && lng != null) {
+        LiveArrivalTracker.estimateArrival(
+          driverLat = driverRefPoint.latitude,
+          driverLng = driverRefPoint.longitude,
+          riderLat = lat,
+          riderLng = lng,
+          vehicleType = vehicleType,
+        )
+      } else {
+        null
+      }
     }
 
   Card(
@@ -1004,6 +1182,30 @@ private fun PassengerManifestCard(
         }
       }
 
+      if (booking.pickupLabel.isNotBlank()) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.LocationOn,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(16.dp),
+          )
+          Text(
+            text = "${copy.bookedPickupPrefix} ${booking.pickupLabel}",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("driver_passenger_pickup_label_${booking.bookingId}"),
+          )
+        }
+      }
+
       if (booking.pickupNote.isNotBlank()) {
         Text(
           text = "${copy.postRidePickupNotePrefix} ${booking.pickupNote}",
@@ -1039,6 +1241,53 @@ private fun PassengerManifestCard(
             color = MaterialTheme.colorScheme.onSecondaryContainer,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
           )
+        }
+
+        val simVerified = booking.phoneVerifiedViaHint == true
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = if (simVerified || isCallVerified) VerifiedBadgeBg else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+          modifier =
+            Modifier.testTag(
+              when {
+                simVerified -> "passenger_sim_verified_${booking.bookingId}"
+                isCallVerified -> "passenger_call_verified_${booking.bookingId}"
+                else -> "passenger_call_needed_${booking.bookingId}"
+              }
+            ),
+        ) {
+          Text(
+            text =
+              when {
+                simVerified -> copy.simPickedVerifiedChip
+                isCallVerified -> copy.callVerifiedDoneBadge
+                else -> copy.verifyByCallChip
+              },
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (simVerified || isCallVerified) VerifiedBadgeFg else MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+          )
+        }
+
+        if (riderPickupEta != null && status != BookingStatus.CANCELLED && status != BookingStatus.COMPLETED) {
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier.testTag("driver_rider_eta_${booking.bookingId}"),
+          ) {
+            Text(
+              text =
+                copy.riderDistanceAwayEtaText(
+                  distanceLabel = LiveArrivalTracker.formatDistance(riderPickupEta.distanceMeters),
+                  etaMinutes = riderPickupEta.etaMinutes,
+                ),
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.ExtraBold,
+              color = MaterialTheme.colorScheme.onPrimaryContainer,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+          }
         }
       }
 
@@ -1164,6 +1413,79 @@ private fun PassengerManifestCard(
               )
             }
           }
+        }
+      }
+
+      if (booking.hasPickupPin() && status != BookingStatus.CANCELLED && status != BookingStatus.COMPLETED) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          FilledTonalButton(
+            onClick = onViewPickupMapClick,
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+            modifier =
+              Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("view_pickup_pin_${booking.bookingId}"),
+          ) {
+            Icon(Icons.Rounded.Map, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = copy.viewPickupPinButton,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+
+          OutlinedButton(
+            onClick = onNavigatePickupClick,
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+            modifier =
+              Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("navigate_pickup_${booking.bookingId}"),
+          ) {
+            Icon(Icons.Rounded.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = copy.navigatePickupButton,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      }
+
+      if (booking.phoneVerifiedViaHint != true && !isCallVerified && status != BookingStatus.CANCELLED && status != BookingStatus.COMPLETED) {
+        OutlinedButton(
+          onClick = onVerifyByCallClick,
+          shape = RoundedCornerShape(12.dp),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary),
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("verify_by_call_${booking.bookingId}"),
+        ) {
+          Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = copy.verifyByCallButton,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
         }
       }
 
@@ -1376,3 +1698,183 @@ private fun DriverCollectionQrDialog(
     },
   )
 }
+
+@Composable
+private fun DriverPickupMapDialog(
+  booking: RideBookingDoc,
+  ride: RideDoc,
+  driverLocation: GeoPointData,
+  vehicleType: VehicleType,
+  language: AppLanguage,
+  copy: LocalizedCopy,
+  onCallPassenger: () -> Unit,
+  onNavigate: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val pickupPlace = remember(booking.bookingId, booking.pickupLat, booking.pickupLng, booking.pickupLabel) {
+    booking.toPickupPlaceOrNull()
+  }
+  val dropPlace = remember(ride.rideId, ride.toLat, ride.toLng) { ride.toDropPlace() }
+  val eta =
+    remember(driverLocation, booking.pickupLat, booking.pickupLng, vehicleType) {
+      val lat = booking.pickupLat
+      val lng = booking.pickupLng
+      if (lat != null && lng != null) {
+        LiveArrivalTracker.estimateArrival(
+          driverLat = driverLocation.latitude,
+          driverLng = driverLocation.longitude,
+          riderLat = lat,
+          riderLng = lng,
+          vehicleType = vehicleType,
+        )
+      } else {
+        null
+      }
+    }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier = Modifier.fillMaxSize().testTag("driver_pickup_pin_dialog"),
+      color = MaterialTheme.colorScheme.background,
+    ) {
+      Column(modifier = Modifier.fillMaxSize()) {
+        Surface(
+          color = MaterialTheme.colorScheme.surface,
+          shadowElevation = 4.dp,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            IconButton(
+              onClick = onDismiss,
+              modifier = Modifier.testTag("close_pickup_pin_dialog_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = copy.dialogClose,
+              )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "${copy.riderPickupPinTitle}: ${booking.passengerName}",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              if (booking.pickupLabel.isNotBlank()) {
+                Text(
+                  text = booking.pickupLabel,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+          OsmdroidMapView(
+            userGpsLocation = pickupPlace?.let { GeoPointData(it.latitude, it.longitude) } ?: driverLocation,
+            pickupLocation = pickupPlace,
+            dropLocation = dropPlace,
+            routeEstimate = null,
+            matchedRides = emptyList(),
+            language = language,
+            recenterEventId = 0,
+            mapPickModeActive = false,
+            onMapCenterChanged = { _, _ -> },
+            selectedRideId = ride.rideId,
+            selectedRidePolyline = ride.routePolylinePoints.map { it.toGeoPointData() },
+            hasRealGpsFix = false,
+            initialCenter = pickupPlace?.let { GeoPointData(it.latitude, it.longitude) } ?: driverLocation,
+            trackedDriverLocation = driverLocation,
+            trackedDriverVehicleType = vehicleType,
+            trackedDriverTitle = ride.driverName,
+          )
+        }
+
+        Surface(
+          color = MaterialTheme.colorScheme.surface,
+          shadowElevation = 8.dp,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            if (eta != null) {
+              Text(
+                text =
+                  copy.riderDistanceAwayEtaText(
+                    distanceLabel = LiveArrivalTracker.formatDistance(eta.distanceMeters),
+                    etaMinutes = eta.etaMinutes,
+                  ),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+            if (booking.pickupNote.isNotBlank()) {
+              Text(
+                text = "${copy.postRidePickupNotePrefix} ${booking.pickupNote}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              OutlinedButton(
+                onClick = onCallPassenger,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+              ) {
+                Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(copy.callPassengerButton, fontWeight = FontWeight.Bold)
+              }
+              Button(
+                onClick = onNavigate,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1.2f).heightIn(min = 48.dp),
+              ) {
+                Icon(Icons.Rounded.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(copy.navigatePickupButton, fontWeight = FontWeight.Bold)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+private fun launchMapsNavigation(
+  context: Context,
+  lat: Double,
+  lng: Double,
+  label: String,
+  onUnavailable: (() -> Unit)?,
+) {
+  val encodedLabel = Uri.encode(label.ifBlank { "Pickup" })
+  val geoUri = Uri.parse("geo:$lat,$lng?q=$lat,$lng($encodedLabel)")
+  val intent = Intent(Intent.ACTION_VIEW, geoUri)
+  try {
+    context.startActivity(intent)
+  } catch (_: ActivityNotFoundException) {
+    onUnavailable?.invoke()
+  }
+}
+

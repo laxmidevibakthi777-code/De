@@ -116,6 +116,8 @@ class Phase6RiderBookingTest {
             riderName: String,
             seatsRequested: Int,
             pickupNote: String,
+            pickupLocation: PlaceLocation?,
+            phoneVerifiedViaHint: Boolean?,
           ): Result<UserBookingDoc> = Result.failure(RideSoldOutException())
 
           override suspend fun cancelSeatTransaction(

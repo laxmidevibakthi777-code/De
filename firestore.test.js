@@ -364,7 +364,13 @@ test("Approved driver can publish Pan-India ride with 9-char geohashes, manage l
       .get()
   );
 
-  // Driver Alice marks Bob onboard after PIN check
+  // Driver Alice accepts Bob's booking, then marks Bob onboard after PIN check
+  await assertSucceeds(
+    aliceDb.collection("rides").doc(rideId).collection("bookings").doc(bookingId).update({
+      status: "accepted",
+      updatedAt: new Date(Date.now() - 2500),
+    })
+  );
   await assertSucceeds(
     aliceDb.collection("rides").doc(rideId).collection("bookings").doc(bookingId).update({
       status: "onboard",
@@ -672,6 +678,220 @@ test("Phase 6: FCM token save, atomic seat booking dual-write, geohash query, cr
     bobDb.collection("rides").doc(rideId).update({
       availableSeats: 3,
       updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+});
+
+test("v1.1.0: multi-seat remaining bookings, exact pickup pin, phoneVerifiedViaHint, validation, and immutability", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carolDb = testEnv.authenticatedContext("carol_uid_789").firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, {
+      email: "laxmirasoi56@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const createdAt = new Date(Date.now() - 10000);
+  const bobPhone = "+919801122334";
+  const carolPhone = "+919801122335";
+  const rideId = "ride_v110_6seats";
+
+  // Approve Alice as 6-seat Auto driver and publish ride
+  await assertSucceeds(
+    aliceDb.collection("driver_kyc_applications").doc(ALICE_PHONE).set({
+      userId: ALICE_UID,
+      verifiedPhoneNumber: ALICE_PHONE,
+      driverName: "Ramesh Thakur",
+      villageName: "Rahika",
+      vehicleType: "AUTO",
+      vehicleNumber: "BR-32 AU 6001",
+      licenseNumber: "BR32-2024-6001",
+      selfiePhotoData: SAMPLE_JPEG_B64,
+      vehiclePlatePhotoData: SAMPLE_JPEG_B64,
+      idCardPhotoData: SAMPLE_JPEG_B64,
+      status: "pending",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("driver_kyc_applications").doc(ALICE_PHONE).update({
+      status: "approved",
+      reviewedBy: "laxmirasoi56@gmail.com",
+      updatedAt: new Date(Date.now() - 8000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("rides").doc(rideId).set({
+      rideId,
+      userId: ALICE_UID,
+      driverPhone: ALICE_PHONE,
+      driverName: "Ramesh Thakur",
+      driverVillage: "Rahika",
+      isVerified: true,
+      vehicleType: "AUTO",
+      vehicleNumber: "BR-32 AU 6001",
+      fromName: "Madhubani Station",
+      fromLat: 26.3537,
+      fromLng: 86.0717,
+      pickupGeohash: "tuwq3v4x8",
+      toName: "Benipatti",
+      toLat: 26.4408,
+      toLng: 85.9182,
+      dropGeohash: "tuwp9x2m1",
+      routePolylinePoints: [
+        { lat: 26.3537, lng: 86.0717 },
+        { lat: 26.4408, lng: 85.9182 },
+      ],
+      distanceKm: 19.2,
+      durationMins: 35,
+      departureTimestamp: Date.now() + 1800000,
+      pricePerSeat: 40,
+      totalSeats: 6,
+      availableSeats: 6,
+      status: "active",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+
+  // Bob books 2 seats with exact pickup pin + phoneVerifiedViaHint = true -> 4 seats remain open
+  const b1 = "bkg_v110_bob_1";
+  await assertSucceeds(
+    bobDb.collection("rides").doc(rideId).update({
+      availableSeats: 4,
+      updatedAt: new Date(Date.now() - 4000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("rides").doc(rideId).collection("bookings").doc(b1).set({
+      bookingId: b1,
+      rideId,
+      driverUserId: ALICE_UID,
+      passengerUserId: BOB_UID,
+      passengerName: "Bob Kumar",
+      passengerPhone: bobPhone,
+      pickupNote: "Near Bus Stand",
+      pickupLat: 26.3591,
+      pickupLng: 86.0688,
+      pickupLabel: "Ghoghardiha More",
+      phoneVerifiedViaHint: true,
+      seatsBooked: 2,
+      totalFare: 80,
+      boardingPinHash: "b".repeat(64),
+      status: "confirmed",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(bobPhone).collection("bookings").doc(b1).set({
+      bookingId: b1,
+      rideId,
+      driverUserId: ALICE_UID,
+      passengerUserId: BOB_UID,
+      driverPhone: ALICE_PHONE,
+      driverName: "Ramesh Thakur",
+      vehicleNumber: "BR-32 AU 6001",
+      vehicleType: "AUTO",
+      fromName: "Madhubani Station",
+      toName: "Benipatti",
+      pickupNote: "Near Bus Stand",
+      pickupLat: 26.3591,
+      pickupLng: 86.0688,
+      pickupLabel: "Ghoghardiha More",
+      phoneVerifiedViaHint: true,
+      seatsBooked: 2,
+      totalFare: 80,
+      boardingPin: "5123",
+      status: "confirmed",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+
+  // Carol books 3 of the remaining 4 seats while ride is still active -> 1 seat remains
+  const b2 = "bkg_v110_carol_1";
+  await assertSucceeds(
+    carolDb.collection("rides").doc(rideId).update({
+      availableSeats: 1,
+      updatedAt: new Date(Date.now() - 3000),
+    })
+  );
+  await assertSucceeds(
+    carolDb.collection("rides").doc(rideId).collection("bookings").doc(b2).set({
+      bookingId: b2,
+      rideId,
+      driverUserId: ALICE_UID,
+      passengerUserId: "carol_uid_789",
+      passengerName: "Carol Devi",
+      passengerPhone: carolPhone,
+      pickupLat: 26.3652,
+      pickupLng: 86.0541,
+      pickupLabel: "Kalikapur Chowk",
+      phoneVerifiedViaHint: false,
+      seatsBooked: 3,
+      totalFare: 120,
+      boardingPinHash: "c".repeat(64),
+      status: "confirmed",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+
+  // Validation rejects out-of-range pickupLat or oversized pickupLabel
+  await assertFails(
+    bobDb.collection("rides").doc(rideId).collection("bookings").doc("bkg_bad_lat").set({
+      bookingId: "bkg_bad_lat",
+      rideId,
+      driverUserId: ALICE_UID,
+      passengerUserId: BOB_UID,
+      passengerName: "Bob Kumar",
+      passengerPhone: bobPhone,
+      pickupLat: 95.0,
+      pickupLng: 86.0688,
+      seatsBooked: 1,
+      totalFare: 40,
+      boardingPinHash: "d".repeat(64),
+      status: "confirmed",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(bobPhone).collection("bookings").doc("bkg_bad_lbl").set({
+      bookingId: "bkg_bad_lbl",
+      rideId,
+      driverUserId: ALICE_UID,
+      passengerUserId: BOB_UID,
+      driverPhone: ALICE_PHONE,
+      driverName: "Ramesh Thakur",
+      vehicleNumber: "BR-32 AU 6001",
+      vehicleType: "AUTO",
+      fromName: "Madhubani Station",
+      toName: "Benipatti",
+      pickupLabel: "x".repeat(121),
+      seatsBooked: 1,
+      totalFare: 40,
+      boardingPin: "9812",
+      status: "confirmed",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+
+  // Pickup coordinates & phoneVerifiedViaHint are immutable after booking creation
+  await assertFails(
+    bobDb.collection("rides").doc(rideId).collection("bookings").doc(b1).update({
+      pickupLat: 26.9999,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(bobPhone).collection("bookings").doc(b1).update({
+      phoneVerifiedViaHint: false,
+      updatedAt: new Date(Date.now() - 1000),
     })
   );
 });

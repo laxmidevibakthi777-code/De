@@ -58,6 +58,8 @@ internal class TestRideGateway(initialRides: List<RidePost> = emptyList()) : Rid
     riderName: String,
     seatsRequested: Int,
     pickupNote: String,
+    pickupLocation: PlaceLocation?,
+    phoneVerifiedViaHint: Boolean?,
   ): Result<UserBookingDoc> {
     val doc =
       UserBookingDoc(
@@ -72,6 +74,10 @@ internal class TestRideGateway(initialRides: List<RidePost> = emptyList()) : Rid
         fromName = ride.pickupLocation.name,
         toName = ride.dropLocation.name,
         pickupNote = pickupNote,
+        pickupLat = pickupLocation?.latitude,
+        pickupLng = pickupLocation?.longitude,
+        pickupLabel = pickupLocation?.name.orEmpty(),
+        phoneVerifiedViaHint = phoneVerifiedViaHint,
         seatsBooked = seatsRequested,
         totalFare = seatsRequested * ride.pricePerSeat,
         boardingPin = "4829",

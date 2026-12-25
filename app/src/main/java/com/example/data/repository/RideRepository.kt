@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.content.Context
 import com.example.data.model.BookingStatus
+import com.example.data.model.PlaceLocation
 import com.example.data.model.RideDoc
 import com.example.data.model.RideLifecycleStatus
 import com.example.data.model.RidePost
@@ -52,6 +53,8 @@ interface RideGateway {
     riderName: String,
     seatsRequested: Int,
     pickupNote: String,
+    pickupLocation: PlaceLocation? = null,
+    phoneVerifiedViaHint: Boolean? = null,
   ): Result<UserBookingDoc>
 
   suspend fun cancelSeatTransaction(
@@ -225,6 +228,8 @@ class RideRepository(
     riderName: String,
     seatsRequested: Int,
     pickupNote: String,
+    pickupLocation: PlaceLocation?,
+    phoneVerifiedViaHint: Boolean?,
   ): Result<UserBookingDoc> {
     val bookingId = SecureRandomIds.generateBookingId()
     val path = "$COLLECTION_RIDES/${ride.id}/$SUBCOLLECTION_BOOKINGS/$bookingId"
@@ -236,6 +241,13 @@ class RideRepository(
       }
       val cleanRiderName = riderName.trim().ifBlank { "DesiRide Passenger" }.take(80)
       val cleanNote = pickupNote.trim().take(160)
+      val validPickup =
+        pickupLocation?.takeIf {
+          it.latitude in -90.0..90.0 &&
+            it.longitude in -180.0..180.0 &&
+            !(it.latitude == 0.0 && it.longitude == 0.0)
+        }
+      val cleanPickupLabel = validPickup?.name?.trim()?.take(120).orEmpty()
       val safeSeatsRequested = seatsRequested.coerceIn(1, 10)
       val boardingPin = SecureRandomIds.generateBoardingPin()
 
@@ -299,6 +311,16 @@ class RideRepository(
                 if (cleanNote.isNotBlank()) {
                   put("pickupNote", cleanNote)
                 }
+                if (validPickup != null) {
+                  put("pickupLat", validPickup.latitude)
+                  put("pickupLng", validPickup.longitude)
+                  if (cleanPickupLabel.isNotBlank()) {
+                    put("pickupLabel", cleanPickupLabel)
+                  }
+                }
+                if (phoneVerifiedViaHint != null) {
+                  put("phoneVerifiedViaHint", phoneVerifiedViaHint)
+                }
                 put("seatsBooked", safeSeatsRequested)
                 put("totalFare", totalFare)
                 put("boardingPinHash", BoardingPinSecurity.hashPin(bookingId, boardingPin))
@@ -323,6 +345,16 @@ class RideRepository(
                 if (cleanNote.isNotBlank()) {
                   put("pickupNote", cleanNote)
                 }
+                if (validPickup != null) {
+                  put("pickupLat", validPickup.latitude)
+                  put("pickupLng", validPickup.longitude)
+                  if (cleanPickupLabel.isNotBlank()) {
+                    put("pickupLabel", cleanPickupLabel)
+                  }
+                }
+                if (phoneVerifiedViaHint != null) {
+                  put("phoneVerifiedViaHint", phoneVerifiedViaHint)
+                }
                 put("seatsBooked", safeSeatsRequested)
                 put("totalFare", totalFare)
                 put("boardingPin", boardingPin)
@@ -344,6 +376,10 @@ class RideRepository(
               fromName = fromName.take(120),
               toName = toName.take(120),
               pickupNote = cleanNote,
+              pickupLat = validPickup?.latitude,
+              pickupLng = validPickup?.longitude,
+              pickupLabel = cleanPickupLabel,
+              phoneVerifiedViaHint = phoneVerifiedViaHint,
               seatsBooked = safeSeatsRequested,
               totalFare = totalFare,
               boardingPin = boardingPin,

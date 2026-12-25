@@ -88,6 +88,7 @@ fun RiderHomeScreen(
   boundSelfieBase64: String? = null,
   boundCarrierName: String? = null,
   boundRole: String = "rider",
+  currentUserId: String = "",
   onToggleLanguage: () -> Unit = {},
   onToggleTheme: () -> Unit = {},
   onSetAlertsEnabled: (Boolean) -> Unit = {},
@@ -104,6 +105,8 @@ fun RiderHomeScreen(
   onOpenSearchSheet: (SearchFieldTarget) -> Unit = {},
   onCloseSearchSheet: () -> Unit = {},
   onSearchQueryChanged: (String) -> Unit = {},
+  onRetrySearch: () -> Unit = {},
+  onUseTypedSearchPlace: (String) -> Unit = {},
   onSelectSearchPlace: (PlaceLocation) -> Unit = {},
   onUseCurrentGpsForSearch: () -> Unit = {},
   onEnterMapPickMode: (SearchFieldTarget?) -> Unit = {},
@@ -259,7 +262,24 @@ fun RiderHomeScreen(
               }
             }
 
-            if (uiState.isLoadingRoute || uiState.routeEstimate != null) {
+            if (uiState.sameLocationError) {
+              item(key = "same_location_error") {
+                Surface(
+                  shape = RoundedCornerShape(14.dp),
+                  color = MaterialTheme.colorScheme.errorContainer,
+                  border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.error),
+                  modifier = Modifier.fillMaxWidth().testTag("rider_same_location_error"),
+                ) {
+                  Text(
+                    text = copy.samePickupDropError,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(14.dp),
+                  )
+                }
+              }
+            } else if (uiState.isLoadingRoute || uiState.routeEstimate != null) {
               item(key = "suggested_shared_fare") {
                 SuggestedSharedFareCard(
                   routeEstimate = uiState.routeEstimate,
@@ -410,12 +430,34 @@ fun RiderHomeScreen(
               }
             } else {
               items(items = matchedRides, key = { it.ride.id }) { matched ->
+                val riderRefPoint =
+                  uiState.pickupLocation?.let {
+                    com.example.data.model.GeoPointData(it.latitude, it.longitude)
+                  } ?: if (uiState.hasRealGpsFix) uiState.userGpsLocation else null
+                val liveDriverPoint = matched.ride.liveDriverPoint()
+                val useLiveDist = liveDriverPoint != null && riderRefPoint != null
+                val distanceLabel =
+                  if (useLiveDist) {
+                    val liveKm =
+                      com.example.domain.RideMatcherAlgorithm.haversineKm(
+                        riderRefPoint.latitude,
+                        riderRefPoint.longitude,
+                        liveDriverPoint.latitude,
+                        liveDriverPoint.longitude,
+                      )
+                    copy.liveDriverDistanceText(formatCompactDistanceKm(liveKm, language))
+                  } else {
+                    copy.standDistanceText(formatCompactDistanceKm(matched.pickupDistanceKm, language))
+                  }
+                val isOwn = currentUserId.isNotBlank() && matched.ride.driverUserId == currentUserId
                 RideCard(
                   ride = matched.ride,
                   language = language,
                   copy = copy,
                   bookedSeatsCount = uiState.bookedSeatsByRideId[matched.ride.id] ?: 0,
-                  pickupDistanceLabel = matched.formattedPickupDistance(language),
+                  pickupDistanceLabel = distanceLabel,
+                  isLiveDistance = useLiveDist,
+                  isOwnRide = isOwn,
                   isSelected = matched.ride.id == uiState.selectedRideId,
                   badges = rideBadges[matched.ride.id] ?: RideBadgeSet(),
                   onCardClick = { onSelectRideCard(matched.ride) },
@@ -541,6 +583,8 @@ fun RiderHomeScreen(
         onSelectSavedPlace = onSelectSearchPlace,
         onToggleSavePlace = onToggleSavePlace,
         onRemoveSavedPlace = onRemoveSavedPlace,
+        onRetrySearch = onRetrySearch,
+        onUseTypedPlace = onUseTypedSearchPlace,
         onClose = onCloseSearchSheet,
         modifier = Modifier.zIndex(20f),
       )
@@ -704,3 +748,19 @@ private fun EmptyFilterStateCard(
     }
   }
 }
+
+private fun formatCompactDistanceKm(
+  distanceKm: Double,
+  language: AppLanguage,
+): String {
+  val meters = (distanceKm * 1000.0).toInt().coerceAtLeast(0)
+  return when {
+    meters < 100 -> if (language == AppLanguage.HINDI) "< 100 मी" else "< 100 m"
+    meters < 1000 -> if (language == AppLanguage.HINDI) "$meters मी" else "$meters m"
+    else -> {
+      val km = "%.1f".format(distanceKm)
+      if (language == AppLanguage.HINDI) "$km किमी" else "$km km"
+    }
+  }
+}
+

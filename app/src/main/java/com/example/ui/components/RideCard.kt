@@ -74,6 +74,8 @@ fun RideCard(
   copy: LocalizedCopy,
   bookedSeatsCount: Int,
   pickupDistanceLabel: String? = null,
+  isLiveDistance: Boolean = false,
+  isOwnRide: Boolean = false,
   isSelected: Boolean = false,
   badges: RideBadgeSet = RideBadgeSet(),
   onCardClick: () -> Unit = {},
@@ -192,10 +194,37 @@ fun RideCard(
                 }
               }
 
+              if (isOwnRide) {
+                Surface(
+                  shape = RoundedCornerShape(12.dp),
+                  color = MaterialTheme.colorScheme.secondaryContainer,
+                  border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)),
+                  modifier = Modifier.testTag("own_ride_badge_${ride.id}"),
+                ) {
+                  Text(
+                    text = copy.ownRideBadgeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                  )
+                }
+              }
+
               if (!pickupDistanceLabel.isNullOrBlank()) {
                 Surface(
                   shape = RoundedCornerShape(12.dp),
-                  color = MaterialTheme.colorScheme.primaryContainer,
+                  color =
+                    if (isLiveDistance) VerifiedBadgeBg
+                    else MaterialTheme.colorScheme.primaryContainer,
+                  border =
+                    if (isLiveDistance) BorderStroke(1.dp, VerifiedBadgeFg.copy(alpha = 0.35f))
+                    else null,
+                  modifier =
+                    Modifier.testTag(
+                      if (isLiveDistance) "live_driver_distance_${ride.id}"
+                      else "stand_distance_${ride.id}"
+                    ),
                 ) {
                   Row(
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
@@ -205,14 +234,18 @@ fun RideCard(
                     Icon(
                       imageVector = Icons.Rounded.NearMe,
                       contentDescription = null,
-                      tint = MaterialTheme.colorScheme.primary,
+                      tint =
+                        if (isLiveDistance) VerifiedBadgeFg
+                        else MaterialTheme.colorScheme.primary,
                       modifier = Modifier.size(12.dp),
                     )
                     Text(
                       text = pickupDistanceLabel,
                       style = MaterialTheme.typography.labelSmall,
                       fontWeight = FontWeight.Bold,
-                      color = MaterialTheme.colorScheme.onPrimaryContainer,
+                      color =
+                        if (isLiveDistance) VerifiedBadgeFg
+                        else MaterialTheme.colorScheme.onPrimaryContainer,
                       maxLines = 1,
                     )
                   }
@@ -496,7 +529,7 @@ fun RideCard(
 
         Button(
           onClick = onBookClick,
-          enabled = ride.availableSeats > 0,
+          enabled = ride.availableSeats > 0 && !isOwnRide,
           shape = RoundedCornerShape(14.dp),
           colors =
             ButtonDefaults.buttonColors(
@@ -517,7 +550,12 @@ fun RideCard(
           )
           Spacer(modifier = Modifier.width(6.dp))
           Text(
-            text = if (ride.availableSeats > 0) copy.bookSeatButton else copy.fullSeatsLabel,
+            text =
+              when {
+                isOwnRide -> copy.ownRideBadgeLabel
+                ride.availableSeats > 0 -> copy.bookSeatButton
+                else -> copy.fullSeatsLabel
+              },
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
             maxLines = 1,

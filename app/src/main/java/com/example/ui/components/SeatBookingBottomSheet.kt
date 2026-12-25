@@ -43,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +72,7 @@ fun SeatBookingBottomSheet(
   copy: LocalizedCopy,
   isBookingInProgress: Boolean,
   soldOutError: String?,
+  alreadyBookedSeats: Int = 0,
   onDismiss: () -> Unit,
   onConfirm: (seatCount: Int, pickupNote: String) -> Unit,
 ) {
@@ -78,6 +80,12 @@ fun SeatBookingBottomSheet(
   var selectedSeats by remember(ride.id) { mutableIntStateOf(1) }
   var pickupNote by remember(ride.id) { mutableStateOf("") }
   val maxSeats = ride.availableSeats.coerceAtLeast(1)
+  LaunchedEffect(ride.availableSeats) {
+    val clampMax = ride.availableSeats.coerceAtLeast(1)
+    if (selectedSeats > clampMax) {
+      selectedSeats = clampMax
+    }
+  }
   val totalFare = selectedSeats * ride.pricePerSeat
 
   ModalBottomSheet(
@@ -209,6 +217,23 @@ fun SeatBookingBottomSheet(
               color = MaterialTheme.colorScheme.onErrorContainer,
             )
           }
+        }
+      }
+
+      if (alreadyBookedSeats > 0 && ride.availableSeats > 0) {
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = VerifiedBadgeBg,
+          border = BorderStroke(1.dp, VerifiedBadgeFg.copy(alpha = 0.4f)),
+          modifier = Modifier.fillMaxWidth().testTag("already_booked_summary_banner"),
+        ) {
+          Text(
+            text = copy.alreadyBookedSummary(alreadyBookedSeats, ride.availableSeats),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Bold,
+            color = VerifiedBadgeFg,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+          )
         }
       }
 

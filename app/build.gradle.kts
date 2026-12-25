@@ -16,8 +16,8 @@ android {
     applicationId = "com.desiride"
     minSdk = 24
     targetSdk = 37
-    val ciVersionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull()?.takeIf { it > 0 } ?: 1
-    val ciVersionName = (project.findProperty("appVersionName") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "1.0.0"
+    val ciVersionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull()?.takeIf { it > 0 } ?: 2
+    val ciVersionName = (project.findProperty("appVersionName") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "1.1.0"
     val updateManifestUrl =
       ((project.findProperty("updateManifestUrl") as? String)?.trim().orEmpty())
         .replace("\\", "\\\\")

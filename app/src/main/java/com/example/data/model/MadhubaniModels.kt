@@ -137,6 +137,9 @@ data class RidePost(
   val landmarkNote: String = "",
   val departureTimestamp: Long = 0L,
   val routePolylinePoints: List<GeoPointData> = emptyList(),
+  val driverLiveLat: Double? = null,
+  val driverLiveLng: Double? = null,
+  val driverLiveUpdatedAt: Long = 0L,
 ) {
   fun displayDriverName(language: AppLanguage): String =
     when (language) {
@@ -155,6 +158,22 @@ data class RidePost(
       AppLanguage.HINDI -> departureTimeHindi
       AppLanguage.ENGLISH -> departureTime
     }
+
+  fun hasLiveDriverLocation(): Boolean {
+    val lat = driverLiveLat ?: return false
+    val lng = driverLiveLng ?: return false
+    return lat in -90.0..90.0 &&
+      lng in -180.0..180.0 &&
+      !(lat == 0.0 && lng == 0.0) &&
+      driverLiveUpdatedAt > 0L
+  }
+
+  fun liveDriverPoint(): GeoPointData? {
+    if (!hasLiveDriverLocation()) return null
+    val lat = driverLiveLat ?: return null
+    val lng = driverLiveLng ?: return null
+    return GeoPointData(lat, lng)
+  }
 
   fun allRoutePoints(): List<PlaceLocation> =
     listOf(pickupLocation) + intermediateStops + listOf(dropLocation)

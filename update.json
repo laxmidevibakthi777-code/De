@@ -1,7 +1,7 @@
 {
-  "latestVersionCode": 1,
-  "latestVersionName": "1.0.0",
+  "latestVersionCode": 2,
+  "latestVersionName": "1.1.0",
   "forceUpdate": false,
   "phonepeStoreUrl": "https://www.indusappstore.com",
-  "whatsNew": "Initial Desiride release with auto GPS pickup, smart ride badges, live ETA tracking, dark-mode maps, and SOS safety."
+  "whatsNew": "Desiride v1.1.0: Multi-seat auto bookings stay open until trip start, exact rider pickup pin & distance visibility on driver/rider phones, improved location search & map pickers, and zero-cost verification."
 }

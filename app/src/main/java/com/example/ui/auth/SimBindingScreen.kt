@@ -645,6 +645,21 @@ private fun StageAPhoneHintContent(
         copy = copy,
         onPhoneNumberChanged = onPhoneNumberChanged,
       )
+
+      Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = VerifiedBadgeBg.copy(alpha = 0.7f),
+        border = BorderStroke(1.dp, VerifiedBadgeFg.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth().testTag("sim_binding_zero_cost_note"),
+      ) {
+        Text(
+          text = copy.zeroCostVerificationNote,
+          style = MaterialTheme.typography.bodySmall,
+          fontWeight = FontWeight.SemiBold,
+          color = VerifiedBadgeFg,
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+      }
     }
   }
 

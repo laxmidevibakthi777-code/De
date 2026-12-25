@@ -92,6 +92,7 @@ data class DriverRideUiState(
   val pinDialogError: String? = null,
   val pinLockoutRemainingSeconds: Int = 0,
   val validationError: Boolean = false,
+  val sameLocationError: Boolean = false,
   val toastEventId: Int = 0,
   val toastType: DriverRideToastType? = null,
   // Live GPS Broadcast
@@ -126,6 +127,7 @@ data class DriverRideUiState(
     get() =
       pickupLocation != null &&
         dropLocation != null &&
+        !sameLocationError &&
         routeEstimate != null &&
         parsedPricePerSeat in 1..10_000 &&
         selectedSeats in 1..10 &&
@@ -457,13 +459,14 @@ class DriverRideViewModel(
   fun openSearch(target: SearchFieldTarget) {
     val state = _uiState.value
     val stopIndex = if (target == SearchFieldTarget.VIA_STOP) state.activeStopEditIndex else null
-    val initialQuery =
+    val rawName =
       when (target) {
         SearchFieldTarget.PICKUP -> state.pickupLocation?.name.orEmpty()
         SearchFieldTarget.DROP -> state.dropLocation?.name.orEmpty()
         SearchFieldTarget.VIA_STOP ->
           stopIndex?.let { state.intermediateStops.getOrNull(it)?.name }.orEmpty()
       }
+    val initialQuery = sanitizeInitialQuery(rawName)
     _uiState.update {
       it.copy(
         searchTarget = target,
@@ -475,6 +478,20 @@ class DriverRideViewModel(
       )
     }
     triggerDebouncedSearch(initialQuery, immediate = true)
+  }
+
+  private fun sanitizeInitialQuery(raw: String): String {
+    val trimmed = raw.trim()
+    val lower = trimmed.lowercase()
+    val isSynthetic =
+      lower.startsWith("pinned location") ||
+        lower.startsWith("पिन की गई जगह") ||
+        lower.startsWith("pin (") ||
+        lower.startsWith("पिन") ||
+        lower == "current gps" ||
+        lower == "वर्तमान gps" ||
+        lower == "map pin"
+    return if (isSynthetic) "" else trimmed
   }
 
   fun openAddStopSearch() {
@@ -550,6 +567,40 @@ class DriverRideViewModel(
         val results = geocodingService.searchIndiaPlaces(query, bias.latitude, bias.longitude)
         _uiState.update { it.copy(searchResults = results, isSearchingPlaces = false) }
       }
+  }
+
+  fun retrySearch() {
+    val q = _uiState.value.searchQuery
+    if (q.trim().length >= 2) {
+      _uiState.update { it.copy(isSearchingPlaces = true) }
+      triggerDebouncedSearch(q, immediate = true)
+    }
+  }
+
+  fun useTypedSearchPlace(rawName: String, vehicleType: VehicleType) {
+    val cleanName = rawName.trim().take(80)
+    if (cleanName.length < 2) return
+    val state = _uiState.value
+    val target = state.searchTarget ?: return
+    val anchor =
+      when (target) {
+        SearchFieldTarget.DROP ->
+          state.dropLocation?.let { GeoPointData(it.latitude, it.longitude) }
+            ?: state.pickupLocation?.let { GeoPointData(it.latitude, it.longitude) }
+            ?: state.userGpsLocation
+        else ->
+          state.pickupLocation?.let { GeoPointData(it.latitude, it.longitude) }
+            ?: state.userGpsLocation
+      }
+    val typedPlace =
+      PlaceLocation(
+        id = "typed_${cleanName.lowercase().hashCode()}_${anchor.latitude}_${anchor.longitude}",
+        name = cleanName,
+        nameHindi = cleanName,
+        latitude = anchor.latitude,
+        longitude = anchor.longitude,
+      )
+    selectPlace(typedPlace, vehicleType)
   }
 
   fun selectPlace(place: PlaceLocation, vehicleType: VehicleType) {
@@ -675,8 +726,8 @@ class DriverRideViewModel(
       state.mapPickResolvedPlace
         ?: PlaceLocation(
           id = "pin_${state.mapPickCenter.latitude}_${state.mapPickCenter.longitude}",
-          name = "Pinned Location",
-          nameHindi = "पिन की गई जगह",
+          name = "Pin (%.4f, %.4f)".format(state.mapPickCenter.latitude, state.mapPickCenter.longitude),
+          nameHindi = "पिन (%.4f, %.4f)".format(state.mapPickCenter.latitude, state.mapPickCenter.longitude),
           locality = "Map Pin",
           latitude = state.mapPickCenter.latitude,
           longitude = state.mapPickCenter.longitude,
@@ -742,6 +793,24 @@ class DriverRideViewModel(
     intermediateStops: List<PlaceLocation> = _uiState.value.intermediateStops,
   ) {
     routeJob?.cancel()
+    val straightKm =
+      DriverRideUtils.haversineKm(
+        pickup.latitude,
+        pickup.longitude,
+        drop.latitude,
+        drop.longitude,
+      )
+    if (intermediateStops.isEmpty() && straightKm < 0.1) {
+      _uiState.update {
+        it.copy(
+          routeEstimate = null,
+          isCalculatingRoute = false,
+          sameLocationError = true,
+        )
+      }
+      return
+    }
+    _uiState.update { it.copy(sameLocationError = false) }
     routeJob =
       viewModelScope.launch {
         _uiState.update { it.copy(isCalculatingRoute = true) }
@@ -830,7 +899,14 @@ class DriverRideViewModel(
   }
 
   fun clearError() {
-    _uiState.update { it.copy(errorMessage = null, isOfflineError = false, validationError = false) }
+    _uiState.update {
+      it.copy(
+        errorMessage = null,
+        isOfflineError = false,
+        validationError = false,
+        sameLocationError = false,
+      )
+    }
   }
 
   private val boardingPinLockouts = mutableMapOf<String, com.example.util.PinLockoutState>()
@@ -856,6 +932,14 @@ class DriverRideViewModel(
     val drop = state.dropLocation
     val route = state.routeEstimate
     val fare = state.parsedPricePerSeat
+    if (pickup != null && drop != null && state.intermediateStops.isEmpty()) {
+      val straightKm =
+        DriverRideUtils.haversineKm(pickup.latitude, pickup.longitude, drop.latitude, drop.longitude)
+      if (straightKm < 0.1) {
+        _uiState.update { it.copy(sameLocationError = true, routeEstimate = null) }
+        return
+      }
+    }
     if (pickup == null || drop == null || route == null || fare !in 1..10_000) {
       _uiState.update { it.copy(validationError = true) }
       return
