@@ -386,7 +386,7 @@ class SimBindingViewModel(
   }
 
   fun onPhoneNumberChanged(raw: String) {
-    val digits = raw.filter { it.isDigit() }.take(10)
+    val digits = normalizePhoneAuthDigits(raw)
     _uiState.update {
       it.copy(
         phoneNumberInput = digits,

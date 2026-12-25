@@ -26,28 +26,28 @@ class PhoneOtpFallbackTest {
   private val hiCopy = localizedCopy(AppLanguage.HINDI)
 
   @Test
-  fun shouldAutoRedirectToPhoneFallback_redirectsOnAuthAndConfigFailuresButNotOffline() {
-    assertTrue(
+  fun shouldAutoRedirectToPhoneFallback_staysOnAuthScreenSoDiagnosticsRemainVisible() {
+    assertFalse(
       shouldAutoRedirectToPhoneFallback(
         AuthDiagnosticError(AuthFailureKind.CONFIG_OR_SHA1_ERROR, "code 10")
       )
     )
-    assertTrue(
+    assertFalse(
       shouldAutoRedirectToPhoneFallback(
         AuthDiagnosticError(AuthFailureKind.USER_CANCELLED, "cancelled")
       )
     )
-    assertTrue(
+    assertFalse(
       shouldAutoRedirectToPhoneFallback(
         AuthDiagnosticError(AuthFailureKind.CONSENT_OR_PROVIDER_ERROR, "12500")
       )
     )
-    assertTrue(
+    assertFalse(
       shouldAutoRedirectToPhoneFallback(
         AuthDiagnosticError(AuthFailureKind.NO_GOOGLE_ACCOUNT, "none")
       )
     )
-    assertTrue(
+    assertFalse(
       shouldAutoRedirectToPhoneFallback(
         AuthDiagnosticError(AuthFailureKind.GENERIC_ERROR, "failed")
       )
@@ -60,8 +60,16 @@ class PhoneOtpFallbackTest {
   }
 
   @Test
-  fun normalizePhoneAndOtpDigits_stripNonDigitsAndRespectLengths() {
+  fun normalizePhoneAndOtpDigits_stripNonDigitsAndCountryPrefixesCleanly() {
     assertEquals("9835012345", normalizePhoneAuthDigits("98350-12345 999"))
+    assertEquals("9835012345", normalizePhoneAuthDigits("+91 98350 12345"))
+    assertEquals("9835012345", normalizePhoneAuthDigits("919835012345"))
+    assertEquals("9835012345", normalizePhoneAuthDigits("09835012345"))
+    assertEquals("9835012345", normalizePhoneAuthDigits("0091 98350 12345"))
+    assertEquals("9123456789", normalizePhoneAuthDigits("+91 91234 56789"))
+    assertEquals("9123456789", normalizePhoneAuthDigits("9123456789"))
+    assertEquals("9123456789", normalizePhoneAuthDigits("91234567890"))
+    assertEquals("91234", normalizePhoneAuthDigits("91234"))
     assertEquals("123456", normalizeOtpDigits("12 34-56ab78"))
     assertTrue(isValidOtpCode("482910"))
     assertFalse(isValidOtpCode("48291"))

@@ -124,8 +124,9 @@ internal tailrec fun Context?.findActivity(): Activity? =
     else -> null
   }
 
-internal fun shouldAutoRedirectToPhoneFallback(error: AuthDiagnosticError): Boolean =
-  error.kind != AuthFailureKind.NETWORK_ERROR
+internal fun shouldAutoRedirectToPhoneFallback(
+  @Suppress("UNUSED_PARAMETER") error: AuthDiagnosticError
+): Boolean = false
 
 @Suppress("DiscouragedApi")
 internal fun resolveDefaultWebClientId(context: Context): String? {

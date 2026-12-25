@@ -108,8 +108,18 @@ data class PhoneAuthDiagnostic(
   val technicalDetail: String? = null,
 )
 
-internal fun normalizePhoneAuthDigits(raw: String): String =
-  raw.filter { it.isDigit() }.take(10)
+internal fun normalizePhoneAuthDigits(raw: String): String {
+  var digits = raw.filter { it.isDigit() }
+  while (digits.length > 10) {
+    when {
+      digits.startsWith("0091") && digits.length >= 14 -> digits = digits.drop(4)
+      digits.startsWith("91") && digits.length >= 12 -> digits = digits.drop(2)
+      digits.startsWith("0") && digits.length >= 11 -> digits = digits.drop(1)
+      else -> break
+    }
+  }
+  return digits.take(10)
+}
 
 internal fun normalizeOtpDigits(raw: String): String =
   raw.filter { it.isDigit() }.take(OTP_LENGTH)
