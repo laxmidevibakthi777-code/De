@@ -1,9 +1,6 @@
 package com.example.ui.auth
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,7 +30,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.ContactPhone
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -47,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -65,7 +62,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -204,7 +200,6 @@ fun PhoneOtpFallbackScreen(
   val copy = remember(language) { localizedCopy(language) }
   val scope = rememberCoroutineScope()
   val snackbarHostState = remember { SnackbarHostState() }
-  val appSha1 = remember(context) { readAppSigningSha1(context) }
 
   var phoneInput by remember { mutableStateOf("") }
   var otpInput by remember { mutableStateOf("") }
@@ -399,22 +394,12 @@ fun PhoneOtpFallbackScreen(
                   tint = MaterialTheme.colorScheme.onSecondaryContainer,
                   modifier = Modifier.size(18.dp),
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                  Text(
-                    text = copy.phoneFallbackBannerTitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                  )
-                  if (!googleFailureReason.technicalDetail.isNullOrBlank()) {
-                    Text(
-                      text = googleFailureReason.technicalDetail,
-                      style = MaterialTheme.typography.labelSmall,
-                      fontFamily = FontFamily.Monospace,
-                      color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
-                    )
-                  }
-                }
+                Text(
+                  text = copy.phoneFallbackBannerTitle,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
               }
             }
           }
@@ -480,40 +465,6 @@ fun PhoneOtpFallbackScreen(
                   textAlign = TextAlign.Center,
                   modifier = Modifier.fillMaxWidth(),
                 )
-                if (!activeError.technicalDetail.isNullOrBlank()) {
-                  Text(
-                    text = activeError.technicalDetail,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                  )
-                }
-                if (
-                  appSha1 != null &&
-                    (activeError.kind == PhoneAuthFailureKind.SHA1_OR_APP_AUTH_ERROR ||
-                      activeError.kind == PhoneAuthFailureKind.OPERATION_NOT_ALLOWED)
-                ) {
-                  OutlinedButton(
-                    onClick = {
-                      val clipboard =
-                        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                      clipboard?.setPrimaryClip(ClipData.newPlainText("Desiride SHA-1", appSha1))
-                      scope.launch { snackbarHostState.showSnackbar(copy.authSha1CopiedToast) }
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("phone_copy_sha1_button"),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Rounded.ContentCopy,
-                      contentDescription = null,
-                      modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(copy.authSha1CopyButton, fontWeight = FontWeight.Bold)
-                  }
-                }
               }
             }
           }
@@ -526,7 +477,7 @@ fun PhoneOtpFallbackScreen(
                 diagnostic = null
               },
               singleLine = true,
-              label = { Text("+91 • 10-digit Mobile") },
+              label = { Text(copy.phoneFallbackInputLabel) },
               prefix = { Text("+91 ", fontWeight = FontWeight.Bold) },
               leadingIcon = {
                 Icon(
@@ -534,6 +485,13 @@ fun PhoneOtpFallbackScreen(
                   contentDescription = null,
                 )
               },
+              colors =
+                OutlinedTextFieldDefaults.colors(
+                  focusedContainerColor = MaterialTheme.colorScheme.surface,
+                  unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                  focusedBorderColor = MaterialTheme.colorScheme.primary,
+                  unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                ),
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
               shape = RoundedCornerShape(14.dp),
               modifier = Modifier.fillMaxWidth().testTag("phone_fallback_input"),
@@ -603,6 +561,13 @@ fun PhoneOtpFallbackScreen(
                   contentDescription = null,
                 )
               },
+              colors =
+                OutlinedTextFieldDefaults.colors(
+                  focusedContainerColor = MaterialTheme.colorScheme.surface,
+                  unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                  focusedBorderColor = MaterialTheme.colorScheme.primary,
+                  unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                ),
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
               shape = RoundedCornerShape(14.dp),
               modifier = Modifier.fillMaxWidth().testTag("otp_code_input"),

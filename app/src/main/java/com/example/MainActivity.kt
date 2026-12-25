@@ -59,6 +59,7 @@ import com.example.ui.auth.signOutFromGoogle
 import com.example.ui.components.DesiRideBottomBar
 import com.example.ui.components.DesiRideTopAppBar
 import com.example.ui.components.SeatBookingBottomSheet
+import com.example.ui.components.UpdatePromptDialog
 import com.example.ui.driver.DriverDashboardScreen
 import com.example.ui.driver.PostRideScreen
 import com.example.ui.rider.MyBookingsScreen
@@ -81,6 +82,8 @@ import com.example.ui.viewmodel.GpsErrorType
 import com.example.ui.viewmodel.MainTab
 import com.example.ui.viewmodel.MainViewModel
 import com.example.util.AppCheckInitializer
+import com.example.util.AppUpdateChecker
+import com.example.util.AppUpdateInfo
 import com.example.util.FcmTokenHelper
 import com.example.util.LocationHelper
 import com.example.util.NotificationDiffTracker
@@ -147,6 +150,31 @@ fun DesiRideRoot() {
   val scope = rememberCoroutineScope()
   val credentialManager = remember(context) { CredentialManager.create(context) }
   val mainUiState by mainViewModel.uiState.collectAsStateWithLifecycle()
+  val rootCopy = remember(mainUiState.selectedLanguage) { localizedCopy(mainUiState.selectedLanguage) }
+
+  var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+  LaunchedEffect(Unit) {
+    val manifestUrl = BuildConfig.UPDATE_MANIFEST_URL
+    if (manifestUrl.isNotBlank()) {
+      availableUpdate =
+        AppUpdateChecker.checkForUpdate(
+          manifestUrl = manifestUrl,
+          currentVersionCode = BuildConfig.VERSION_CODE,
+        )
+    }
+  }
+
+  availableUpdate?.let { update ->
+    UpdatePromptDialog(
+      update = update,
+      copy = rootCopy,
+      onDismiss = {
+        if (!update.forceUpdate) {
+          availableUpdate = null
+        }
+      },
+    )
+  }
 
   var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
   DisposableEffect(Unit) {
@@ -975,6 +1003,11 @@ fun DesiRideApp(
             trackedRidesById = uiState.trackedRidesById,
             userGpsLocation = uiState.userGpsLocation,
             hasRealGpsFix = uiState.hasRealGpsFix,
+            isDarkTheme = uiState.isDarkTheme,
+            onQuickRebook = mainViewModel::quickRebookFromBooking,
+            onDriverArrivingAlert = { msg ->
+              coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+            },
           )
       }
     }

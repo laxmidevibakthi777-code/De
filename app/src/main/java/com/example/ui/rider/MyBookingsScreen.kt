@@ -55,7 +55,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -83,6 +87,10 @@ import com.example.data.model.GeoPointData
 import com.example.data.model.RideDoc
 import com.example.data.model.RideLifecycleStatus
 import com.example.data.model.UserBookingDoc
+import com.example.domain.LiveArrivalEta
+import com.example.domain.LiveArrivalTracker
+import com.example.domain.TripShareFormatter
+import com.example.domain.liveDriverGeoPoint
 import com.example.ui.components.IndianNumberPlateBadge
 import com.example.ui.components.OsmdroidMapView
 import com.example.ui.state.LocalizedCopy
@@ -107,11 +115,15 @@ fun MyBookingsScreen(
   trackedRidesById: Map<String, RideDoc> = emptyMap(),
   userGpsLocation: GeoPointData = LocationHelper.DEFAULT_MADHUBANI_CENTER,
   hasRealGpsFix: Boolean = false,
+  isDarkTheme: Boolean = false,
+  onQuickRebook: (UserBookingDoc) -> Unit = {},
+  onDriverArrivingAlert: (String) -> Unit = {},
 ) {
   val context = LocalContext.current
   var bookingToCancel by remember { mutableStateOf<UserBookingDoc?>(null) }
   var fallbackUpiVpa by remember { mutableStateOf<String?>(null) }
   var trackingBookingId by remember { mutableStateOf<String?>(null) }
+  var alertedArrivingBookingIds by remember { mutableStateOf(emptySet<String>()) }
 
   val activeBookings =
     remember(bookings) {
@@ -129,6 +141,54 @@ fun MyBookingsScreen(
         status == BookingStatus.COMPLETED || status == BookingStatus.CANCELLED
       }
     }
+
+  val arrivalEtasByBookingId =
+    remember(activeBookings, trackedRidesById, userGpsLocation, hasRealGpsFix) {
+      buildMap {
+        activeBookings.forEach { booking ->
+          val ride = trackedRidesById[booking.rideId] ?: return@forEach
+          val driverPoint = ride.liveDriverGeoPoint() ?: return@forEach
+          val isOnboard = booking.resolvedStatus() == BookingStatus.ONBOARD
+          val targetLat =
+            when {
+              isOnboard -> ride.toLat
+              hasRealGpsFix -> userGpsLocation.latitude
+              else -> ride.fromLat
+            }
+          val targetLng =
+            when {
+              isOnboard -> ride.toLng
+              hasRealGpsFix -> userGpsLocation.longitude
+              else -> ride.fromLng
+            }
+          if (targetLat == 0.0 && targetLng == 0.0) return@forEach
+          put(
+            booking.bookingId,
+            LiveArrivalTracker.estimateArrival(
+              driverLat = driverPoint.latitude,
+              driverLng = driverPoint.longitude,
+              riderLat = targetLat,
+              riderLng = targetLng,
+              vehicleType = ride.resolvedVehicleType(),
+            ),
+          )
+        }
+      }
+    }
+
+  LaunchedEffect(arrivalEtasByBookingId, activeBookings, language) {
+    activeBookings.forEach { booking ->
+      if (booking.resolvedStatus() == BookingStatus.ONBOARD) return@forEach
+      val eta = arrivalEtasByBookingId[booking.bookingId] ?: return@forEach
+      if (eta.isArrivingSoon && booking.bookingId !in alertedArrivingBookingIds) {
+        alertedArrivingBookingIds = alertedArrivingBookingIds + booking.bookingId
+        val distLabel = LiveArrivalTracker.formatDistance(eta.distanceMeters)
+        onDriverArrivingAlert(
+          "${copy.driverArrivingNowTitle} • ${copy.liveEtaBannerText(eta.etaMinutes, distLabel)}"
+        )
+      }
+    }
+  }
 
   Box(
     modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
@@ -217,9 +277,11 @@ fun MyBookingsScreen(
           }
           items(items = activeBookings, key = { it.bookingId }) { booking ->
             val trackedRide = trackedRidesById[booking.rideId]
+            val arrivalEta = arrivalEtasByBookingId[booking.bookingId]
             BookingTrackerCard(
               booking = booking,
               trackedRide = trackedRide,
+              arrivalEta = arrivalEta,
               isCancelling = cancellingBookingId == booking.bookingId,
               language = language,
               copy = copy,
@@ -238,12 +300,11 @@ fun MyBookingsScreen(
                 shareRideOnWhatsApp(
                   context = context,
                   message =
-                    copy.whatsappShareMessage(
-                      driverName = booking.driverName,
-                      vehicleNumber = booking.vehicleNumber,
-                      fromName = booking.fromName,
-                      toName = booking.toName,
-                      driverPhone = booking.driverPhone,
+                    TripShareFormatter.formatTripSummary(
+                      booking = booking,
+                      trackedRide = trackedRide,
+                      language = language,
+                      arrivalEta = arrivalEta,
                     ),
                 )
               },
@@ -274,16 +335,15 @@ fun MyBookingsScreen(
                 shareRideOnWhatsApp(
                   context = context,
                   message =
-                    copy.whatsappShareMessage(
-                      driverName = booking.driverName,
-                      vehicleNumber = booking.vehicleNumber,
-                      fromName = booking.fromName,
-                      toName = booking.toName,
-                      driverPhone = booking.driverPhone,
+                    TripShareFormatter.formatTripSummary(
+                      booking = booking,
+                      trackedRide = null,
+                      language = language,
                     ),
                 )
               },
               onRequestCancel = {},
+              onQuickRebook = { onQuickRebook(booking) },
             )
           }
         }
@@ -394,6 +454,7 @@ fun MyBookingsScreen(
       ride = trackingTargetRide,
       userGpsLocation = userGpsLocation,
       hasRealGpsFix = hasRealGpsFix,
+      isDarkTheme = isDarkTheme,
       language = language,
       copy = copy,
       onCallDriver = { onCallDriver(trackingTargetBooking.driverPhone) },
@@ -406,6 +467,7 @@ fun MyBookingsScreen(
 private fun BookingTrackerCard(
   booking: UserBookingDoc,
   trackedRide: RideDoc? = null,
+  arrivalEta: LiveArrivalEta? = null,
   isCancelling: Boolean,
   language: AppLanguage,
   copy: LocalizedCopy,
@@ -414,6 +476,7 @@ private fun BookingTrackerCard(
   onPayViaUpi: () -> Unit,
   onShareWhatsApp: () -> Unit,
   onRequestCancel: () -> Unit,
+  onQuickRebook: () -> Unit = {},
 ) {
   val status = booking.resolvedStatus()
   val isActive =
@@ -695,6 +758,67 @@ private fun BookingTrackerCard(
         )
       }
 
+      // Live ETA Countdown & Driver Arriving Soon Alert
+      if (isActive && arrivalEta != null) {
+        val distanceLabel = LiveArrivalTracker.formatDistance(arrivalEta.distanceMeters)
+        val isApproachingPickup = status != BookingStatus.ONBOARD
+        val highlightAlert = isApproachingPickup && arrivalEta.isArrivingSoon
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color =
+            if (highlightAlert) MaterialTheme.colorScheme.secondaryContainer
+            else MaterialTheme.colorScheme.primaryContainer,
+          border =
+            BorderStroke(
+              width = if (highlightAlert) 1.5.dp else 1.dp,
+              color =
+                if (highlightAlert) MaterialTheme.colorScheme.secondary
+                else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+            ),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .testTag(
+                if (highlightAlert) "driver_arriving_alert_${booking.bookingId}"
+                else "live_eta_banner_${booking.bookingId}"
+              ),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              imageVector =
+                if (highlightAlert) Icons.Rounded.NotificationsActive else Icons.Rounded.Schedule,
+              contentDescription = null,
+              tint =
+                if (highlightAlert) MaterialTheme.colorScheme.onSecondaryContainer
+                else MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(20.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              if (highlightAlert) {
+                Text(
+                  text = copy.driverArrivingNowTitle,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.ExtraBold,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+              }
+              Text(
+                text = copy.liveEtaBannerText(arrivalEta.etaMinutes, distanceLabel),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color =
+                  if (highlightAlert) MaterialTheme.colorScheme.onSecondaryContainer
+                  else MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
+          }
+        }
+      }
+
       // Live Driver Tracking panel on active bookings
       if (isActive && trackedRide != null) {
         LiveTrackingStatusPanel(
@@ -785,7 +909,7 @@ private fun BookingTrackerCard(
               )
               Spacer(modifier = Modifier.width(6.dp))
               Text(
-                text = copy.shareWhatsAppButton,
+                text = copy.shareTripButton,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -826,6 +950,33 @@ private fun BookingTrackerCard(
               }
             }
           }
+        }
+      } else {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        OutlinedButton(
+          onClick = onQuickRebook,
+          shape = RoundedCornerShape(14.dp),
+          border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("quick_rebook_button_${booking.bookingId}"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Replay,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = copy.quickRebookButton,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
         }
       }
     }
@@ -1040,6 +1191,7 @@ private fun LiveDriverTrackingDialog(
   ride: RideDoc,
   userGpsLocation: GeoPointData,
   hasRealGpsFix: Boolean,
+  isDarkTheme: Boolean = false,
   language: AppLanguage,
   copy: LocalizedCopy,
   onCallDriver: () -> Unit,
@@ -1147,6 +1299,7 @@ private fun LiveDriverTrackingDialog(
             trackedDriverVehicleType = booking.resolvedVehicleType(),
             trackedDriverTitle = "${booking.driverName} (${booking.vehicleNumber})",
             trackedDriverSnippet = etaBadgeText,
+            isDarkTheme = isDarkTheme,
           )
         }
 

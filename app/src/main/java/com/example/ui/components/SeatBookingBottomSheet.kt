@@ -3,6 +3,8 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +31,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -54,11 +58,12 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.AppLanguage
 import com.example.data.model.RidePost
+import com.example.domain.PickupNotePresets
 import com.example.ui.state.LocalizedCopy
 import com.example.ui.theme.VerifiedBadgeBg
 import com.example.ui.theme.VerifiedBadgeFg
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SeatBookingBottomSheet(
   ride: RidePost,
@@ -279,6 +284,39 @@ fun SeatBookingBottomSheet(
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth().testTag("booking_pickup_note_input"),
       )
+
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+          text = copy.pickupNotePresetsLabel,
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          PickupNotePresets.items.forEach { preset ->
+            val label = preset.label(language)
+            val isSelected = pickupNote.equals(label, ignoreCase = true)
+            FilterChip(
+              selected = isSelected,
+              onClick = { pickupNote = if (isSelected) "" else label },
+              enabled = !isBookingInProgress,
+              label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+              colors =
+                FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                  selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+              modifier =
+                Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("pickup_note_preset_${preset.id}"),
+            )
+          }
+        }
+      }
 
       // Exact Cash / UPI payable amount banner
       Surface(

@@ -52,8 +52,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Savings
 import com.example.data.model.AppLanguage
 import com.example.data.model.RidePost
+import com.example.domain.RideBadgeSet
 import com.example.ui.state.LocalizedCopy
 import com.example.ui.theme.SeatAvailableGreen
 import com.example.ui.theme.SeatEmptyDot
@@ -72,6 +75,7 @@ fun RideCard(
   bookedSeatsCount: Int,
   pickupDistanceLabel: String? = null,
   isSelected: Boolean = false,
+  badges: RideBadgeSet = RideBadgeSet(),
   onCardClick: () -> Unit = {},
   onBookClick: () -> Unit,
   onCallClick: () -> Unit,
@@ -213,6 +217,34 @@ fun RideCard(
                     )
                   }
                 }
+              }
+
+              if (badges.isCheapest) {
+                SmartRideBadgePill(
+                  label = copy.badgeCheapest,
+                  icon = Icons.Rounded.Savings,
+                  containerColor = VerifiedBadgeBg,
+                  contentColor = VerifiedBadgeFg,
+                  testTag = "badge_cheapest_${ride.id}",
+                )
+              }
+              if (badges.isFastest) {
+                SmartRideBadgePill(
+                  label = copy.badgeFastest,
+                  icon = Icons.Rounded.Bolt,
+                  containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                  testTag = "badge_fastest_${ride.id}",
+                )
+              }
+              if (badges.isClosest) {
+                SmartRideBadgePill(
+                  label = copy.badgeClosest,
+                  icon = Icons.Rounded.NearMe,
+                  containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                  testTag = "badge_closest_${ride.id}",
+                )
               }
             }
           }
@@ -532,5 +564,41 @@ private fun SeatIndicator(
       fontWeight = FontWeight.Bold,
       color = activeColor,
     )
+  }
+}
+
+@Composable
+private fun SmartRideBadgePill(
+  label: String,
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  containerColor: androidx.compose.ui.graphics.Color,
+  contentColor: androidx.compose.ui.graphics.Color,
+  testTag: String,
+) {
+  Surface(
+    shape = RoundedCornerShape(12.dp),
+    color = containerColor,
+    border = BorderStroke(1.dp, contentColor.copy(alpha = 0.3f)),
+    modifier = Modifier.testTag(testTag),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = contentColor,
+        modifier = Modifier.size(12.dp),
+      )
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = contentColor,
+        maxLines = 1,
+      )
+    }
   }
 }

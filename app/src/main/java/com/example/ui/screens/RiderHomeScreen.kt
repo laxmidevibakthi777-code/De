@@ -71,6 +71,8 @@ import com.example.ui.components.SessionProfileDialog
 import com.example.ui.components.SuggestedSharedFareCard
 import com.example.data.local.RecentRoute
 import com.example.ui.components.VehicleFilterChipsRow
+import com.example.domain.RideBadgeSet
+import com.example.domain.SmartRideBadgeCalculator
 import com.example.ui.state.LocalizedCopy
 import com.example.ui.viewmodel.DesiRideUiState
 import com.example.util.LocationHelper
@@ -156,6 +158,7 @@ fun RiderHomeScreen(
   }
 
   val matchedRides = uiState.matchedRides
+  val rideBadges = remember(matchedRides) { SmartRideBadgeCalculator.computeBadges(matchedRides) }
 
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
     val activeSheetPeekHeight =
@@ -414,6 +417,7 @@ fun RiderHomeScreen(
                   bookedSeatsCount = uiState.bookedSeatsByRideId[matched.ride.id] ?: 0,
                   pickupDistanceLabel = matched.formattedPickupDistance(language),
                   isSelected = matched.ride.id == uiState.selectedRideId,
+                  badges = rideBadges[matched.ride.id] ?: RideBadgeSet(),
                   onCardClick = { onSelectRideCard(matched.ride) },
                   onBookClick = { onBookClick(matched.ride) },
                   onCallClick = { onCallClick(matched.ride) },
@@ -449,6 +453,7 @@ fun RiderHomeScreen(
           initialCenter =
             if (uiState.mapPickTarget != null) uiState.mapPickerCenter
             else uiState.userGpsLocation,
+          isDarkTheme = uiState.isDarkTheme,
           modifier = Modifier.fillMaxSize(),
         )
 

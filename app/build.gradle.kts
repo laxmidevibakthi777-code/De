@@ -16,8 +16,17 @@ android {
     applicationId = "com.desiride"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    val ciVersionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull()?.takeIf { it > 0 } ?: 1
+    val ciVersionName = (project.findProperty("appVersionName") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "1.0.0"
+    val updateManifestUrl =
+      ((project.findProperty("updateManifestUrl") as? String)?.trim().orEmpty())
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+
+    // UPDATE RULE: Before every new PhonePe Appstore release, bump versionCode = 2 (and versionName = "1.1.0") in app/build.gradle.kts, increasing versionCode by +1 for each subsequent release.
+    versionCode = ciVersionCode
+    versionName = ciVersionName
+    buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateManifestUrl\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -44,6 +53,7 @@ android {
     release {
       isCrunchPngs = false
       isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.

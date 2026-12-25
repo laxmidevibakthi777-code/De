@@ -472,17 +472,20 @@ fun SearchBarsCard(
               iconTint = MaterialTheme.colorScheme.primary,
               onClick = onOpenPickupSearch,
               testTag = "pickup_search_bar",
+              badgeText = if (pickupLocation?.isCurrentGps == true) copy.pickupAutoGpsTag else null,
             )
 
+            val shouldHighlightDrop = pickupLocation != null && dropLocation == null
             LocationSelectorField(
               label = copy.toLabel,
               selectedPlace = dropLocation,
-              placeholder = copy.dropBarPlaceholder,
+              placeholder = if (shouldHighlightDrop) copy.destinationFocusPrompt else copy.dropBarPlaceholder,
               language = language,
               icon = Icons.Rounded.LocationOn,
               iconTint = MaterialTheme.colorScheme.secondary,
               onClick = onOpenDropSearch,
               testTag = "drop_search_bar",
+              isHighlighted = shouldHighlightDrop,
             )
           }
 
@@ -517,6 +520,7 @@ fun SearchBarsCard(
               iconTint = MaterialTheme.colorScheme.primary,
               onClick = onOpenPickupSearch,
               testTag = "pickup_search_bar",
+              badgeText = if (pickupLocation?.isCurrentGps == true) copy.pickupAutoGpsTag else null,
             )
           }
 
@@ -592,15 +596,17 @@ fun SearchBarsCard(
           }
         }
 
+        val shouldHighlightDrop = pickupLocation != null && dropLocation == null
         LocationSelectorField(
           label = copy.toLabel,
           selectedPlace = dropLocation,
-          placeholder = copy.dropBarPlaceholder,
+          placeholder = if (shouldHighlightDrop) copy.destinationFocusPrompt else copy.dropBarPlaceholder,
           language = language,
           icon = Icons.Rounded.LocationOn,
           iconTint = MaterialTheme.colorScheme.secondary,
           onClick = onOpenDropSearch,
           testTag = "drop_search_bar",
+          isHighlighted = shouldHighlightDrop,
         )
       }
 
@@ -672,15 +678,23 @@ private fun LocationSelectorField(
   iconTint: androidx.compose.ui.graphics.Color,
   onClick: () -> Unit,
   testTag: String,
+  isHighlighted: Boolean = false,
+  badgeText: String? = null,
 ) {
   Surface(
     shape = RoundedCornerShape(14.dp),
-    color = MaterialTheme.colorScheme.background,
+    color =
+      if (isHighlighted) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+      else MaterialTheme.colorScheme.background,
     border =
       BorderStroke(
-        1.2.dp,
-        if (selectedPlace != null) iconTint.copy(alpha = 0.7f)
-        else MaterialTheme.colorScheme.outline,
+        width = if (isHighlighted) 2.dp else 1.2.dp,
+        color =
+          when {
+            isHighlighted -> MaterialTheme.colorScheme.secondary
+            selectedPlace != null -> iconTint.copy(alpha = 0.7f)
+            else -> MaterialTheme.colorScheme.outline
+          },
       ),
     modifier =
       Modifier
@@ -702,18 +716,44 @@ private fun LocationSelectorField(
         modifier = Modifier.size(20.dp),
       )
       Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = label,
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color =
+              if (isHighlighted) MaterialTheme.colorScheme.secondary
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Normal,
+          )
+          if (!badgeText.isNullOrBlank()) {
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = MaterialTheme.colorScheme.primaryContainer,
+              modifier = Modifier.testTag("${testTag}_auto_badge"),
+            ) {
+              Text(
+                text = badgeText,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+              )
+            }
+          }
+        }
         Text(
           text = selectedPlace?.displayName(language) ?: placeholder,
           style = MaterialTheme.typography.bodyLarge,
-          fontWeight = if (selectedPlace != null) FontWeight.Bold else FontWeight.Normal,
+          fontWeight = if (selectedPlace != null || isHighlighted) FontWeight.Bold else FontWeight.Normal,
           color =
-            if (selectedPlace != null) MaterialTheme.colorScheme.onSurface
-            else MaterialTheme.colorScheme.onSurfaceVariant,
+            when {
+              selectedPlace != null -> MaterialTheme.colorScheme.onSurface
+              isHighlighted -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+              else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )

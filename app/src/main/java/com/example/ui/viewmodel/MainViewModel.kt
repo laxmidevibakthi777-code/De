@@ -64,6 +64,8 @@ data class DesiRideUiState(
   val mapRecenterEventId: Int = 0,
   val pickupLocation: PlaceLocation? = null,
   val dropLocation: PlaceLocation? = null,
+  val pickupAutoFilledFromGps: Boolean = false,
+  val userClearedPickup: Boolean = false,
   val intermediateStops: List<PlaceLocation> = emptyList(),
   val activeStopEditIndex: Int? = null,
   val vehicleTypeFilter: VehicleType? = null,
@@ -222,8 +224,20 @@ class MainViewModel(
             )
           }
           val resolved = geocodingGateway.reverseGeocode(point.latitude, point.longitude)
-          _uiState.update { it.copy(detectedCityDistrict = resolved.cityDistrictBadge()) }
-          if (_uiState.value.pickupLocation == null) {
+          var shouldObserveFromGps = false
+          _uiState.update { state ->
+            val shouldAutoFill = state.pickupLocation == null && !state.userClearedPickup
+            shouldObserveFromGps = shouldAutoFill || state.pickupLocation == null
+            state.copy(
+              detectedCityDistrict = resolved.cityDistrictBadge(),
+              pickupLocation =
+                if (shouldAutoFill) resolved.copy(isCurrentGps = true) else state.pickupLocation,
+              pickupAutoFilledFromGps =
+                if (shouldAutoFill) true else state.pickupAutoFilledFromGps,
+            )
+          }
+          if (shouldObserveFromGps) {
+            recomputeRouteIfReady()
             startObservingLiveRides(point.latitude, point.longitude)
           }
         }
@@ -636,7 +650,13 @@ class MainViewModel(
   private fun setPlaceForTarget(target: SearchFieldTarget, place: PlaceLocation?) {
     _uiState.update { state ->
       when (target) {
-        SearchFieldTarget.PICKUP -> state.copy(pickupLocation = place, activeStopEditIndex = null)
+        SearchFieldTarget.PICKUP ->
+          state.copy(
+            pickupLocation = place,
+            activeStopEditIndex = null,
+            pickupAutoFilledFromGps = place?.isCurrentGps == true,
+            userClearedPickup = (place == null),
+          )
         SearchFieldTarget.DROP -> state.copy(dropLocation = place, activeStopEditIndex = null)
         SearchFieldTarget.VIA_STOP -> {
           if (place == null) {
@@ -671,11 +691,74 @@ class MainViewModel(
       state.copy(
         pickupLocation = route.from,
         dropLocation = route.to,
+        pickupAutoFilledFromGps = false,
+        userClearedPickup = false,
       )
     }
     recomputeRouteIfReady()
     recordRecentRoute(route.from, route.to)
     startObservingLiveRides(route.from.latitude, route.from.longitude)
+  }
+
+  fun quickRebookFromBooking(booking: UserBookingDoc) {
+    val state = _uiState.value
+    val matchingRide = state.allRides.firstOrNull { it.id == booking.rideId }
+    val trackedRide = state.trackedRidesById[booking.rideId]
+    val matchingRecent =
+      state.recentRoutes.firstOrNull { route ->
+        (route.from.name.equals(booking.fromName, ignoreCase = true) ||
+          route.from.nameHindi.equals(booking.fromName, ignoreCase = true)) &&
+          (route.to.name.equals(booking.toName, ignoreCase = true) ||
+            route.to.nameHindi.equals(booking.toName, ignoreCase = true))
+      }
+
+    val immediateFrom =
+      matchingRide?.pickupLocation
+        ?: trackedRide?.toPickupPlace()
+        ?: matchingRecent?.from
+    val immediateTo =
+      matchingRide?.dropLocation
+        ?: trackedRide?.toDropPlace()
+        ?: matchingRecent?.to
+
+    if (immediateFrom != null && immediateTo != null) {
+      applyQuickRebookPlaces(immediateFrom, immediateTo)
+      return
+    }
+
+    val bias = state.userGpsLocation
+    viewModelScope.launch {
+      val resolvedFrom =
+        immediateFrom
+          ?: geocodingGateway
+            .searchIndiaPlaces(booking.fromName, bias.latitude, bias.longitude)
+            .firstOrNull()
+      val resolvedTo =
+        immediateTo
+          ?: geocodingGateway
+            .searchIndiaPlaces(booking.toName, bias.latitude, bias.longitude)
+            .firstOrNull()
+      applyQuickRebookPlaces(resolvedFrom, resolvedTo)
+    }
+  }
+
+  private fun applyQuickRebookPlaces(from: PlaceLocation?, to: PlaceLocation?) {
+    _uiState.update { state ->
+      state.copy(
+        activeTab = MainTab.RIDER,
+        pickupLocation = from ?: state.pickupLocation,
+        dropLocation = to ?: state.dropLocation,
+        pickupAutoFilledFromGps = false,
+        userClearedPickup = false,
+        activeStopEditIndex = null,
+      )
+    }
+    recomputeRouteIfReady()
+    if (from != null && to != null && !from.name.equals(to.name, ignoreCase = true)) {
+      recordRecentRoute(from, to)
+    }
+    val observeCenter = from?.let { GeoPointData(it.latitude, it.longitude) } ?: _uiState.value.userGpsLocation
+    startObservingLiveRides(observeCenter.latitude, observeCenter.longitude)
   }
 
   private fun recordRecentRoute(from: PlaceLocation, to: PlaceLocation) {
@@ -722,6 +805,8 @@ class MainViewModel(
       it.copy(
         pickupLocation = null,
         dropLocation = null,
+        pickupAutoFilledFromGps = false,
+        userClearedPickup = true,
         intermediateStops = emptyList(),
         activeStopEditIndex = null,
         vehicleTypeFilter = null,

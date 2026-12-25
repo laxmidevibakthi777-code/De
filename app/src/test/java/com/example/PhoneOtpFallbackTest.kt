@@ -109,6 +109,7 @@ class PhoneOtpFallbackTest {
         enCopy.phoneFallbackBannerTitle,
         enCopy.phoneFallbackTitle,
         enCopy.phoneFallbackSubtitle,
+        enCopy.phoneFallbackInputLabel,
         enCopy.phoneFallbackHintButton,
         enCopy.phoneFallbackSendOtpButton,
         enCopy.phoneFallbackOtpTitle,
@@ -125,6 +126,7 @@ class PhoneOtpFallbackTest {
         hiCopy.phoneFallbackBannerTitle,
         hiCopy.phoneFallbackTitle,
         hiCopy.phoneFallbackSubtitle,
+        hiCopy.phoneFallbackInputLabel,
         hiCopy.phoneFallbackHintButton,
         hiCopy.phoneFallbackSendOtpButton,
         hiCopy.phoneFallbackOtpTitle,
@@ -138,5 +140,9 @@ class PhoneOtpFallbackTest {
     assertTrue(enValues.all { it.isNotBlank() })
     assertTrue(hiValues.all { it.isNotBlank() })
     assertFalse(enCopy.phoneFallbackTitle == hiCopy.phoneFallbackTitle)
+    assertFalse(enCopy.phoneFallbackNotEnabledError.contains("Firebase Console", ignoreCase = true))
+    assertFalse(hiCopy.phoneFallbackNotEnabledError.contains("Firebase Console", ignoreCase = true))
+    assertFalse(enCopy.phoneFallbackSha1Error.contains("SHA-1", ignoreCase = true))
+    assertFalse(hiCopy.phoneFallbackSha1Error.contains("SHA-1", ignoreCase = true))
   }
 }

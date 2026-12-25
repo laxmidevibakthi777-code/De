@@ -466,6 +466,7 @@ interface LocalizedCopy {
   val phoneFallbackBannerTitle: String
   val phoneFallbackTitle: String
   val phoneFallbackSubtitle: String
+  val phoneFallbackInputLabel: String
   val phoneFallbackHintButton: String
   val phoneFallbackSendOtpButton: String
   val phoneFallbackSendingOtpLabel: String
@@ -485,6 +486,32 @@ interface LocalizedCopy {
   val phoneFallbackSha1Error: String
   val phoneFallbackCodeSentToast: String
   val phoneFallbackVerifiedToast: String
+  // In-app update alert
+  val updateAvailableTitle: String
+  val updateAvailableSubtitlePrefix: String
+  val updateDownloadButton: String
+  val updateOnPhonePeButton: String
+  val updateForceNotice: String
+  val updateLaterButton: String
+  // Rider smart enhancements
+  val badgeCheapest: String
+  val badgeFastest: String
+  val badgeClosest: String
+  val pickupAutoGpsTag: String
+  val destinationFocusPrompt: String
+  val pickupNotePresetsLabel: String
+  val driverArrivingNowTitle: String
+  val quickRebookButton: String
+  val shareTripButton: String
+
+  fun liveEtaBannerText(etaMinutes: Int, distanceLabel: String): String =
+    if (language == AppLanguage.HINDI) {
+      if (etaMinutes == 0) "ड्राइवर आपके पास पहुंच चुके हैं ($distanceLabel)"
+      else "लगभग $etaMinutes मिनट में पहुंच रहे हैं ($distanceLabel)"
+    } else {
+      if (etaMinutes == 0) "Driver has arrived nearby ($distanceLabel)"
+      else "Arriving in ~$etaMinutes min ($distanceLabel)"
+    }
 
   fun stopoverFeeSummary(stopCount: Int, totalStopFee: Int, feePerStop: Int): String =
     if (language == AppLanguage.HINDI) {
@@ -919,6 +946,7 @@ private object HindiCopy : LocalizedCopy {
     "Google लॉगिन पूरा नहीं हुआ — अब आप मोबाइल नंबर OTP से जारी रख सकते हैं।"
   override val phoneFallbackTitle = "मोबाइल नंबर सत्यापन"
   override val phoneFallbackSubtitle = "अपना 10 अंकों का भारतीय मोबाइल नंबर दर्ज करें। हम SMS द्वारा 6 अंकों का OTP भेजेंगे।"
+  override val phoneFallbackInputLabel = "मोबाइल नंबर"
   override val phoneFallbackHintButton = "सिम से नंबर चुनें"
   override val phoneFallbackSendOtpButton = "OTP भेजें"
   override val phoneFallbackSendingOtpLabel = "OTP भेजा जा रहा है..."
@@ -934,13 +962,28 @@ private object HindiCopy : LocalizedCopy {
   override val phoneFallbackInvalidPhoneError = "कृपया सही 10 अंकों का भारतीय मोबाइल नंबर (6–9 से शुरू) दर्ज करें।"
   override val phoneFallbackInvalidOtpError = "कृपया पूरा 6 अंकों का OTP दर्ज करें।"
   override val phoneFallbackNotEnabledError =
-    "Firebase में Phone Auth अभी चालू नहीं है। Firebase Console → Authentication → Sign-in method → Phone को Enable करें।"
+    "SMS OTP सेवा अभी उपलब्ध नहीं है। कृपया Google लॉगिन से जारी रखें।"
   override val phoneFallbackQuotaExceededError =
     "बहुत अधिक OTP अनुरोध हो चुके हैं। कृपया कुछ समय बाद फिर प्रयास करें।"
   override val phoneFallbackSha1Error =
-    "इस APK का SHA-1 / SHA-256 फ़िंगरप्रिंट Firebase में रजिस्टर नहीं है। नीचे से SHA-1 कॉपी करके जोड़ें।"
+    "अभी OTP सत्यापन पूरा नहीं हो सका। कृपया कुछ देर बाद फिर प्रयास करें या Google लॉगिन चुनें।"
   override val phoneFallbackCodeSentToast = "OTP सफलतापूर्वक भेज दिया गया!"
   override val phoneFallbackVerifiedToast = "मोबाइल नंबर सत्यापित हो गया!"
+  override val updateAvailableTitle = "नया अपडेट उपलब्ध है!"
+  override val updateAvailableSubtitlePrefix = "नया वर्जन तैयार है:"
+  override val updateDownloadButton = "अपडेट डाउनलोड करें"
+  override val updateOnPhonePeButton = "PhonePe Appstore पर अपडेट करें"
+  override val updateForceNotice = "आगे जारी रखने के लिए यह अपडेट ज़रूरी है।"
+  override val updateLaterButton = "बाद में"
+  override val badgeCheapest = "सबसे सस्ता"
+  override val badgeFastest = "सबसे तेज़"
+  override val badgeClosest = "सबसे नज़दीक"
+  override val pickupAutoGpsTag = "वर्तमान GPS"
+  override val destinationFocusPrompt = "कहाँ जाना है? टैप करें"
+  override val pickupNotePresetsLabel = "तुरंत नोट चुनें:"
+  override val driverArrivingNowTitle = "ड्राइवर पास पहुंच गए हैं!"
+  override val quickRebookButton = "फिर से बुक करें"
+  override val shareTripButton = "यात्रा शेयर करें"
 }
 
 private object EnglishCopy : LocalizedCopy {
@@ -1347,6 +1390,7 @@ private object EnglishCopy : LocalizedCopy {
     "Google Sign-In did not complete — continue with mobile number OTP verification."
   override val phoneFallbackTitle = "Phone Number Verification"
   override val phoneFallbackSubtitle = "Enter your 10-digit Indian mobile number. We will send a 6-digit OTP via SMS."
+  override val phoneFallbackInputLabel = "Mobile Number"
   override val phoneFallbackHintButton = "Pick SIM Number"
   override val phoneFallbackSendOtpButton = "Send OTP"
   override val phoneFallbackSendingOtpLabel = "Sending OTP..."
@@ -1362,13 +1406,28 @@ private object EnglishCopy : LocalizedCopy {
   override val phoneFallbackInvalidPhoneError = "Please enter a valid 10-digit Indian mobile number starting with 6–9."
   override val phoneFallbackInvalidOtpError = "Please enter the full 6-digit OTP code."
   override val phoneFallbackNotEnabledError =
-    "Phone Auth is not enabled in Firebase yet. Enable it in Firebase Console → Authentication → Sign-in method → Phone."
+    "SMS OTP service is temporarily unavailable. Please continue with Google Sign-In."
   override val phoneFallbackQuotaExceededError =
     "Too many OTP requests right now. Please wait a bit and try again."
   override val phoneFallbackSha1Error =
-    "This APK's SHA-1 / SHA-256 fingerprint is not registered in Firebase Console. Copy the SHA-1 below and add it."
+    "Could not complete OTP verification right now. Please try again shortly or use Google Sign-In."
   override val phoneFallbackCodeSentToast = "OTP sent successfully!"
   override val phoneFallbackVerifiedToast = "Phone number verified!"
+  override val updateAvailableTitle = "New Update Available!"
+  override val updateAvailableSubtitlePrefix = "A newer version is ready:"
+  override val updateDownloadButton = "Download Update"
+  override val updateOnPhonePeButton = "Update on PhonePe Appstore"
+  override val updateForceNotice = "This update is required to continue using the app."
+  override val updateLaterButton = "Later"
+  override val badgeCheapest = "Cheapest"
+  override val badgeFastest = "Fastest"
+  override val badgeClosest = "Closest"
+  override val pickupAutoGpsTag = "Current GPS"
+  override val destinationFocusPrompt = "Where to? Tap to choose"
+  override val pickupNotePresetsLabel = "Quick presets:"
+  override val driverArrivingNowTitle = "Driver is arriving nearby!"
+  override val quickRebookButton = "Book Again"
+  override val shareTripButton = "Share Trip"
 }
 
 fun localizedCopy(language: AppLanguage): LocalizedCopy =

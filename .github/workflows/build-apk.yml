@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -114,10 +114,29 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Compute CI version & update manifest URL
+        id: app_version
+        run: |
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 1))
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          MANIFEST_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/version.json"
+          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "manifest_url=${MANIFEST_URL}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Build Version"
+            echo "- Version: \`${VERSION_NAME}\` (code \`${VERSION_CODE}\`)"
+            echo "- Update feed: \`${MANIFEST_URL}\`"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build Debug APK
         run: |
           set -o pipefail
           if ! ./gradlew :app:assembleDebug \
+            -PappVersionCode="${{ steps.app_version.outputs.code }}" \
+            -PappVersionName="${{ steps.app_version.outputs.name }}" \
+            -PupdateManifestUrl="${{ steps.app_version.outputs.manifest_url }}" \
             --no-daemon \
             --no-configuration-cache \
             --console=plain \
@@ -187,6 +206,9 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           ./gradlew :app:assembleRelease \
+            -PappVersionCode="${{ steps.app_version.outputs.code }}" \
+            -PappVersionName="${{ steps.app_version.outputs.name }}" \
+            -PupdateManifestUrl="${{ steps.app_version.outputs.manifest_url }}" \
             --no-daemon \
             --no-configuration-cache \
             --console=plain \
@@ -204,3 +226,47 @@ jobs:
           name: desiride-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      - name: Publish latest APK & update manifest to GitHub Releases
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_CODE: ${{ steps.app_version.outputs.code }}
+          VERSION_NAME: ${{ steps.app_version.outputs.name }}
+          RELEASE_ENABLED: ${{ steps.release_secrets.outputs.enabled }}
+        run: |
+          if [ "$RELEASE_ENABLED" = "true" ]; then
+            SRC_APK="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
+            export APK_CHANNEL="release"
+          else
+            SRC_APK="$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)"
+            export APK_CHANNEL="debug"
+          fi
+          cp "$SRC_APK" desiride-latest.apk
+          export COMMIT_MSG="$(git log -1 --pretty=%s | tr '\n\r' '  ')"
+          export APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/desiride-latest.apk"
+          python3 -c '
+          import json, os
+          data = {
+              "versionCode": int(os.environ["VERSION_CODE"]),
+              "versionName": os.environ["VERSION_NAME"],
+              "apkUrl": os.environ["APK_URL"],
+              "channel": os.environ["APK_CHANNEL"],
+              "notes": os.environ["COMMIT_MSG"][:240],
+          }
+          with open("version.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+          '
+          TAG="v${VERSION_NAME}"
+          gh release create "$TAG" desiride-latest.apk version.json \
+            --title "Desiride ${VERSION_NAME}" \
+            --notes "Automatic ${APK_CHANNEL} build from commit: ${COMMIT_MSG}" \
+            --latest || \
+          gh release upload "$TAG" desiride-latest.apk version.json --clobber
+          rm -f desiride-latest.apk version.json
+          {
+            echo "### Auto-Update Release Published"
+            echo "- Release tag: \`${TAG}\` (${APK_CHANNEL})"
+            echo "- Download URL: ${APK_URL}"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"

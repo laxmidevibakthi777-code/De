@@ -2,10 +2,18 @@ package com.example.ui.components
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.SystemClock
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -74,6 +82,7 @@ fun OsmdroidMapView(
   trackedDriverTitle: String? = null,
   trackedDriverSnippet: String? = null,
   intermediateStops: List<PlaceLocation> = emptyList(),
+  isDarkTheme: Boolean = false,
 ) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -97,6 +106,19 @@ fun OsmdroidMapView(
 
   var suppressCenterUntilMs by remember { mutableLongStateOf(0L) }
   var lastEmittedCenter by remember { mutableStateOf<GeoPoint?>(null) }
+
+  val pulseTransition = rememberInfiniteTransition(label = "gps_pulse")
+  val pulseFactor by
+    pulseTransition.animateFloat(
+      initialValue = 0f,
+      targetValue = 1f,
+      animationSpec =
+        infiniteRepeatable(
+          animation = tween(durationMillis = 1600, easing = LinearEasing),
+          repeatMode = RepeatMode.Restart,
+        ),
+      label = "pulse_factor",
+    )
 
   val mapView = remember(context) {
     configureOsmdroid(context)
@@ -220,33 +242,58 @@ fun OsmdroidMapView(
   AndroidView(
     factory = { mapView },
     update = { map ->
+      map.overlayManager.tilesOverlay.setColorFilter(
+        if (isDarkTheme) createDarkMapColorFilter() else null
+      )
       map.overlays.clear()
 
-      // 1. Road Polyline (green crisp route)
+      // 1. Road Polyline (dual-layer crisp casing + vibrant route stroke)
       if (routeEstimate != null && routeEstimate.polylinePoints.size >= 2) {
-        val polyline =
+        val routeGeoPoints =
+          routeEstimate.polylinePoints.map { GeoPoint(it.latitude, it.longitude) }
+        val casingLine =
           Polyline(map).apply {
-            setPoints(
-              routeEstimate.polylinePoints.map { GeoPoint(it.latitude, it.longitude) }
-            )
-            outlinePaint.color = "#1B5E20".toColorInt()
+            setPoints(routeGeoPoints)
+            outlinePaint.color =
+              if (isDarkTheme) "#0D1B12".toColorInt() else "#FFFFFF".toColorInt()
+            outlinePaint.strokeWidth = 18f
+            outlinePaint.strokeCap = Paint.Cap.ROUND
+            outlinePaint.strokeJoin = Paint.Join.ROUND
+          }
+        val innerLine =
+          Polyline(map).apply {
+            setPoints(routeGeoPoints)
+            outlinePaint.color =
+              if (isDarkTheme) "#4CAF50".toColorInt() else "#1B5E20".toColorInt()
+            outlinePaint.strokeWidth = 11f
+            outlinePaint.strokeCap = Paint.Cap.ROUND
+            outlinePaint.strokeJoin = Paint.Join.ROUND
+          }
+        map.overlays.add(casingLine)
+        map.overlays.add(innerLine)
+      }
+
+      // 1b. Selected live ride's saved route polyline (dual-layer amber/orange highlight)
+      if (selectedRidePolyline.size >= 2) {
+        val selectedPoints = selectedRidePolyline.map { GeoPoint(it.latitude, it.longitude) }
+        val selectedCasing =
+          Polyline(map).apply {
+            setPoints(selectedPoints)
+            outlinePaint.color =
+              if (isDarkTheme) "#261200".toColorInt() else "#FFFFFF".toColorInt()
+            outlinePaint.strokeWidth = 20f
+            outlinePaint.strokeCap = Paint.Cap.ROUND
+            outlinePaint.strokeJoin = Paint.Join.ROUND
+          }
+        val selectedLine =
+          Polyline(map).apply {
+            setPoints(selectedPoints)
+            outlinePaint.color = "#FF8F00".toColorInt()
             outlinePaint.strokeWidth = 12f
             outlinePaint.strokeCap = Paint.Cap.ROUND
             outlinePaint.strokeJoin = Paint.Join.ROUND
           }
-        map.overlays.add(polyline)
-      }
-
-      // 1b. Selected live ride's saved route polyline (amber/orange highlight)
-      if (selectedRidePolyline.size >= 2) {
-        val selectedLine =
-          Polyline(map).apply {
-            setPoints(selectedRidePolyline.map { GeoPoint(it.latitude, it.longitude) })
-            outlinePaint.color = "#E65100".toColorInt()
-            outlinePaint.strokeWidth = 14f
-            outlinePaint.strokeCap = Paint.Cap.ROUND
-            outlinePaint.strokeJoin = Paint.Join.ROUND
-          }
+        map.overlays.add(selectedCasing)
         map.overlays.add(selectedLine)
       }
 
@@ -279,7 +326,7 @@ fun OsmdroidMapView(
         map.overlays.add(rideMarker)
       }
 
-      // 3. Rider/Driver live GPS accuracy halo + dot (only shown when backed by a real GPS fix)
+      // 3. Rider/Driver live GPS accuracy halo + animated pulsing beacon
       if (hasRealGpsFix) {
         val gpsGeo = GeoPoint(userGpsLocation.latitude, userGpsLocation.longitude)
         val radiusMeters = (userGpsAccuracyMeters ?: 0f)
@@ -288,17 +335,31 @@ fun OsmdroidMapView(
           val accuracyCircle =
             Polygon(map).apply {
               points = Polygon.pointsAsCircle(gpsGeo, clampedMeters)
-              fillPaint.color = "#291565C0".toColorInt()
-              outlinePaint.color = "#661565C0".toColorInt()
-              outlinePaint.strokeWidth = 2.5f
+              fillPaint.color =
+                if (isDarkTheme) "#3342A5F5".toColorInt() else "#241565C0".toColorInt()
+              outlinePaint.color =
+                if (isDarkTheme) "#8842A5F5".toColorInt() else "#661565C0".toColorInt()
+              outlinePaint.strokeWidth = 2f
             }
           map.overlays.add(accuracyCircle)
         }
 
+        val pulseAlpha = ((1f - pulseFactor) * 140).toInt().coerceIn(12, 160)
+        val pulseRadiusMeters = 28.0 + (pulseFactor * 160.0)
+        val pulseRing =
+          Polygon(map).apply {
+            points = Polygon.pointsAsCircle(gpsGeo, pulseRadiusMeters)
+            val rgb = if (isDarkTheme) 0x42A5F5 else 0x1565C0
+            fillPaint.color = (pulseAlpha / 2 shl 24) or rgb
+            outlinePaint.color = (pulseAlpha shl 24) or rgb
+            outlinePaint.strokeWidth = 2.5f
+          }
+        map.overlays.add(pulseRing)
+
         val gpsDrawable =
           createPinDrawable(
             context = context,
-            fillColor = "#1565C0".toColorInt(),
+            fillColor = if (isDarkTheme) "#42A5F5".toColorInt() else "#1565C0".toColorInt(),
             strokeColor = android.graphics.Color.WHITE,
             radiusDp = 9f,
           )
@@ -367,14 +428,17 @@ fun OsmdroidMapView(
         )
       }
 
-      // 6. Live tracked driver marker (pulsing halo + highlighted vehicle badge)
+      // 6. Live tracked driver marker (animated pulsing halo + highlighted vehicle badge)
       if (trackedDriverLocation != null) {
         val driverGeo = GeoPoint(trackedDriverLocation.latitude, trackedDriverLocation.longitude)
+        val driverPulseAlpha = ((1f - pulseFactor) * 180).toInt().coerceIn(20, 180)
+        val driverPulseMeters = 60.0 + (pulseFactor * 220.0)
         val liveHalo =
           Polygon(map).apply {
-            points = Polygon.pointsAsCircle(driverGeo, 140.0)
-            fillPaint.color = "#2EE65100".toColorInt()
-            outlinePaint.color = "#88E65100".toColorInt()
+            points = Polygon.pointsAsCircle(driverGeo, driverPulseMeters)
+            val rgb = 0xFF8F00
+            fillPaint.color = (driverPulseAlpha / 3 shl 24) or rgb
+            outlinePaint.color = (driverPulseAlpha shl 24) or rgb
             outlinePaint.strokeWidth = 3f
           }
         map.overlays.add(liveHalo)
@@ -402,6 +466,24 @@ fun OsmdroidMapView(
     },
     modifier = modifier.fillMaxSize().testTag("osmdroid_map_view"),
   )
+}
+
+/**
+ * High-contrast desaturated slate night filter for OSM tiles — zero API keys or extra tile servers.
+ */
+private fun createDarkMapColorFilter(): ColorMatrixColorFilter {
+  val inverse =
+    ColorMatrix(
+      floatArrayOf(
+        -0.92f, 0f, 0f, 0f, 235f,
+        0f, -0.92f, 0f, 0f, 238f,
+        0f, 0f, -0.88f, 0f, 245f,
+        0f, 0f, 0f, 1f, 0f,
+      )
+    )
+  val desaturate = ColorMatrix().apply { setSaturation(0.35f) }
+  inverse.postConcat(desaturate)
+  return ColorMatrixColorFilter(inverse)
 }
 
 private fun configureOsmdroid(context: Context) {

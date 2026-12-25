@@ -19,6 +19,7 @@ build/
 local.properties
 .env
 *.jks
+keystore.properties
 *.apk
 *.aab
 debug.keystore
