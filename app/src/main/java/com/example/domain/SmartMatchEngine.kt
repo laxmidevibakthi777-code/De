@@ -298,4 +298,71 @@ object SmartMatchEngine {
     if (startStop == null || endStop == null || startStop.name == endStop.name) return null
     return "${startStop.displayName(language)} → ${endStop.displayName(language)}"
   }
+
+  data class ReassignCandidateSelection(
+    val nextCandidate: SmartMatchedRide?,
+    val isFallbackMatch: Boolean,
+    val remainingCandidatesCount: Int,
+  )
+
+  fun selectNextBestReassignCandidate(
+    allActiveRides: List<RidePost>,
+    excludedRideIds: Set<String>,
+    riderPickup: PlaceLocation?,
+    riderDrop: PlaceLocation?,
+    riderReferencePoint: GeoPointData,
+    seatsRequested: Int,
+    vehicleTypeFilter: VehicleType? = null,
+    currentUserId: String = "",
+    language: AppLanguage = AppLanguage.ENGLISH,
+    nowMs: Long = System.currentTimeMillis(),
+  ): ReassignCandidateSelection {
+    val cleanUserId = currentUserId.trim()
+    val safeSeats = seatsRequested.coerceAtLeast(1)
+    val eligiblePool =
+      allActiveRides.filter { ride ->
+        ride.id.isNotBlank() &&
+          ride.id !in excludedRideIds &&
+          ride.availableSeats >= safeSeats &&
+          (cleanUserId.isEmpty() || ride.driverUserId != cleanUserId)
+      }
+    if (eligiblePool.isEmpty()) {
+      return ReassignCandidateSelection(
+        nextCandidate = null,
+        isFallbackMatch = false,
+        remainingCandidatesCount = 0,
+      )
+    }
+
+    val searchResult =
+      RideMatcherAlgorithm.matchAndRankRidesWithFallback(
+        rides = eligiblePool,
+        pickupFilter = riderPickup,
+        dropFilter = riderDrop,
+        userReferencePoint = riderReferencePoint,
+        vehicleTypeFilter = vehicleTypeFilter,
+      )
+    if (searchResult.matches.isEmpty()) {
+      return ReassignCandidateSelection(
+        nextCandidate = null,
+        isFallbackMatch = false,
+        remainingCandidatesCount = 0,
+      )
+    }
+
+    val ranked =
+      rankRides(
+        matchedRides = searchResult.matches,
+        riderPickup = riderPickup,
+        riderDrop = riderDrop,
+        riderReferencePoint = riderReferencePoint,
+        language = language,
+        nowMs = nowMs,
+      )
+    return ReassignCandidateSelection(
+      nextCandidate = ranked.firstOrNull(),
+      isFallbackMatch = searchResult.isNearestFallback,
+      remainingCandidatesCount = ranked.size,
+    )
+  }
 }

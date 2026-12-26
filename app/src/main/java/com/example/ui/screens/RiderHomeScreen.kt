@@ -26,8 +26,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.Train
+import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.BottomSheetScaffold
@@ -128,6 +133,7 @@ fun RiderHomeScreen(
   onToggleSavePlace: (PlaceLocation) -> Unit = {},
   onRemoveSavedPlace: (String) -> Unit = {},
   onApplyRecentRoute: (RecentRoute) -> Unit = {},
+  onApplyQuickDestination: (PlaceLocation) -> Unit = {},
   onAddStopClick: () -> Unit = {},
   onEditStopClick: (Int) -> Unit = {},
   onRemoveStopClick: (Int) -> Unit = {},
@@ -230,6 +236,66 @@ fun RiderHomeScreen(
               )
             }
 
+            if (uiState.dropLocation == null && uiState.savedPlaces.isNotEmpty()) {
+              item(key = "quick_places_strip") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Text(
+                    text = copy.quickPlacesTitle,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 2.dp),
+                  )
+                  LazyRow(
+                    modifier = Modifier.fillMaxWidth().testTag("quick_places_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 2.dp),
+                  ) {
+                    items(items = uiState.savedPlaces, key = { it.id }) { place ->
+                      val icon =
+                        when {
+                          place.id.contains("home", ignoreCase = true) -> Icons.Rounded.Home
+                          place.id.contains("station", ignoreCase = true) -> Icons.Rounded.Train
+                          place.id.contains("market", ignoreCase = true) -> Icons.Rounded.Storefront
+                          place.id.contains("work", ignoreCase = true) -> Icons.Rounded.Work
+                          else -> Icons.Rounded.Place
+                        }
+                      Surface(
+                        onClick = { onApplyQuickDestination(place) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier =
+                          Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("quick_place_chip_${place.id}"),
+                      ) {
+                        Row(
+                          modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                          verticalAlignment = Alignment.CenterVertically,
+                          horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                          Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                          )
+                          Text(
+                            text = place.displayName(language),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                          )
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
             if (uiState.recentRoutes.isNotEmpty()) {
               item(key = "recent_routes_strip") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -248,7 +314,7 @@ fun RiderHomeScreen(
                     items(items = uiState.recentRoutes, key = { it.routeKey }) { route ->
                       Surface(
                         onClick = { onApplyRecentRoute(route) },
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier =

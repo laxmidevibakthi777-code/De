@@ -275,11 +275,15 @@ data class RideBookingDoc(
   val totalFare: Int = 0,
   val boardingPin: String = "",
   val boardingPinHash: String = "",
+  val acceptDeadlineMs: Long = 0L,
+  val reassignAttempt: Int = 0,
   val status: String = BookingStatus.CONFIRMED.value,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
   fun resolvedStatus(): BookingStatus = BookingStatus.fromValue(status)
+
+  fun effectiveAcceptDeadlineMs(): Long = acceptDeadlineMs.takeIf { it > 0L } ?: 0L
 
   fun hasPickupPin(): Boolean {
     val lat = pickupLat ?: return false
@@ -357,11 +361,16 @@ data class UserBookingDoc(
   val seatsBooked: Int = 1,
   val totalFare: Int = 0,
   val boardingPin: String = "",
+  val acceptDeadlineMs: Long = 0L,
+  val reassignAttempt: Int = 0,
+  val reassignedFromDriverName: String = "",
   val status: String = BookingStatus.CONFIRMED.value,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
   fun resolvedStatus(): BookingStatus = BookingStatus.fromValue(status)
+
+  fun effectiveAcceptDeadlineMs(): Long = acceptDeadlineMs.takeIf { it > 0L } ?: 0L
 
   fun resolvedVehicleType(): VehicleType =
     VehicleType.entries.firstOrNull { it.name == vehicleType } ?: VehicleType.E_RICKSHAW
@@ -504,7 +513,26 @@ data class PostRideDraft(
 object DriverRideUtils {
   const val GEOHASH_PRECISION = 9
   const val MAX_POLYLINE_POINTS = 100
+  const val DRIVER_ACCEPT_TIMEOUT_MS = 45_000L
+  const val MAX_AUTO_REASSIGN_ATTEMPTS = 3
   val QUICK_FARE_OPTIONS: List<Int> = listOf(10, 20, 30, 50, 100)
+
+  fun remainingAcceptSeconds(deadlineMs: Long, nowMs: Long = System.currentTimeMillis()): Int {
+    if (deadlineMs <= 0L) return -1
+    val remainingMs = (deadlineMs - nowMs).coerceAtLeast(0L)
+    if (remainingMs == 0L) return 0
+    return ceil(remainingMs / 1000.0).toInt().coerceAtLeast(1)
+  }
+
+  fun acceptProgressFraction(
+    deadlineMs: Long,
+    nowMs: Long = System.currentTimeMillis(),
+    totalDurationMs: Long = DRIVER_ACCEPT_TIMEOUT_MS,
+  ): Float {
+    if (deadlineMs <= 0L || totalDurationMs <= 0L) return 0f
+    val remainingMs = (deadlineMs - nowMs).coerceIn(0L, totalDurationMs)
+    return (remainingMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+  }
 
   fun computeGeohash9(latitude: Double, longitude: Double): String {
     val safeLat = latitude.coerceIn(-90.0, 90.0)

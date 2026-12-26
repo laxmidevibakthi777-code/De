@@ -28,7 +28,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.TripOrigin
-import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -144,15 +144,29 @@ fun RideCard(
             }
           }
 
-          Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(
-              text = ride.displayDriverName(language),
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+              Text(
+                text = ride.displayDriverName(language),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+              )
+              if (ride.isVerified) {
+                Icon(
+                  imageVector = Icons.Rounded.Verified,
+                  contentDescription = stringResource(R.string.cd_verified_driver),
+                  tint = VerifiedBadgeFg,
+                  modifier = Modifier.size(17.dp),
+                )
+              }
+            }
             val villageText = ride.displayDriverVillage(language).trim()
             if (villageText.isNotBlank()) {
               Text(
@@ -167,34 +181,6 @@ fun RideCard(
               horizontalArrangement = Arrangement.spacedBy(6.dp),
               verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-              if (ride.isVerified) {
-                Surface(
-                  shape = RoundedCornerShape(12.dp),
-                  color = VerifiedBadgeBg,
-                  border = BorderStroke(1.dp, VerifiedBadgeFg.copy(alpha = 0.35f)),
-                ) {
-                  Row(
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Rounded.VerifiedUser,
-                      contentDescription = stringResource(R.string.cd_verified_driver),
-                      tint = VerifiedBadgeFg,
-                      modifier = Modifier.size(13.dp),
-                    )
-                    Text(
-                      text = copy.verifiedDriverBadge,
-                      style = MaterialTheme.typography.labelSmall,
-                      fontWeight = FontWeight.Bold,
-                      color = VerifiedBadgeFg,
-                      maxLines = 1,
-                    )
-                  }
-                }
-              }
-
               if (isOwnRide) {
                 Surface(
                   shape = RoundedCornerShape(12.dp),
@@ -253,32 +239,31 @@ fun RideCard(
                 }
               }
 
-              if (badges.isCheapest) {
-                SmartRideBadgePill(
-                  label = copy.badgeCheapest,
-                  icon = Icons.Rounded.Savings,
-                  containerColor = VerifiedBadgeBg,
-                  contentColor = VerifiedBadgeFg,
-                  testTag = "badge_cheapest_${ride.id}",
-                )
-              }
-              if (badges.isFastest) {
-                SmartRideBadgePill(
-                  label = copy.badgeFastest,
-                  icon = Icons.Rounded.Bolt,
-                  containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                  testTag = "badge_fastest_${ride.id}",
-                )
-              }
-              if (badges.isClosest) {
-                SmartRideBadgePill(
-                  label = copy.badgeClosest,
-                  icon = Icons.Rounded.NearMe,
-                  containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                  contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                  testTag = "badge_closest_${ride.id}",
-                )
+              when {
+                badges.isCheapest ->
+                  SmartRideBadgePill(
+                    label = copy.badgeCheapest,
+                    icon = Icons.Rounded.Savings,
+                    containerColor = VerifiedBadgeBg,
+                    contentColor = VerifiedBadgeFg,
+                    testTag = "badge_cheapest_${ride.id}",
+                  )
+                badges.isFastest ->
+                  SmartRideBadgePill(
+                    label = copy.badgeFastest,
+                    icon = Icons.Rounded.Bolt,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    testTag = "badge_fastest_${ride.id}",
+                  )
+                badges.isClosest ->
+                  SmartRideBadgePill(
+                    label = copy.badgeClosest,
+                    icon = Icons.Rounded.NearMe,
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    testTag = "badge_closest_${ride.id}",
+                  )
               }
               if (!routeMatchBadge.isNullOrBlank()) {
                 SmartRideBadgePill(

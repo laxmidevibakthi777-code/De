@@ -219,6 +219,20 @@ fun PostRideScreen(
           IndianNumberPlateBadge(vehicleNumber = vehicleNumber, vehicleType = vehicleType)
         }
 
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+          modifier = Modifier.fillMaxWidth().testTag("post_ride_steps_hint"),
+        ) {
+          Text(
+            text = copy.driverStepPostHint,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+          )
+        }
+
         if (uiState.activeRide != null) {
           Surface(
             shape = RoundedCornerShape(14.dp),
@@ -313,18 +327,32 @@ fun PostRideScreen(
                 }
               }
             }
-            OutlinedButton(
+            Surface(
               onClick = onAddStopClick,
               shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
               modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("post_ride_add_stop_button"),
             ) {
-              Icon(
-                imageVector = Icons.Rounded.Add,
-                contentDescription = stringResource(R.string.cd_add_stop),
-                modifier = Modifier.size(18.dp),
-              )
-              Spacer(modifier = Modifier.width(6.dp))
-              Text(copy.addStopButton, fontWeight = FontWeight.Bold)
+              Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Add,
+                  contentDescription = stringResource(R.string.cd_add_stop),
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  text = copy.addStopButton,
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+              }
             }
             LocationSelectorRow(
               isPickup = false,

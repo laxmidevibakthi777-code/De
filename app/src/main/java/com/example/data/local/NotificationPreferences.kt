@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.AppLanguage
 import com.example.data.model.PlaceLocation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -35,6 +36,7 @@ data class NotificationPrefs(
   val emergencyContacts: List<String> = listOf("112"),
   val savedPlaces: List<PlaceLocation>? = null,
   val recentRoutes: List<RecentRoute> = emptyList(),
+  val selectedLanguage: AppLanguage = AppLanguage.HINDI,
 )
 
 interface NotificationPreferencesStore {
@@ -55,6 +57,8 @@ interface NotificationPreferencesStore {
   suspend fun setSavedPlaces(places: List<PlaceLocation>) {}
 
   suspend fun setRecentRoutes(routes: List<RecentRoute>) {}
+
+  suspend fun setSelectedLanguage(language: AppLanguage) {}
 }
 
 class DataStoreNotificationPreferencesStore(context: Context) : NotificationPreferencesStore {
@@ -67,6 +71,10 @@ class DataStoreNotificationPreferencesStore(context: Context) : NotificationPref
       )
       val savedPlaces = prefs[KEY_SAVED_PLACES_JSON]?.let(::decodeSavedPlacesJson)
       val recentRoutes = prefs[KEY_RECENT_ROUTES_JSON]?.let(::decodeRecentRoutesJson).orEmpty()
+      val savedLanguage =
+        prefs[KEY_SELECTED_LANGUAGE]?.let { storedName ->
+          AppLanguage.entries.firstOrNull { it.name == storedName }
+        } ?: AppLanguage.HINDI
       NotificationPrefs(
         alertsEnabled = prefs[KEY_ALERTS_ENABLED] ?: true,
         soundEnabled = prefs[KEY_SOUND_ENABLED] ?: true,
@@ -76,6 +84,7 @@ class DataStoreNotificationPreferencesStore(context: Context) : NotificationPref
         emergencyContacts = savedContacts?.takeIf { it.isNotEmpty() } ?: listOf("112"),
         savedPlaces = savedPlaces,
         recentRoutes = recentRoutes,
+        selectedLanguage = savedLanguage,
       )
     }
 
@@ -113,6 +122,10 @@ class DataStoreNotificationPreferencesStore(context: Context) : NotificationPref
     dataStore.edit { it[KEY_RECENT_ROUTES_JSON] = encoded }
   }
 
+  override suspend fun setSelectedLanguage(language: AppLanguage) {
+    dataStore.edit { it[KEY_SELECTED_LANGUAGE] = language.name }
+  }
+
   companion object {
     val KEY_ALERTS_ENABLED = booleanPreferencesKey("notif_alerts_enabled")
     val KEY_SOUND_ENABLED = booleanPreferencesKey("notif_sound_enabled")
@@ -122,6 +135,7 @@ class DataStoreNotificationPreferencesStore(context: Context) : NotificationPref
     val KEY_EMERGENCY_CONTACTS = stringSetPreferencesKey("emergency_contacts")
     val KEY_SAVED_PLACES_JSON = stringPreferencesKey("saved_places_json")
     val KEY_RECENT_ROUTES_JSON = stringPreferencesKey("recent_routes_json")
+    val KEY_SELECTED_LANGUAGE = stringPreferencesKey("selected_language")
     const val MAX_RECENT_ROUTES = 5
 
     private fun placeToJson(place: PlaceLocation): JSONObject =

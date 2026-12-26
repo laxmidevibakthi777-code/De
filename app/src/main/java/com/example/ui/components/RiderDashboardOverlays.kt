@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CurrencyRupee
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.LocationCity
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
@@ -75,7 +76,6 @@ import com.example.data.model.RouteEstimate
 import com.example.data.model.SearchFieldTarget
 import com.example.data.model.VehicleType
 import com.example.ui.state.LocalizedCopy
-import com.example.ui.theme.PrimaryGreen
 import com.example.ui.theme.SeatFullRed
 import com.example.ui.theme.VerifiedBadgeBg
 import com.example.ui.theme.VerifiedBadgeFg
@@ -164,14 +164,28 @@ fun FloatingRiderTopBar(
             } else {
               copy.appTitle
             }
-          Text(
-            text = greetingText,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            Text(
+              text = greetingText,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false),
+            )
+            if (!boundPhoneNumber.isNullOrBlank() && onOpenProfile != null) {
+              Icon(
+                imageVector = Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          }
 
           Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -212,7 +226,7 @@ fun FloatingRiderTopBar(
       // High-contrast compact pill wrapping the language toggle cleanly on light surface
       Surface(
         shape = RoundedCornerShape(24.dp),
-        color = PrimaryGreen,
+        color = MaterialTheme.colorScheme.primary,
       ) {
         LanguageToggleChip(
           language = language,
@@ -317,7 +331,7 @@ fun MapCenterPinConfirmationOverlay(
 ) {
   val pinColor =
     when (target) {
-      SearchFieldTarget.PICKUP -> PrimaryGreen
+      SearchFieldTarget.PICKUP -> MaterialTheme.colorScheme.primary
       SearchFieldTarget.DROP -> SeatFullRed
       SearchFieldTarget.VIA_STOP -> MaterialTheme.colorScheme.tertiary
     }
@@ -444,21 +458,58 @@ fun SearchBarsCard(
   onMoveStopClick: (Int, Int) -> Unit = { _, _ -> },
 ) {
   Card(
-    shape = RoundedCornerShape(18.dp),
+    shape = RoundedCornerShape(20.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
-    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
   ) {
     Column(
-      modifier = Modifier.padding(10.dp),
+      modifier = Modifier.padding(12.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+      if (dropLocation == null && intermediateStops.isEmpty()) {
+        Text(
+          text = copy.searchCardGreeting,
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.ExtraBold,
+          color = MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.padding(horizontal = 4.dp),
+        )
+      }
       if (intermediateStops.isEmpty()) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(start = 2.dp),
+          ) {
+            Box(
+              modifier =
+                Modifier
+                  .size(10.dp)
+                  .clip(CircleShape)
+                  .background(MaterialTheme.colorScheme.primary)
+            )
+            Box(
+              modifier =
+                Modifier
+                  .width(2.dp)
+                  .heightIn(min = 28.dp)
+                  .background(MaterialTheme.colorScheme.outlineVariant)
+            )
+            Box(
+              modifier =
+                Modifier
+                  .size(10.dp)
+                  .clip(CircleShape)
+                  .background(MaterialTheme.colorScheme.secondary)
+            )
+          }
+
           Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -614,53 +665,73 @@ fun SearchBarsCard(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        OutlinedButton(
+        Surface(
           onClick = onAddStopClick,
           shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
           modifier =
             Modifier
               .weight(1f)
               .heightIn(min = 48.dp)
               .testTag("add_stop_button"),
         ) {
-          Icon(
-            imageVector = Icons.Rounded.Add,
-            contentDescription = stringResource(R.string.cd_add_stop),
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text = copy.addStopButton,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-
-        if (pickupLocation != null || dropLocation != null || intermediateStops.isNotEmpty()) {
-          OutlinedButton(
-            onClick = onClearFilters,
-            shape = RoundedCornerShape(14.dp),
-            modifier =
-              Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp)
-                .testTag("clear_filters_button"),
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
           ) {
             Icon(
-              imageVector = Icons.Rounded.Clear,
-              contentDescription = stringResource(R.string.cd_clear_filters),
+              imageVector = Icons.Rounded.Add,
+              contentDescription = stringResource(R.string.cd_add_stop),
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.size(18.dp),
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-              text = copy.clearFiltersLabel,
+              text = copy.addStopButton,
               style = MaterialTheme.typography.labelLarge,
               fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
+          }
+        }
+
+        if (pickupLocation != null || dropLocation != null || intermediateStops.isNotEmpty()) {
+          Surface(
+            onClick = onClearFilters,
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+            modifier =
+              Modifier
+                .weight(0.75f)
+                .heightIn(min = 48.dp)
+                .testTag("clear_filters_button"),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Clear,
+                contentDescription = stringResource(R.string.cd_clear_filters),
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text = copy.clearFiltersLabel,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
           }
         }
       }

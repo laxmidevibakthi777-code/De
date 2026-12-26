@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.CurrencyRupee
 import androidx.compose.material.icons.rounded.EditLocationAlt
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
@@ -77,12 +78,16 @@ fun SeatBookingBottomSheet(
   alreadyBookedSeats: Int = 0,
   isOffPathBooking: Boolean = false,
   offPathDetourKm: Double = 0.0,
+  hasPickupLocation: Boolean = true,
+  isRideUnavailable: Boolean = false,
+  onRefreshRides: (() -> Unit)? = null,
   onDismiss: () -> Unit,
   onConfirm: (seatCount: Int, pickupNote: String) -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var selectedSeats by remember(ride.id) { mutableIntStateOf(1) }
   var pickupNote by remember(ride.id) { mutableStateOf("") }
+  val canBookNow = !isRideUnavailable && ride.availableSeats > 0
   val maxSeats = ride.availableSeats.coerceAtLeast(1)
   LaunchedEffect(ride.availableSeats) {
     val clampMax = ride.availableSeats.coerceAtLeast(1)
@@ -195,31 +200,64 @@ fun SeatBookingBottomSheet(
         }
       }
 
-      // Sold-out / transaction error banner
-      if (!soldOutError.isNullOrBlank()) {
+      // Sold-out / unavailable / transaction error banner
+      val effectiveErrorText =
+        soldOutError
+          ?: when {
+            isRideUnavailable -> copy.bookingRideUnavailableAlert
+            ride.availableSeats <= 0 -> copy.bookingSoldOutAlert
+            else -> null
+          }
+      if (!effectiveErrorText.isNullOrBlank()) {
         Surface(
           shape = RoundedCornerShape(14.dp),
           color = MaterialTheme.colorScheme.errorContainer,
           border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.error),
           modifier = Modifier.fillMaxWidth().testTag("booking_sold_out_alert"),
         ) {
-          Row(
+          Column(
             modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Icon(
-              imageVector = Icons.Rounded.ErrorOutline,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.error,
-              modifier = Modifier.size(24.dp),
-            )
-            Text(
-              text = soldOutError,
-              style = MaterialTheme.typography.bodyMedium,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onErrorContainer,
-            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.ErrorOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(24.dp),
+              )
+              Text(
+                text = effectiveErrorText,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+              )
+            }
+            if (!canBookNow && onRefreshRides != null) {
+              OutlinedButton(
+                onClick = onRefreshRides,
+                shape = RoundedCornerShape(12.dp),
+                modifier =
+                  Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("booking_refresh_rides_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Refresh,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  text = copy.bookingRefreshRidesButton,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+            }
           }
         }
       }
@@ -268,7 +306,7 @@ fun SeatBookingBottomSheet(
         ) {
           FilledTonalIconButton(
             onClick = { if (selectedSeats > 1) selectedSeats -= 1 },
-            enabled = !isBookingInProgress && selectedSeats > 1,
+            enabled = !isBookingInProgress && canBookNow && selectedSeats > 1,
             modifier = Modifier.size(48.dp).testTag("decrease_seat_button"),
           ) {
             Icon(
@@ -284,7 +322,7 @@ fun SeatBookingBottomSheet(
           )
           FilledTonalIconButton(
             onClick = { if (selectedSeats < maxSeats) selectedSeats += 1 },
-            enabled = !isBookingInProgress && selectedSeats < maxSeats,
+            enabled = !isBookingInProgress && canBookNow && selectedSeats < maxSeats,
             modifier = Modifier.size(48.dp).testTag("increase_seat_button"),
           ) {
             Icon(
@@ -295,11 +333,28 @@ fun SeatBookingBottomSheet(
         }
       }
 
+      if (!hasPickupLocation && canBookNow) {
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = SeatLowAmber.copy(alpha = 0.14f),
+          border = BorderStroke(1.dp, SeatLowAmber.copy(alpha = 0.5f)),
+          modifier = Modifier.fillMaxWidth().testTag("booking_no_pickup_pin_warning"),
+        ) {
+          Text(
+            text = copy.bookingNoPickupPinWarning,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+          )
+        }
+      }
+
       // Optional pickup landmark note
       OutlinedTextField(
         value = pickupNote,
         onValueChange = { if (it.length <= 160) pickupNote = it },
-        enabled = !isBookingInProgress,
+        enabled = !isBookingInProgress && canBookNow,
         label = { Text(copy.bookingPickupNoteLabel) },
         placeholder = { Text(copy.bookingPickupNoteHint) },
         leadingIcon = {
@@ -398,21 +453,29 @@ fun SeatBookingBottomSheet(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.CurrencyRupee,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(20.dp),
-              )
+            Column(modifier = Modifier.weight(1f)) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.CurrencyRupee,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                  modifier = Modifier.size(20.dp),
+                )
+                Text(
+                  text = copy.dialogTotalFare,
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+              }
               Text(
-                text = copy.dialogTotalFare,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                text = "₹${ride.pricePerSeat} × $selectedSeats",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
               )
             }
             Text(
@@ -457,7 +520,7 @@ fun SeatBookingBottomSheet(
 
         Button(
           onClick = { onConfirm(selectedSeats, pickupNote.trim()) },
-          enabled = !isBookingInProgress && ride.availableSeats > 0,
+          enabled = !isBookingInProgress && canBookNow,
           shape = RoundedCornerShape(14.dp),
           colors =
             ButtonDefaults.buttonColors(

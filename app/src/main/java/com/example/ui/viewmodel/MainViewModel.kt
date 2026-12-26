@@ -8,6 +8,8 @@ import com.example.data.local.NotificationPreferencesStore
 import com.example.data.local.NotificationPrefs
 import com.example.data.local.RecentRoute
 import com.example.data.model.AppLanguage
+import com.example.data.model.BookingStatus
+import com.example.data.model.DriverRideUtils
 import com.example.data.model.GeoPointData
 import com.example.data.model.PlaceLocation
 import com.example.data.model.RideDoc
@@ -24,17 +26,23 @@ import com.example.data.remote.GeocodingGateway
 import com.example.data.remote.GeocodingService
 import com.example.data.remote.OsrmRoutingService
 import com.example.data.remote.RoutingGateway
+import com.example.data.repository.BookingNotCancellableException
 import com.example.data.repository.DispatchPinStore
+import com.example.data.repository.InvalidBookingDataException
 import com.example.data.repository.PendingDispatchPinStore
 import com.example.data.repository.RideGateway
+import com.example.data.repository.RideRepository
 import com.example.data.repository.RideRequestGateway
 import com.example.data.repository.RideRequestRepository
 import com.example.data.repository.RideSoldOutException
+import com.example.data.repository.SelfBookingNotAllowedException
 import com.example.domain.MatchedRide
 import com.example.domain.RideMatcherAlgorithm
+import com.example.domain.SmartMatchEngine
 import com.example.ui.state.localizedCopy
 import com.example.util.LocationFetchResult
 import com.example.util.LocationHelper
+import com.example.util.NetworkHelper
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -61,6 +69,21 @@ enum class GpsErrorType {
   PERMISSION_DENIED,
   GPS_DISABLED,
   UNAVAILABLE,
+}
+
+sealed class AutoReassignNotice {
+  data class Reassigned(
+    val previousDriverName: String,
+    val newDriverName: String,
+    val boardingPin: String,
+    val isFallbackMatch: Boolean,
+    val attemptNumber: Int,
+  ) : AutoReassignNotice()
+
+  data class Exhausted(
+    val previousDriverName: String,
+    val reasonExhaustedAttempts: Boolean,
+  ) : AutoReassignNotice()
 }
 
 data class DesiRideUiState(
@@ -126,11 +149,15 @@ data class DesiRideUiState(
   val isSendingRideRequest: Boolean = false,
   val rideRequestError: String? = null,
   val acceptedDispatchEventId: Int = 0,
+  // Driver accept timer & auto-reassignment
+  val isAutoReassigning: Boolean = false,
+  val autoReassignNotice: AutoReassignNotice? = null,
+  val autoReassignEventId: Int = 0,
 ) {
   val routeMatchedRides: List<MatchedRide>
     get() =
       RideMatcherAlgorithm.matchAndRankRides(
-        rides = allRides,
+        rides = allRides.filter { it.availableSeats > 0 },
         pickupFilter = pickupLocation,
         dropFilter = dropLocation,
         userReferencePoint = userGpsLocation,
@@ -164,6 +191,20 @@ data class DesiRideUiState(
   val effectiveDisplayedRides: List<MatchedRide>
     get() = if (matchedRides.isNotEmpty()) matchedRides else nearestFallbackRides
 
+  val activeBookingDialogRide: RidePost?
+    get() {
+      val opened = bookingDialogRide ?: return null
+      return allRides.firstOrNull { it.id == opened.id }
+        ?: if (isBookingInProgress) opened else opened.copy(availableSeats = 0)
+    }
+
+  val isBookingDialogRideUnavailable: Boolean
+    get() {
+      val opened = bookingDialogRide ?: return false
+      if (isBookingInProgress) return false
+      return allRides.none { it.id == opened.id }
+    }
+
   val vehicleCounts: Map<VehicleType, Int>
     get() = VehicleType.entries.associateWith { type ->
       routeMatchedRides.count { it.ride.vehicleType == type }
@@ -184,7 +225,12 @@ class MainViewModel(
   private val locationFetcher: suspend (Context) -> LocationFetchResult = {
     LocationHelper.fetchCurrentLocationResult(it)
   },
+  private val onlineChecker: (Context) -> Boolean = { NetworkHelper.isOnline(it) },
+  private val clockMs: () -> Long = { System.currentTimeMillis() },
+  private val autoReassignEnabled: Boolean = true,
 ) : ViewModel() {
+
+  fun isNetworkAvailable(context: Context): Boolean = onlineChecker(context)
 
   private val _uiState =
     MutableStateFlow(
@@ -201,12 +247,24 @@ class MainViewModel(
     )
   val uiState: StateFlow<DesiRideUiState> = _uiState.asStateFlow()
 
+  private var pendingLanguageWrite: AppLanguage? = null
+
   init {
     notificationPreferencesStore?.let { store ->
       viewModelScope.launch {
         store.prefsFlow.collect { prefs ->
+          val resolvedLanguage =
+            when (val pending = pendingLanguageWrite) {
+              null -> prefs.selectedLanguage
+              prefs.selectedLanguage -> {
+                pendingLanguageWrite = null
+                prefs.selectedLanguage
+              }
+              else -> pending
+            }
           _uiState.update {
             it.copy(
+              selectedLanguage = resolvedLanguage,
               notificationPrefs = prefs,
               driverUpiId = prefs.driverUpiId,
               isDarkTheme = prefs.isDarkTheme,
@@ -225,24 +283,57 @@ class MainViewModel(
   private var reverseGeocodeJob: Job? = null
   private var liveRidesJob: Job? = null
   private var myBookingsJob: Job? = null
+  private var bookingTimerJob: Job? = null
   private var myRideRequestJob: Job? = null
   private val rideTrackingJobs = mutableMapOf<String, Job>()
   private var lastQueriedCenter: GeoPointData? = null
   private var lastBookingsKey: String? = null
   private var lastRideRequestKey: String? = null
   private val syncedAcceptedRequestIds = mutableSetOf<String>()
+  private val manuallyCancelledBookingIds = mutableSetOf<String>()
+  private val inFlightAutoCancelIds = mutableSetOf<String>()
+  private val handledExpiredOrDeclinedIds = mutableSetOf<String>()
+  private val reassignContextByBookingId = mutableMapOf<String, ReassignContext>()
+  private var previousBookingsById: Map<String, UserBookingDoc> = emptyMap()
+  private var lastObservedRiderPhone: String = ""
+  private var lastObservedRiderUid: String = ""
+  private var lastObservedRiderName: String = ""
+
+  private data class ReassignContext(
+    val attemptedRideIds: Set<String>,
+    val seatsRequested: Int,
+    val pickupNote: String,
+    val pickupLocation: PlaceLocation?,
+    val dropLocation: PlaceLocation?,
+    val riderPhone: String,
+    val riderName: String,
+    val phoneVerifiedViaHint: Boolean?,
+    val currentUserId: String,
+    val attemptCount: Int,
+    val vehicleTypeFilter: VehicleType?,
+    val userGpsLocation: GeoPointData,
+  )
 
   fun toggleLanguage() {
+    var nextLanguage = AppLanguage.HINDI
     _uiState.update { state ->
-      val nextLanguage =
+      nextLanguage =
         if (state.selectedLanguage == AppLanguage.HINDI) AppLanguage.ENGLISH
         else AppLanguage.HINDI
+      pendingLanguageWrite = nextLanguage
       state.copy(selectedLanguage = nextLanguage)
+    }
+    notificationPreferencesStore?.let { store ->
+      viewModelScope.launch { store.setSelectedLanguage(nextLanguage) }
     }
   }
 
   fun selectLanguage(language: AppLanguage) {
+    pendingLanguageWrite = language
     _uiState.update { it.copy(selectedLanguage = language) }
+    notificationPreferencesStore?.let { store ->
+      viewModelScope.launch { store.setSelectedLanguage(language) }
+    }
   }
 
   fun selectTab(tab: MainTab) {
@@ -384,6 +475,21 @@ class MainViewModel(
       }
   }
 
+  fun syncRiderIdentity(
+    riderPhone: String,
+    riderName: String,
+    riderUserId: String,
+  ) {
+    val cleanPhone = RideRepository.normalizeIndianPhoneE164(riderPhone)
+    if (cleanPhone.isNotBlank()) lastObservedRiderPhone = cleanPhone
+    if (riderName.isNotBlank()) lastObservedRiderName = riderName.trim()
+    if (riderUserId.isNotBlank()) lastObservedRiderUid = riderUserId.trim()
+  }
+
+  fun clearAutoReassignNotice() {
+    _uiState.update { it.copy(autoReassignNotice = null) }
+  }
+
   fun startObservingMyBookings(
     riderPhone: String,
     riderUserId: String,
@@ -393,6 +499,8 @@ class MainViewModel(
     val cleanPhone = riderPhone.trim()
     val cleanUid = riderUserId.trim()
     if (cleanPhone.isBlank() || cleanUid.isBlank()) return
+    lastObservedRiderPhone = RideRepository.normalizeIndianPhoneE164(cleanPhone).ifBlank { cleanPhone }
+    lastObservedRiderUid = cleanUid
     val key = "$cleanPhone|$cleanUid"
     if (!forceRestart && lastBookingsKey == key && myBookingsJob?.isActive == true) {
       return
@@ -419,6 +527,24 @@ class MainViewModel(
             }
           }
           .collect { bookings ->
+            val prevById = previousBookingsById
+            previousBookingsById = bookings.associateBy { it.bookingId }
+
+            val remotelyDeclinedOrExpired =
+              if (autoReassignEnabled) {
+                bookings.firstOrNull { current ->
+                  val prev = prevById[current.bookingId]
+                  prev != null &&
+                    prev.resolvedStatus() == BookingStatus.CONFIRMED &&
+                    current.resolvedStatus() == BookingStatus.CANCELLED &&
+                    current.bookingId !in manuallyCancelledBookingIds &&
+                    current.bookingId !in inFlightAutoCancelIds &&
+                    current.bookingId !in handledExpiredOrDeclinedIds
+                }
+              } else {
+                null
+              }
+
             val activeSeatCounts = computeActiveBookedSeats(bookings)
             _uiState.update {
               it.copy(
@@ -429,6 +555,16 @@ class MainViewModel(
               )
             }
             syncRideTrackingListeners(bookings)
+            scheduleRiderAcceptTimers(bookings)
+
+            if (remotelyDeclinedOrExpired != null) {
+              viewModelScope.launch {
+                performAutoReassign(
+                  oldBooking = remotelyDeclinedOrExpired,
+                  cancelOldBookingFirst = false,
+                )
+              }
+            }
           }
       }
   }
@@ -755,7 +891,7 @@ class MainViewModel(
     setPlaceForTarget(SearchFieldTarget.DROP, place)
   }
 
-  private fun setPlaceForTarget(target: SearchFieldTarget, place: PlaceLocation?) {
+  internal fun setPlaceForTarget(target: SearchFieldTarget, place: PlaceLocation?) {
     _uiState.update { state ->
       when (target) {
         SearchFieldTarget.PICKUP ->
@@ -806,6 +942,10 @@ class MainViewModel(
     recomputeRouteIfReady()
     recordRecentRoute(route.from, route.to)
     startObservingLiveRides(route.from.latitude, route.from.longitude)
+  }
+
+  fun applyQuickDestination(place: PlaceLocation) {
+    setPlaceForTarget(SearchFieldTarget.DROP, place)
   }
 
   fun quickRebookFromBooking(booking: UserBookingDoc) {
@@ -1096,13 +1236,41 @@ class MainViewModel(
     pickupLocation: PlaceLocation? = null,
     phoneVerifiedViaHint: Boolean? = null,
     currentUserId: String = "",
+    isOnline: Boolean = true,
     onSuccess: (UserBookingDoc) -> Unit,
     onError: (String) -> Unit,
   ) {
     if (_uiState.value.isBookingInProgress) return
     val copy = localizedCopy(_uiState.value.selectedLanguage)
+    if (!isOnline) {
+      val msg = copy.bookingOfflineError
+      _uiState.update { it.copy(bookingSoldOutError = msg) }
+      onError(msg)
+      return
+    }
     if (currentUserId.isNotBlank() && ride.driverUserId == currentUserId) {
       val msg = copy.ownRideBookingBlockedError
+      _uiState.update { it.copy(bookingSoldOutError = msg) }
+      onError(msg)
+      return
+    }
+    val liveRide = _uiState.value.allRides.firstOrNull { it.id == ride.id }
+    val effectiveRide = liveRide ?: ride
+    if (liveRide == null && _uiState.value.allRides.isNotEmpty() && _uiState.value.bookingDialogRide?.id == ride.id) {
+      val msg = copy.bookingRideUnavailableAlert
+      _uiState.update { it.copy(bookingSoldOutError = msg) }
+      onError(msg)
+      return
+    }
+    if (seatCount <= 0 || seatCount > effectiveRide.availableSeats) {
+      val msg = copy.bookingSoldOutAlert
+      _uiState.update { it.copy(bookingSoldOutError = msg) }
+      onError(msg)
+      return
+    }
+    val cleanPhone = RideRepository.normalizeIndianPhoneE164(riderPhone)
+    if (!RideRepository.isValidE164Phone(cleanPhone)) {
+      val msg = copy.bookingPhoneMissingError
       _uiState.update { it.copy(bookingSoldOutError = msg) }
       onError(msg)
       return
@@ -1111,28 +1279,63 @@ class MainViewModel(
       onError(copy.bookingGenericError)
       return
     }
+    val preTxAvailableSeats = liveRide?.availableSeats
+    lastObservedRiderPhone = cleanPhone
+    if (riderName.isNotBlank()) lastObservedRiderName = riderName.trim()
+    if (currentUserId.isNotBlank()) lastObservedRiderUid = currentUserId.trim()
+    val deadlineMs = clockMs() + DriverRideUtils.DRIVER_ACCEPT_TIMEOUT_MS
+    val effectivePickup = pickupLocation ?: _uiState.value.pickupLocation
+    val effectiveDrop = _uiState.value.dropLocation
 
-    _uiState.update { it.copy(isBookingInProgress = true, bookingSoldOutError = null) }
+    _uiState.update {
+      it.copy(
+        isBookingInProgress = true,
+        bookingSoldOutError = null,
+        autoReassignNotice = null,
+      )
+    }
     viewModelScope.launch {
       val result =
         gateway.bookSeatTransaction(
-          ride = ride,
-          riderPhone = riderPhone,
+          ride = effectiveRide,
+          riderPhone = cleanPhone,
           riderName = riderName,
           seatsRequested = seatCount,
           pickupNote = pickupNote,
-          pickupLocation = pickupLocation,
+          pickupLocation = effectivePickup,
           phoneVerifiedViaHint = phoneVerifiedViaHint,
-          dropLocation = _uiState.value.dropLocation,
+          dropLocation = effectiveDrop,
+          acceptDeadlineMs = deadlineMs,
+          reassignAttempt = 0,
+          reassignedFromDriverName = "",
         )
       result
         .onSuccess { confirmed ->
+          val currentSnapshot = _uiState.value
+          reassignContextByBookingId[confirmed.bookingId] =
+            ReassignContext(
+              attemptedRideIds = setOf(effectiveRide.id),
+              seatsRequested = seatCount,
+              pickupNote = pickupNote,
+              pickupLocation = effectivePickup,
+              dropLocation = effectiveDrop,
+              riderPhone = cleanPhone,
+              riderName = riderName,
+              phoneVerifiedViaHint = phoneVerifiedViaHint,
+              currentUserId = currentUserId.ifBlank { confirmed.passengerUserId },
+              attemptCount = 0,
+              vehicleTypeFilter = currentSnapshot.vehicleTypeFilter,
+              userGpsLocation = currentSnapshot.userGpsLocation,
+            )
           _uiState.update { state ->
             val nextBookings =
               listOf(confirmed) + state.myBookings.filterNot { it.bookingId == confirmed.bookingId }
+            previousBookingsById = nextBookings.associateBy { it.bookingId }
             val updatedRides =
               state.allRides.map { existing ->
-                if (existing.id == ride.id) {
+                if (existing.id == effectiveRide.id &&
+                  (preTxAvailableSeats == null || existing.availableSeats == preTxAvailableSeats)
+                ) {
                   existing.copy(
                     availableSeats = (existing.availableSeats - confirmed.seatsBooked).coerceAtLeast(0)
                   )
@@ -1149,17 +1352,12 @@ class MainViewModel(
               bookedSeatsByRideId = computeActiveBookedSeats(nextBookings),
             )
           }
+          scheduleRiderAcceptTimers(_uiState.value.myBookings)
           onSuccess(confirmed)
         }
         .onFailure { error ->
           val latestCopy = localizedCopy(_uiState.value.selectedLanguage)
-          val msg =
-            when (error) {
-              is RideSoldOutException -> latestCopy.bookingSoldOutAlert
-              is com.example.data.repository.SelfBookingNotAllowedException ->
-                latestCopy.ownRideBookingBlockedError
-              else -> latestCopy.bookingGenericError
-            }
+          val msg = mapBookingError(error, latestCopy)
           _uiState.update {
             it.copy(
               isBookingInProgress = false,
@@ -1174,14 +1372,27 @@ class MainViewModel(
   fun cancelBookingAsync(
     booking: UserBookingDoc,
     riderPhone: String,
+    isOnline: Boolean = true,
     onSuccess: () -> Unit,
     onError: (String) -> Unit,
   ) {
     if (_uiState.value.cancellingBookingId != null) return
+    val copy = localizedCopy(_uiState.value.selectedLanguage)
+    if (!isOnline) {
+      onError(copy.bookingOfflineError)
+      return
+    }
+    val cleanPhone = RideRepository.normalizeIndianPhoneE164(riderPhone)
+    if (!RideRepository.isValidE164Phone(cleanPhone)) {
+      onError(copy.bookingPhoneMissingError)
+      return
+    }
     val gateway = rideGateway ?: return
+    val preTxAvailableSeats = _uiState.value.allRides.firstOrNull { it.id == booking.rideId }?.availableSeats
+    manuallyCancelledBookingIds.add(booking.bookingId)
     _uiState.update { it.copy(cancellingBookingId = booking.bookingId) }
     viewModelScope.launch {
-      val result = gateway.cancelSeatTransaction(booking = booking, riderPhone = riderPhone)
+      val result = gateway.cancelSeatTransaction(booking = booking, riderPhone = cleanPhone)
       result
         .onSuccess {
           _uiState.update { state ->
@@ -1189,9 +1400,12 @@ class MainViewModel(
               state.myBookings.map {
                 if (it.bookingId == booking.bookingId) it.copy(status = "cancelled") else it
               }
+            previousBookingsById = updatedList.associateBy { it.bookingId }
             val restoredRides =
               state.allRides.map { existing ->
-                if (existing.id == booking.rideId) {
+                if (existing.id == booking.rideId &&
+                  (preTxAvailableSeats == null || existing.availableSeats == preTxAvailableSeats)
+                ) {
                   existing.copy(
                     availableSeats =
                       (existing.availableSeats + booking.seatsBooked).coerceAtMost(existing.totalSeats)
@@ -1207,12 +1421,317 @@ class MainViewModel(
               cancellingBookingId = null,
             )
           }
+          scheduleRiderAcceptTimers(_uiState.value.myBookings)
           onSuccess()
         }
-        .onFailure {
+        .onFailure { error ->
+          manuallyCancelledBookingIds.remove(booking.bookingId)
           _uiState.update { it.copy(cancellingBookingId = null) }
-          onError(localizedCopy(_uiState.value.selectedLanguage).bookingGenericError)
+          onError(mapBookingError(error, localizedCopy(_uiState.value.selectedLanguage)))
         }
+    }
+  }
+
+  private fun scheduleRiderAcceptTimers(bookings: List<UserBookingDoc>) {
+    bookingTimerJob?.cancel()
+    if (!autoReassignEnabled || rideGateway == null) return
+
+    val earliestPending =
+      bookings
+        .filter { booking ->
+          booking.resolvedStatus() == BookingStatus.CONFIRMED &&
+            booking.effectiveAcceptDeadlineMs() > 0L &&
+            booking.bookingId !in manuallyCancelledBookingIds &&
+            booking.bookingId !in inFlightAutoCancelIds &&
+            booking.bookingId !in handledExpiredOrDeclinedIds
+        }
+        .minByOrNull { it.effectiveAcceptDeadlineMs() }
+        ?: return
+
+    val deadlineMs = earliestPending.effectiveAcceptDeadlineMs()
+    bookingTimerJob =
+      viewModelScope.launch {
+        val waitMs = (deadlineMs - clockMs()).coerceAtLeast(0L)
+        if (waitMs > 0L) {
+          delay(waitMs)
+        }
+        // Protect virtual-clock tests where coroutine delay completes without real clock advancing.
+        if (clockMs() + 150L < deadlineMs) return@launch
+
+        val latest =
+          _uiState.value.myBookings.firstOrNull { it.bookingId == earliestPending.bookingId }
+            ?: return@launch
+        if (latest.resolvedStatus() != BookingStatus.CONFIRMED) return@launch
+        if (latest.bookingId in manuallyCancelledBookingIds) return@launch
+
+        performAutoReassign(oldBooking = latest, cancelOldBookingFirst = true)
+      }
+  }
+
+  private suspend fun performAutoReassign(
+    oldBooking: UserBookingDoc,
+    cancelOldBookingFirst: Boolean,
+  ) {
+    val gateway = rideGateway ?: return
+    if (oldBooking.bookingId in manuallyCancelledBookingIds) return
+    if (!handledExpiredOrDeclinedIds.add(oldBooking.bookingId)) return
+
+    val currentState = _uiState.value
+    val ctx = reassignContextByBookingId[oldBooking.bookingId]
+    val attempted = ((ctx?.attemptedRideIds ?: emptySet()) + oldBooking.rideId).toMutableSet()
+    val nextAttempt = maxOf(ctx?.attemptCount ?: 0, oldBooking.reassignAttempt) + 1
+    val rawPhone = ctx?.riderPhone?.takeIf { it.isNotBlank() } ?: lastObservedRiderPhone
+    val cleanPhone = RideRepository.normalizeIndianPhoneE164(rawPhone)
+    val riderName =
+      ctx?.riderName?.takeIf { it.isNotBlank() }
+        ?: lastObservedRiderName.ifBlank { "DesiRide Passenger" }
+    val currentUid =
+      ctx?.currentUserId?.takeIf { it.isNotBlank() }
+        ?: oldBooking.passengerUserId.ifBlank { lastObservedRiderUid }
+    val pickupLoc =
+      ctx?.pickupLocation ?: oldBooking.toPickupPlaceOrNull() ?: currentState.pickupLocation
+    val dropLoc =
+      ctx?.dropLocation
+        ?: oldBooking.dropGeoPoint()?.let { pt ->
+          val lbl = oldBooking.dropLabel.ifBlank { oldBooking.toName }
+          PlaceLocation(
+            id = "booking_drop_${oldBooking.bookingId}",
+            name = lbl,
+            nameHindi = lbl,
+            latitude = pt.latitude,
+            longitude = pt.longitude,
+          )
+        }
+        ?: currentState.dropLocation
+    val pickupNote = ctx?.pickupNote ?: oldBooking.pickupNote
+    val seatsReq = (ctx?.seatsRequested ?: oldBooking.seatsBooked).coerceAtLeast(1)
+    val verifiedHint = ctx?.phoneVerifiedViaHint ?: oldBooking.phoneVerifiedViaHint
+    val vehicleFilter = ctx?.vehicleTypeFilter ?: currentState.vehicleTypeFilter
+    val gpsRef = ctx?.userGpsLocation ?: currentState.userGpsLocation
+
+    if (!RideRepository.isValidE164Phone(cleanPhone)) {
+      return
+    }
+
+    _uiState.update { it.copy(isAutoReassigning = true) }
+
+    if (cancelOldBookingFirst) {
+      inFlightAutoCancelIds.add(oldBooking.bookingId)
+      val cancelRes =
+        try {
+          gateway.cancelSeatTransaction(oldBooking, cleanPhone)
+        } finally {
+          inFlightAutoCancelIds.remove(oldBooking.bookingId)
+        }
+      if (cancelRes.isFailure) {
+        val latest =
+          _uiState.value.myBookings.firstOrNull { it.bookingId == oldBooking.bookingId }
+        val latestStatus = latest?.resolvedStatus()
+        if (latestStatus != BookingStatus.CANCELLED) {
+          // Driver likely accepted right as the timer expired — abort reassignment cleanly.
+          _uiState.update { it.copy(isAutoReassigning = false) }
+          return
+        }
+      } else {
+        _uiState.update { state ->
+          val updated =
+            state.myBookings.map { item ->
+              if (item.bookingId == oldBooking.bookingId) item.copy(status = BookingStatus.CANCELLED.value)
+              else item
+            }
+          previousBookingsById = updated.associateBy { it.bookingId }
+          val restoredRides =
+            state.allRides.map { r ->
+              if (r.id == oldBooking.rideId) {
+                r.copy(availableSeats = (r.availableSeats + oldBooking.seatsBooked).coerceAtMost(r.totalSeats))
+              } else {
+                r
+              }
+            }
+          state.copy(
+            allRides = restoredRides,
+            myBookings = updated,
+            bookedSeatsByRideId = computeActiveBookedSeats(updated),
+          )
+        }
+      }
+    }
+
+    if (nextAttempt > DriverRideUtils.MAX_AUTO_REASSIGN_ATTEMPTS) {
+      _uiState.update { s ->
+        s.copy(
+          isAutoReassigning = false,
+          autoReassignNotice =
+            AutoReassignNotice.Exhausted(
+              previousDriverName = oldBooking.driverName,
+              reasonExhaustedAttempts = true,
+            ),
+          autoReassignEventId = s.autoReassignEventId + 1,
+        )
+      }
+      scheduleRiderAcceptTimers(_uiState.value.myBookings)
+      return
+    }
+
+    repeat(3) {
+      val snapshot = _uiState.value
+      val selection =
+        SmartMatchEngine.selectNextBestReassignCandidate(
+          allActiveRides = snapshot.allRides,
+          excludedRideIds = attempted,
+          riderPickup = pickupLoc,
+          riderDrop = dropLoc,
+          riderReferencePoint = gpsRef,
+          seatsRequested = seatsReq,
+          vehicleTypeFilter = vehicleFilter,
+          currentUserId = currentUid,
+          language = snapshot.selectedLanguage,
+          nowMs = clockMs(),
+        )
+      val candidateMatch = selection.nextCandidate
+      if (candidateMatch == null) {
+        _uiState.update { s ->
+          s.copy(
+            isAutoReassigning = false,
+            autoReassignNotice =
+              AutoReassignNotice.Exhausted(
+                previousDriverName = oldBooking.driverName,
+                reasonExhaustedAttempts = false,
+              ),
+            autoReassignEventId = s.autoReassignEventId + 1,
+          )
+        }
+        scheduleRiderAcceptTimers(_uiState.value.myBookings)
+        return
+      }
+
+      val candidateRide = candidateMatch.ride
+      attempted.add(candidateRide.id)
+      val nextDeadlineMs = clockMs() + DriverRideUtils.DRIVER_ACCEPT_TIMEOUT_MS
+      val bookRes =
+        gateway.bookSeatTransaction(
+          ride = candidateRide,
+          riderPhone = cleanPhone,
+          riderName = riderName,
+          seatsRequested = seatsReq,
+          pickupNote = pickupNote,
+          pickupLocation = pickupLoc,
+          phoneVerifiedViaHint = verifiedHint,
+          dropLocation = dropLoc,
+          acceptDeadlineMs = nextDeadlineMs,
+          reassignAttempt = nextAttempt,
+          reassignedFromDriverName = oldBooking.driverName,
+        )
+      val newBooking = bookRes.getOrNull()
+      if (newBooking != null) {
+        reassignContextByBookingId[newBooking.bookingId] =
+          ReassignContext(
+            attemptedRideIds = attempted.toSet(),
+            seatsRequested = seatsReq,
+            pickupNote = pickupNote,
+            pickupLocation = pickupLoc,
+            dropLocation = dropLoc,
+            riderPhone = cleanPhone,
+            riderName = riderName,
+            phoneVerifiedViaHint = verifiedHint,
+            currentUserId = currentUid.ifBlank { newBooking.passengerUserId },
+            attemptCount = nextAttempt,
+            vehicleTypeFilter = vehicleFilter,
+            userGpsLocation = gpsRef,
+          )
+        _uiState.update { s ->
+          val nextBookings =
+            listOf(newBooking) + s.myBookings.filterNot { it.bookingId == newBooking.bookingId }
+          previousBookingsById = nextBookings.associateBy { it.bookingId }
+          val updatedRides =
+            s.allRides.map { existing ->
+              if (existing.id == candidateRide.id) {
+                existing.copy(
+                  availableSeats = (existing.availableSeats - newBooking.seatsBooked).coerceAtLeast(0)
+                )
+              } else {
+                existing
+              }
+            }
+          s.copy(
+            isAutoReassigning = false,
+            allRides = updatedRides,
+            myBookings = nextBookings,
+            bookedSeatsByRideId = computeActiveBookedSeats(nextBookings),
+            autoReassignNotice =
+              AutoReassignNotice.Reassigned(
+                previousDriverName = oldBooking.driverName,
+                newDriverName = newBooking.driverName,
+                boardingPin = newBooking.boardingPin,
+                isFallbackMatch = selection.isFallbackMatch,
+                attemptNumber = nextAttempt,
+              ),
+            autoReassignEventId = s.autoReassignEventId + 1,
+          )
+        }
+        scheduleRiderAcceptTimers(_uiState.value.myBookings)
+        return
+      }
+      val err = bookRes.exceptionOrNull()
+      if (err !is RideSoldOutException && err !is SelfBookingNotAllowedException) {
+        _uiState.update { s ->
+          s.copy(
+            isAutoReassigning = false,
+            autoReassignNotice =
+              AutoReassignNotice.Exhausted(
+                previousDriverName = oldBooking.driverName,
+                reasonExhaustedAttempts = false,
+              ),
+            autoReassignEventId = s.autoReassignEventId + 1,
+          )
+        }
+        scheduleRiderAcceptTimers(_uiState.value.myBookings)
+        return
+      }
+    }
+
+    _uiState.update { s ->
+      s.copy(
+        isAutoReassigning = false,
+        autoReassignNotice =
+          AutoReassignNotice.Exhausted(
+            previousDriverName = oldBooking.driverName,
+            reasonExhaustedAttempts = false,
+          ),
+        autoReassignEventId = s.autoReassignEventId + 1,
+      )
+    }
+    scheduleRiderAcceptTimers(_uiState.value.myBookings)
+  }
+
+  private fun mapBookingError(
+    error: Throwable,
+    copy: com.example.ui.state.LocalizedCopy,
+  ): String {
+    val fsError =
+      generateSequence(error) { it.cause }
+        .filterIsInstance<FirebaseFirestoreException>()
+        .firstOrNull()
+    return when {
+      error is RideSoldOutException -> copy.bookingSoldOutAlert
+      error is SelfBookingNotAllowedException -> copy.ownRideBookingBlockedError
+      error is InvalidBookingDataException -> {
+        if (error.message?.contains("mobile", ignoreCase = true) == true) {
+          copy.bookingPhoneMissingError
+        } else {
+          copy.bookingRideUnavailableAlert
+        }
+      }
+      error is BookingNotCancellableException -> copy.bookingNotCancellableError
+      fsError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+        copy.bookingPermissionDeniedError
+      fsError?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+        fsError?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
+        copy.bookingServerUnavailableError
+      fsError?.code == FirebaseFirestoreException.Code.ABORTED ||
+        fsError?.code == FirebaseFirestoreException.Code.FAILED_PRECONDITION ->
+        copy.bookingSoldOutAlert
+      else -> copy.bookingGenericError
     }
   }
 
@@ -1551,6 +2070,7 @@ class MainViewModel(
   override fun onCleared() {
     liveRidesJob?.cancel()
     myBookingsJob?.cancel()
+    bookingTimerJob?.cancel()
     myRideRequestJob?.cancel()
     rideTrackingJobs.values.forEach { it.cancel() }
     rideTrackingJobs.clear()

@@ -61,6 +61,9 @@ internal class TestRideGateway(initialRides: List<RidePost> = emptyList()) : Rid
     pickupLocation: PlaceLocation?,
     phoneVerifiedViaHint: Boolean?,
     dropLocation: PlaceLocation?,
+    acceptDeadlineMs: Long?,
+    reassignAttempt: Int,
+    reassignedFromDriverName: String,
   ): Result<UserBookingDoc> {
     val doc =
       UserBookingDoc(
@@ -78,11 +81,17 @@ internal class TestRideGateway(initialRides: List<RidePost> = emptyList()) : Rid
         pickupLat = pickupLocation?.latitude,
         pickupLng = pickupLocation?.longitude,
         pickupLabel = pickupLocation?.name.orEmpty(),
+        dropLat = dropLocation?.latitude,
+        dropLng = dropLocation?.longitude,
+        dropLabel = dropLocation?.name.orEmpty(),
         phoneVerifiedViaHint = phoneVerifiedViaHint,
         seatsBooked = seatsRequested,
         totalFare = seatsRequested * ride.pricePerSeat,
         boardingPin = "4829",
         status = BookingStatus.CONFIRMED.value,
+        acceptDeadlineMs = acceptDeadlineMs ?: 0L,
+        reassignAttempt = reassignAttempt,
+        reassignedFromDriverName = reassignedFromDriverName,
       )
     ridesFlow.value =
       ridesFlow.value.map {
@@ -157,6 +166,45 @@ class MainViewModelTest {
     viewModel.toggleLanguage()
     assertEquals(AppLanguage.HINDI, viewModel.uiState.value.selectedLanguage)
   }
+
+  @Test
+  fun `selecting English persists to preferences store and restores on next launch`() =
+    runTest(testDispatcher) {
+      val backingPrefs =
+        kotlinx.coroutines.flow.MutableStateFlow(
+          com.example.data.local.NotificationPrefs()
+        )
+      val store =
+        object : com.example.data.local.NotificationPreferencesStore {
+          override val prefsFlow: Flow<com.example.data.local.NotificationPrefs> = backingPrefs
+
+          override suspend fun setAlertsEnabled(enabled: Boolean) {}
+
+          override suspend fun setSoundEnabled(enabled: Boolean) {}
+
+          override suspend fun setVibrationEnabled(enabled: Boolean) {}
+
+          override suspend fun setDriverUpiId(upiId: String) {}
+
+          override suspend fun setSelectedLanguage(language: AppLanguage) {
+            backingPrefs.value = backingPrefs.value.copy(selectedLanguage = language)
+          }
+        }
+
+      val firstSessionVm = MainViewModel(notificationPreferencesStore = store)
+      advanceUntilIdle()
+      assertEquals(AppLanguage.HINDI, firstSessionVm.uiState.value.selectedLanguage)
+
+      firstSessionVm.toggleLanguage()
+      advanceUntilIdle()
+      assertEquals(AppLanguage.ENGLISH, firstSessionVm.uiState.value.selectedLanguage)
+      assertEquals(AppLanguage.ENGLISH, backingPrefs.value.selectedLanguage)
+
+      // Simulate app restart with a brand-new MainViewModel reading the same store
+      val restartedVm = MainViewModel(notificationPreferencesStore = store)
+      advanceUntilIdle()
+      assertEquals(AppLanguage.ENGLISH, restartedVm.uiState.value.selectedLanguage)
+    }
 
   @Test
   fun `debounced search waits 400ms, calls GeocodingGateway, and selects Pickup and Drop with OSRM route`() =

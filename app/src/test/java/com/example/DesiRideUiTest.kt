@@ -28,7 +28,11 @@ class DesiRideUiTest {
   @Test
   fun `launches Pan-India map dashboard in Hindi, toggles English, books live ride, and views Boarding PIN in My Bookings`() {
     val fakeGateway = TestRideGateway(TestRideFixtures.rides())
-    val mainViewModel = MainViewModel(rideGateway = fakeGateway)
+    val mainViewModel =
+      MainViewModel(
+        rideGateway = fakeGateway,
+        onlineChecker = { true },
+      )
     mainViewModel.startObservingLiveRides(26.3537, 86.0717)
 
     composeTestRule.setContent {

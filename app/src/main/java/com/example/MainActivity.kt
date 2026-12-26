@@ -46,6 +46,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.local.DataStoreNotificationPreferencesStore
+import com.example.data.local.NotificationPrefs
 import com.example.data.model.AppLanguage
 import com.example.data.remote.FirestoreProvider
 import com.example.data.repository.AccountBlockStatus
@@ -76,6 +78,7 @@ import com.example.ui.state.localizedCopy
 import com.example.ui.theme.DesiRideTheme
 import com.example.ui.theme.PrimaryGreen
 import com.example.ui.viewmodel.AdminPortalViewModel
+import com.example.ui.viewmodel.AutoReassignNotice
 import com.example.ui.viewmodel.DriverRideToastType
 import com.example.ui.viewmodel.DriverRideViewModel
 import com.example.ui.viewmodel.DriverSubRoute
@@ -90,6 +93,7 @@ import com.example.util.AppUpdateInfo
 import com.example.util.FcmTokenHelper
 import com.example.util.LocationHelper
 import com.example.util.NotificationDiffTracker
+import com.example.util.RideNotificationCategory
 import com.example.util.RideNotificationCenter
 import com.example.util.SafeUriHelper
 import com.google.firebase.Firebase
@@ -111,13 +115,17 @@ class MainActivity : FragmentActivity() {
     )
     setContent {
       if (!isFirebaseReady) {
-        var language by remember { mutableStateOf(AppLanguage.HINDI) }
-        DesiRideTheme(darkTheme = false) {
+        val prefsStore = remember { DataStoreNotificationPreferencesStore(applicationContext) }
+        val prefs by prefsStore.prefsFlow.collectAsStateWithLifecycle(initialValue = NotificationPrefs())
+        val fallbackScope = rememberCoroutineScope()
+        DesiRideTheme(darkTheme = prefs.isDarkTheme) {
           FirebaseConfigMissingScreen(
-            language = language,
+            language = prefs.selectedLanguage,
             onToggleLanguage = {
-              language =
-                if (language == AppLanguage.HINDI) AppLanguage.ENGLISH else AppLanguage.HINDI
+              val next =
+                if (prefs.selectedLanguage == AppLanguage.HINDI) AppLanguage.ENGLISH
+                else AppLanguage.HINDI
+              fallbackScope.launch { prefsStore.setSelectedLanguage(next) }
             },
           )
         }
@@ -253,7 +261,13 @@ fun DesiRideRoot() {
             val gps = mainUiState.userGpsLocation
             mainViewModel.startObservingLiveRides(gps.latitude, gps.longitude)
             val boundPhone = simUiState.boundRecord?.phoneNumber.orEmpty()
+            val boundName = simUiState.boundRecord?.fullName.orEmpty()
             if (boundPhone.isNotBlank()) {
+              mainViewModel.syncRiderIdentity(
+                riderPhone = boundPhone,
+                riderName = boundName,
+                riderUserId = uid,
+              )
               mainViewModel.startObservingMyBookings(
                 riderPhone = boundPhone,
                 riderUserId = uid,
@@ -487,6 +501,7 @@ fun DesiRideApp(
   val latestIsHindi by androidx.compose.runtime.rememberUpdatedState(
     uiState.selectedLanguage == com.example.data.model.AppLanguage.HINDI
   )
+  val latestCopy by androidx.compose.runtime.rememberUpdatedState(copy)
 
   LaunchedEffect(driverRideUiState.activeRide?.rideId, driverRideUiState.bookings) {
     val events =
@@ -496,8 +511,13 @@ fun DesiRideApp(
         isHindi = latestIsHindi,
       )
     events.forEach { event ->
-      RideNotificationCenter.dispatch(context, event, uiState.notificationPrefs)
-      coroutineScope.launch { snackbarHostState.showSnackbar(event.snackbarMessage) }
+      val suppressDuringReassign =
+        event.category == RideNotificationCategory.URGENT_ALERT &&
+          (uiState.isAutoReassigning || uiState.autoReassignNotice != null)
+      if (!suppressDuringReassign) {
+        RideNotificationCenter.dispatch(context, event, uiState.notificationPrefs)
+        coroutineScope.launch { snackbarHostState.showSnackbar(event.snackbarMessage) }
+      }
     }
   }
 
@@ -571,6 +591,7 @@ fun DesiRideApp(
           DriverRideToastType.RIDE_CANCELLED -> copy.rideCancelledToast
           DriverRideToastType.REQUEST_ACCEPTED -> copy.requestAcceptedToast
           DriverRideToastType.REQUEST_ALREADY_TAKEN -> copy.requestAlreadyTakenToast
+          DriverRideToastType.BOOKING_TIMED_OUT -> copy.bookingTimedOutToast
           null -> null
         }
       if (!msg.isNullOrBlank()) {
@@ -579,7 +600,28 @@ fun DesiRideApp(
     }
   }
 
-  val latestCopy by androidx.compose.runtime.rememberUpdatedState(copy)
+  LaunchedEffect(uiState.autoReassignEventId) {
+    if (uiState.autoReassignEventId > 0) {
+      val msg =
+        when (val notice = uiState.autoReassignNotice) {
+          is AutoReassignNotice.Reassigned ->
+            latestCopy.autoReassignedBannerBody(
+              oldDriverName = notice.previousDriverName,
+              newDriverName = notice.newDriverName,
+              boardingPin = notice.boardingPin,
+            )
+          is AutoReassignNotice.Exhausted ->
+            latestCopy.autoReassignNoDriverBody(
+              oldDriverName = notice.previousDriverName,
+              reachedAttemptLimit = notice.reasonExhaustedAttempts,
+            )
+          null -> null
+        }
+      if (!msg.isNullOrBlank()) {
+        snackbarHostState.showSnackbar(msg)
+      }
+    }
+  }
 
   LaunchedEffect(driverUiState.isOfflineError, driverUiState.errorMessage) {
     val msg =
@@ -785,10 +827,25 @@ fun DesiRideApp(
             } else {
               null
             },
-            onBookClick = { ride -> mainViewModel.openBookingDialog(ride, userId) },
+            onBookClick = { ride ->
+              when {
+                userId.isNotBlank() && ride.driverUserId == userId -> {
+                  coroutineScope.launch {
+                    snackbarHostState.showSnackbar(copy.ownRideBookingBlockedError)
+                  }
+                }
+                ride.availableSeats <= 0 -> {
+                  coroutineScope.launch {
+                    snackbarHostState.showSnackbar(copy.bookingSoldOutAlert)
+                  }
+                }
+                else -> mainViewModel.openBookingDialog(ride, userId)
+              }
+            },
             onToggleSavePlace = mainViewModel::toggleFavoritePlace,
             onRemoveSavedPlace = mainViewModel::removeFavoritePlace,
             onApplyRecentRoute = mainViewModel::applyRecentRoute,
+            onApplyQuickDestination = mainViewModel::applyQuickDestination,
             onCallClick = { ride ->
               val phone = SafeUriHelper.sanitizePhoneForDial(ride.driverPhone)
               if (phone.isBlank()) {
@@ -1065,6 +1122,7 @@ fun DesiRideApp(
               mainViewModel.cancelBookingAsync(
                 booking = booking,
                 riderPhone = boundPhoneNumber.orEmpty(),
+                isOnline = mainViewModel.isNetworkAvailable(context),
                 onSuccess = {
                   coroutineScope.launch {
                     snackbarHostState.showSnackbar(copy.seatCancelledToast)
@@ -1080,18 +1138,33 @@ fun DesiRideApp(
             userGpsLocation = uiState.userGpsLocation,
             hasRealGpsFix = uiState.hasRealGpsFix,
             isDarkTheme = uiState.isDarkTheme,
+            bookingsError = uiState.bookingsError,
+            onRetryBookings = {
+              val phone = boundPhoneNumber.orEmpty()
+              if (phone.isNotBlank() && userId.isNotBlank()) {
+                mainViewModel.startObservingMyBookings(
+                  riderPhone = phone,
+                  riderUserId = userId,
+                  forceRestart = true,
+                )
+              }
+            },
             onQuickRebook = mainViewModel::quickRebookFromBooking,
             onDriverArrivingAlert = { msg ->
               coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
             },
+            isAutoReassigning = uiState.isAutoReassigning,
+            autoReassignNotice = uiState.autoReassignNotice,
+            onDismissAutoReassignNotice = mainViewModel::clearAutoReassignNotice,
           )
       }
     }
   }
 
-  val activeDialogRide = uiState.bookingDialogRide
+  val activeDialogRide = uiState.activeBookingDialogRide
   if (activeDialogRide != null) {
     val fallbackMatch = uiState.nearestFallbackRides.firstOrNull { it.ride.id == activeDialogRide.id }
+    val hasPickupPin = uiState.pickupLocation != null || uiState.hasRealGpsFix
     SeatBookingBottomSheet(
       ride = activeDialogRide,
       language = uiState.selectedLanguage,
@@ -1099,6 +1172,15 @@ fun DesiRideApp(
       alreadyBookedSeats = uiState.bookedSeatsByRideId[activeDialogRide.id] ?: 0,
       isOffPathBooking = fallbackMatch != null,
       offPathDetourKm = fallbackMatch?.offPathDetourKm ?: 0.0,
+      hasPickupLocation = hasPickupPin,
+      isRideUnavailable = uiState.isBookingDialogRideUnavailable,
+      onRefreshRides = {
+        val ref = uiState.pickupLocation
+        val lat = ref?.latitude ?: uiState.userGpsLocation.latitude
+        val lng = ref?.longitude ?: uiState.userGpsLocation.longitude
+        mainViewModel.clearBookingSoldOutError()
+        mainViewModel.startObservingLiveRides(lat, lng, forceRestart = true)
+      },
       isBookingInProgress = uiState.isBookingInProgress,
       soldOutError = uiState.bookingSoldOutError,
       onDismiss = mainViewModel::dismissBookingDialog,
@@ -1121,12 +1203,13 @@ fun DesiRideApp(
         mainViewModel.confirmSeatBookingAsync(
           ride = activeDialogRide,
           riderPhone = boundPhoneNumber.orEmpty(),
-          riderName = boundFullName.orEmpty().ifBlank { "Desiride Passenger" },
+          riderName = boundFullName.orEmpty().trim().ifBlank { "Desiride Passenger" },
           seatCount = seats,
           pickupNote = pickupNote,
           pickupLocation = effectivePickup,
           phoneVerifiedViaHint = isPhoneHintVerified,
           currentUserId = userId,
+          isOnline = mainViewModel.isNetworkAvailable(context),
           onSuccess = { confirmed ->
             mainViewModel.selectTab(MainTab.BOOKINGS)
             coroutineScope.launch {

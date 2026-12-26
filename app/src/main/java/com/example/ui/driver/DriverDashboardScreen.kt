@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import com.example.ui.theme.OnPrimaryWhite
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,6 +70,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -76,10 +78,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -514,7 +519,7 @@ fun DriverDashboardScreen(
                     colors =
                       ButtonDefaults.buttonColors(
                         containerColor = VerifiedBadgeFg,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        contentColor = OnPrimaryWhite,
                       ),
                     modifier =
                       Modifier
@@ -525,7 +530,7 @@ fun DriverDashboardScreen(
                     if (uiState.isUpdatingLifecycle) {
                       CircularProgressIndicator(
                         strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
+                        color = OnPrimaryWhite,
                         modifier = Modifier.size(20.dp),
                       )
                     } else {
@@ -1554,65 +1559,91 @@ private fun PassengerManifestCard(
         }
       }
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        OutlinedButton(
-          onClick = onCallClick,
-          shape = RoundedCornerShape(12.dp),
-          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-          modifier =
-            Modifier
-              .weight(1f)
-              .heightIn(min = 48.dp)
-              .testTag("call_passenger_${booking.bookingId}"),
-        ) {
-          Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text = copy.callPassengerButton,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
+      if (status == BookingStatus.CONFIRMED) {
+        val acceptDeadlineMs = booking.effectiveAcceptDeadlineMs()
+        if (acceptDeadlineMs > 0L) {
+          var timerNowMs by remember(booking.bookingId, acceptDeadlineMs) {
+            mutableLongStateOf(System.currentTimeMillis())
+          }
+          LaunchedEffect(booking.bookingId, status, acceptDeadlineMs) {
+            val initialSecs =
+              ((acceptDeadlineMs - timerNowMs).coerceAtLeast(0L) / 1000L).toInt().coerceIn(0, 60)
+            repeat(initialSecs) {
+              if (timerNowMs >= acceptDeadlineMs) return@LaunchedEffect
+              delay(1000L)
+              timerNowMs = System.currentTimeMillis()
+            }
+          }
+          val remainingSecs = DriverRideUtils.remainingAcceptSeconds(acceptDeadlineMs, timerNowMs)
+          val progress = DriverRideUtils.acceptProgressFraction(acceptDeadlineMs, timerNowMs)
+          val isUrgent = remainingSecs in 0..10
+          val timerBg =
+            if (isUrgent) MaterialTheme.colorScheme.errorContainer
+            else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
+          val timerAccent =
+            if (isUrgent) MaterialTheme.colorScheme.error
+            else SeatLowAmber
+          val timerTextColor =
+            if (isUrgent) MaterialTheme.colorScheme.onErrorContainer
+            else MaterialTheme.colorScheme.onSecondaryContainer
 
-        if (status == BookingStatus.ACCEPTED) {
-          Button(
-            onClick = onVerifyPinClick,
-            enabled = !isVerifying,
+          Surface(
             shape = RoundedCornerShape(12.dp),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-            modifier =
-              Modifier
-                .weight(1.25f)
-                .heightIn(min = 48.dp)
-                .testTag("verify_pin_${booking.bookingId}"),
+            color = timerBg,
+            border = BorderStroke(1.dp, timerAccent.copy(alpha = 0.6f)),
+            modifier = Modifier.fillMaxWidth().testTag("driver_accept_countdown_${booking.bookingId}"),
           ) {
-            if (isVerifying) {
-              CircularProgressIndicator(
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(16.dp),
-              )
-            } else {
-              Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-              Spacer(modifier = Modifier.width(6.dp))
-              Text(
-                text = copy.verifyBoardingPinButton,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Column(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Schedule,
+                    contentDescription = null,
+                    tint = timerAccent,
+                    modifier = Modifier.size(16.dp),
+                  )
+                  Text(
+                    text = copy.driverAcceptTimerLabel(remainingSecs),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = timerTextColor,
+                  )
+                }
+                if (isUrgent) {
+                  Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.error,
+                  ) {
+                    Text(
+                      text = copy.urgentAcceptLabel,
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.ExtraBold,
+                      color = MaterialTheme.colorScheme.onError,
+                      modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                  }
+                }
+              }
+              LinearProgressIndicator(
+                progress = { progress },
+                color = timerAccent,
+                trackColor = timerAccent.copy(alpha = 0.2f),
+                modifier = Modifier.fillMaxWidth().height(5.dp),
               )
             }
           }
         }
-      }
 
-      if (status == BookingStatus.CONFIRMED) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1669,6 +1700,64 @@ private fun PassengerManifestCard(
               Spacer(modifier = Modifier.width(6.dp))
               Text(
                 text = copy.acceptBookingButton,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedButton(
+          onClick = onCallClick,
+          shape = RoundedCornerShape(12.dp),
+          contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+          modifier =
+            Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .testTag("call_passenger_${booking.bookingId}"),
+        ) {
+          Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = copy.callPassengerButton,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+
+        if (status == BookingStatus.ACCEPTED) {
+          Button(
+            onClick = onVerifyPinClick,
+            enabled = !isVerifying,
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+            modifier =
+              Modifier
+                .weight(1.25f)
+                .heightIn(min = 48.dp)
+                .testTag("verify_pin_${booking.bookingId}"),
+          ) {
+            if (isVerifying) {
+              CircularProgressIndicator(
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(16.dp),
+              )
+            } else {
+              Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                text = copy.verifyBoardingPinButton,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,

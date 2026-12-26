@@ -35,6 +35,15 @@ class SelfBookingNotAllowedException(
   message: String = "Drivers cannot book seats on their own ride.",
 ) : Exception(message)
 
+class InvalidBookingDataException(
+  message: String = "Booking details are invalid or incomplete.",
+) : Exception(message)
+
+class BookingNotCancellableException(
+  message: String = "Only pending or accepted bookings can be cancelled.",
+) : Exception(message)
+
+
 interface RideGateway {
   fun observeNearbyActiveRides(
     centerLat: Double,
@@ -56,6 +65,9 @@ interface RideGateway {
     pickupLocation: PlaceLocation? = null,
     phoneVerifiedViaHint: Boolean? = null,
     dropLocation: PlaceLocation? = null,
+    acceptDeadlineMs: Long? = null,
+    reassignAttempt: Int = 0,
+    reassignedFromDriverName: String = "",
   ): Result<UserBookingDoc>
 
   suspend fun cancelSeatTransaction(
@@ -106,21 +118,9 @@ class RideRepository(
                 (ride.status == RideLifecycleStatus.ACTIVE.value ||
                   ride.status == RideLifecycleStatus.IN_PROGRESS.value) &&
                 ride.availableSeats > 0 &&
-                RideMatcherAlgorithm.haversineKm(
-                  center.latitude,
-                  center.longitude,
-                  ride.fromLat,
-                  ride.fromLng,
-                ) <= radiusKm
+                effectiveRideDistanceKm(center.latitude, center.longitude, ride) <= radiusKm
             }
-            .sortedBy {
-              RideMatcherAlgorithm.haversineKm(
-                center.latitude,
-                center.longitude,
-                it.fromLat,
-                it.fromLng,
-              )
-            }
+            .sortedBy { effectiveRideDistanceKm(center.latitude, center.longitude, it) }
             .map { it.toRidePost() }
         trySend(merged)
       }
@@ -236,16 +236,22 @@ class RideRepository(
     pickupLocation: PlaceLocation?,
     phoneVerifiedViaHint: Boolean?,
     dropLocation: PlaceLocation?,
+    acceptDeadlineMs: Long?,
+    reassignAttempt: Int,
+    reassignedFromDriverName: String,
   ): Result<UserBookingDoc> {
     val bookingId = SecureRandomIds.generateBookingId()
     val path = "$COLLECTION_RIDES/${ride.id}/$SUBCOLLECTION_BOOKINGS/$bookingId"
     return try {
       val uid = requireUserId()
-      val cleanRiderPhone = normalizeIndianPhoneE164(riderPhone)
-      require(cleanRiderPhone.startsWith("+") && cleanRiderPhone.length in 10..16) {
-        "Verified rider mobile number is required"
+      if (ride.id.isBlank()) {
+        throw InvalidBookingDataException("Ride identifier is missing.")
       }
-      val cleanRiderName = riderName.trim().ifBlank { "DesiRide Passenger" }.take(80)
+      val cleanRiderPhone = normalizeIndianPhoneE164(riderPhone)
+      if (!isValidE164Phone(cleanRiderPhone)) {
+        throw InvalidBookingDataException("Verified rider mobile number is required.")
+      }
+      val cleanRiderName = ensureMinLength(riderName, minLen = 2, maxLen = 80, fallback = "DesiRide Passenger")
       val cleanNote = pickupNote.trim().take(160)
       val validPickup =
         pickupLocation?.takeIf {
@@ -262,6 +268,9 @@ class RideRepository(
         }
       val cleanDropLabel = validDrop?.name?.trim()?.take(120).orEmpty()
       val safeSeatsRequested = seatsRequested.coerceIn(1, 10)
+      val safeAcceptDeadlineMs = acceptDeadlineMs?.takeIf { it > 0L }
+      val safeReassignAttempt = reassignAttempt.coerceIn(0, 5)
+      val cleanReassignedFrom = reassignedFromDriverName.trim().take(80)
       val boardingPin = SecureRandomIds.generateBoardingPin()
 
       val rideRef = db.collection(COLLECTION_RIDES).document(ride.id)
@@ -286,14 +295,43 @@ class RideRepository(
             if (driverUserId == uid) {
               throw SelfBookingNotAllowedException()
             }
-            val driverPhone = rideSnap.getString("driverPhone").orEmpty().ifBlank { ride.driverPhone }
-            val driverName = rideSnap.getString("driverName").orEmpty().ifBlank { ride.driverName }
+            val rawDriverPhone = rideSnap.getString("driverPhone").orEmpty().ifBlank { ride.driverPhone }
+            val driverPhone = normalizeIndianPhoneE164(rawDriverPhone)
+            if (!isValidE164Phone(driverPhone)) {
+              throw InvalidBookingDataException("Driver contact number is invalid.")
+            }
+            val driverName =
+              ensureMinLength(
+                rideSnap.getString("driverName").orEmpty().ifBlank { ride.driverName },
+                minLen = 2,
+                maxLen = 80,
+                fallback = "DesiRide Driver",
+              )
             val vehicleNumber =
-              rideSnap.getString("vehicleNumber").orEmpty().ifBlank { ride.vehicleNumber }
-            val vehicleType =
+              ensureMinLength(
+                rideSnap.getString("vehicleNumber").orEmpty().ifBlank { ride.vehicleNumber },
+                minLen = 4,
+                maxLen = 24,
+                fallback = "BR0000",
+              )
+            val rawVehicleType =
               rideSnap.getString("vehicleType").orEmpty().ifBlank { ride.vehicleType.name }
-            val fromName = rideSnap.getString("fromName").orEmpty().ifBlank { ride.pickupLocation.name }
-            val toName = rideSnap.getString("toName").orEmpty().ifBlank { ride.dropLocation.name }
+            val vehicleType =
+              if (rawVehicleType in VALID_VEHICLE_TYPES) rawVehicleType else ride.vehicleType.name
+            val fromName =
+              ensureMinLength(
+                rideSnap.getString("fromName").orEmpty().ifBlank { ride.pickupLocation.name },
+                minLen = 2,
+                maxLen = 120,
+                fallback = "Pickup",
+              )
+            val toName =
+              ensureMinLength(
+                rideSnap.getString("toName").orEmpty().ifBlank { ride.dropLocation.name },
+                minLen = 2,
+                maxLen = 120,
+                fallback = "Drop",
+              )
 
             val isBookableStatus =
               currentStatus == RideLifecycleStatus.ACTIVE.value ||
@@ -341,6 +379,12 @@ class RideRepository(
                 if (phoneVerifiedViaHint != null) {
                   put("phoneVerifiedViaHint", phoneVerifiedViaHint)
                 }
+                if (safeAcceptDeadlineMs != null) {
+                  put("acceptDeadlineMs", safeAcceptDeadlineMs)
+                }
+                if (safeReassignAttempt > 0) {
+                  put("reassignAttempt", safeReassignAttempt)
+                }
                 put("seatsBooked", safeSeatsRequested)
                 put("totalFare", totalFare)
                 put("boardingPinHash", BoardingPinSecurity.hashPin(bookingId, boardingPin))
@@ -356,12 +400,12 @@ class RideRepository(
                 put("rideId", ride.id)
                 put("driverUserId", driverUserId)
                 put("passengerUserId", uid)
-                put("driverPhone", normalizeIndianPhoneE164(driverPhone).ifBlank { driverPhone })
-                put("driverName", driverName.take(80))
-                put("vehicleNumber", vehicleNumber.take(24))
+                put("driverPhone", driverPhone)
+                put("driverName", driverName)
+                put("vehicleNumber", vehicleNumber)
                 put("vehicleType", vehicleType)
-                put("fromName", fromName.take(120))
-                put("toName", toName.take(120))
+                put("fromName", fromName)
+                put("toName", toName)
                 if (cleanNote.isNotBlank()) {
                   put("pickupNote", cleanNote)
                 }
@@ -382,6 +426,15 @@ class RideRepository(
                 if (phoneVerifiedViaHint != null) {
                   put("phoneVerifiedViaHint", phoneVerifiedViaHint)
                 }
+                if (safeAcceptDeadlineMs != null) {
+                  put("acceptDeadlineMs", safeAcceptDeadlineMs)
+                }
+                if (safeReassignAttempt > 0) {
+                  put("reassignAttempt", safeReassignAttempt)
+                }
+                if (cleanReassignedFrom.isNotBlank()) {
+                  put("reassignedFromDriverName", cleanReassignedFrom)
+                }
                 put("seatsBooked", safeSeatsRequested)
                 put("totalFare", totalFare)
                 put("boardingPin", boardingPin)
@@ -396,12 +449,12 @@ class RideRepository(
               rideId = ride.id,
               driverUserId = driverUserId,
               passengerUserId = uid,
-              driverPhone = normalizeIndianPhoneE164(driverPhone).ifBlank { driverPhone },
-              driverName = driverName.take(80),
-              vehicleNumber = vehicleNumber.take(24),
+              driverPhone = driverPhone,
+              driverName = driverName,
+              vehicleNumber = vehicleNumber,
               vehicleType = vehicleType,
-              fromName = fromName.take(120),
-              toName = toName.take(120),
+              fromName = fromName,
+              toName = toName,
               pickupNote = cleanNote,
               pickupLat = validPickup?.latitude,
               pickupLng = validPickup?.longitude,
@@ -413,6 +466,9 @@ class RideRepository(
               seatsBooked = safeSeatsRequested,
               totalFare = totalFare,
               boardingPin = boardingPin,
+              acceptDeadlineMs = safeAcceptDeadlineMs ?: 0L,
+              reassignAttempt = safeReassignAttempt,
+              reassignedFromDriverName = cleanReassignedFrom,
               status = BookingStatus.CONFIRMED.value,
             )
           }
@@ -424,6 +480,8 @@ class RideRepository(
     } catch (e: RideSoldOutException) {
       Result.failure(e)
     } catch (e: SelfBookingNotAllowedException) {
+      Result.failure(e)
+    } catch (e: InvalidBookingDataException) {
       Result.failure(e)
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.WRITE, path)
@@ -439,8 +497,8 @@ class RideRepository(
     val path = "$COLLECTION_USERS/$cleanRiderPhone/$SUBCOLLECTION_BOOKINGS/${booking.bookingId}"
     return try {
       requireUserId()
-      require(cleanRiderPhone.startsWith("+") && cleanRiderPhone.length in 10..16) {
-        "Verified rider mobile number is required"
+      if (!isValidE164Phone(cleanRiderPhone)) {
+        throw InvalidBookingDataException("Verified rider mobile number is required.")
       }
 
       val userBookingRef =
@@ -460,7 +518,7 @@ class RideRepository(
           if (currentStatus != BookingStatus.CONFIRMED.value &&
             currentStatus != BookingStatus.ACCEPTED.value
           ) {
-            throw IllegalStateException("Only pending or accepted bookings can be cancelled.")
+            throw BookingNotCancellableException("Only pending or accepted bookings can be cancelled.")
           }
 
           transaction.update(
@@ -472,10 +530,12 @@ class RideRepository(
           )
 
           val rideBookingStatus = rideBookingSnap.getString("status").orEmpty()
-          if (rideBookingSnap.exists() &&
-            (rideBookingStatus == BookingStatus.CONFIRMED.value ||
-              rideBookingStatus == BookingStatus.ACCEPTED.value)
-          ) {
+          val shouldCancelManifestAndRestore =
+            shouldRestoreSeatsOnCancel(
+              rideBookingExists = rideBookingSnap.exists(),
+              rideBookingStatus = rideBookingStatus,
+            )
+          if (shouldCancelManifestAndRestore) {
             transaction.update(
               rideBookingRef,
               mapOf(
@@ -486,12 +546,15 @@ class RideRepository(
           }
 
           val rideStatus = rideSnap.getString("status").orEmpty()
-          if (rideSnap.exists() &&
+          if (shouldCancelManifestAndRestore &&
+            rideSnap.exists() &&
             (rideStatus == RideLifecycleStatus.ACTIVE.value ||
               rideStatus == RideLifecycleStatus.IN_PROGRESS.value)
           ) {
             val currentAvailable = (rideSnap.getLong("availableSeats") ?: 0L).toInt()
-            val totalSeats = (rideSnap.getLong("totalSeats") ?: (currentAvailable + booking.seatsBooked).toLong()).toInt()
+            val totalSeats =
+              (rideSnap.getLong("totalSeats") ?: (currentAvailable + booking.seatsBooked).toLong())
+                .toInt()
             val restored = (currentAvailable + booking.seatsBooked).coerceAtMost(totalSeats)
             transaction.update(
               rideRef,
@@ -507,6 +570,10 @@ class RideRepository(
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
+    } catch (e: BookingNotCancellableException) {
+      Result.failure(e)
+    } catch (e: InvalidBookingDataException) {
+      Result.failure(e)
     } catch (e: Exception) {
       handleFirestoreError(e, OperationType.UPDATE, path)
       Result.failure(e)
@@ -560,7 +627,8 @@ class RideRepository(
     const val COLLECTION_RIDES = "rides"
     const val COLLECTION_USERS = "users"
     const val SUBCOLLECTION_BOOKINGS = "bookings"
-    const val DEFAULT_RADIUS_METERS = 10_000.0
+    const val DEFAULT_RADIUS_METERS = 25_000.0
+    private val VALID_VEHICLE_TYPES = setOf("E_RICKSHAW", "AUTO", "BIKE", "BOLERO")
 
     fun normalizeIndianPhoneE164(raw: String): String {
       val digits = raw.filter { it.isDigit() }
@@ -570,6 +638,46 @@ class RideRepository(
         raw.trim().startsWith("+") && digits.length in 10..15 -> "+$digits"
         else -> ""
       }
+    }
+
+    fun isValidE164Phone(phone: String): Boolean =
+      phone.startsWith("+") && phone.length in 10..16 && phone.drop(1).all { it.isDigit() }
+
+    internal fun ensureMinLength(
+      raw: String,
+      minLen: Int,
+      maxLen: Int,
+      fallback: String,
+    ): String {
+      val cleaned = raw.trim()
+      return if (cleaned.length >= minLen) cleaned.take(maxLen) else fallback.take(maxLen)
+    }
+
+    internal fun shouldRestoreSeatsOnCancel(
+      rideBookingExists: Boolean,
+      rideBookingStatus: String,
+    ): Boolean =
+      rideBookingExists &&
+        (rideBookingStatus == BookingStatus.CONFIRMED.value ||
+          rideBookingStatus == BookingStatus.ACCEPTED.value)
+
+    internal fun effectiveRideDistanceKm(
+      centerLat: Double,
+      centerLng: Double,
+      ride: RideDoc,
+    ): Double {
+      val startDist =
+        RideMatcherAlgorithm.haversineKm(centerLat, centerLng, ride.fromLat, ride.fromLng)
+      val liveDist =
+        ride.liveDriverPoint()?.let {
+          RideMatcherAlgorithm.haversineKm(centerLat, centerLng, it.latitude, it.longitude)
+        } ?: Double.MAX_VALUE
+      val stopDist =
+        ride.stopLocations
+          .filter { it.lat in -90.0..90.0 && it.lng in -180.0..180.0 && !(it.lat == 0.0 && it.lng == 0.0) }
+          .minOfOrNull { RideMatcherAlgorithm.haversineKm(centerLat, centerLng, it.lat, it.lng) }
+          ?: Double.MAX_VALUE
+      return minOf(startDist, liveDist, stopDist)
     }
   }
 }

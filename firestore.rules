@@ -271,6 +271,7 @@ service cloud.firestore {
                            'pickupLat', 'pickupLng', 'pickupLabel',
                            'dropLat', 'dropLng', 'dropLabel',
                            'sourceRequestId', 'phoneVerifiedViaHint',
+                           'acceptDeadlineMs', 'reassignAttempt', 'reassignedFromDriverName',
                            'seatsBooked', 'totalFare',
                            'boardingPin', 'status', 'createdAt', 'updatedAt'
                          ]) &&
@@ -434,6 +435,8 @@ service cloud.firestore {
              (!('dropLabel' in data) || (data.dropLabel is string && data.dropLabel.size() <= 120)) &&
              (!('sourceRequestId' in data) || isValidRideId(data.sourceRequestId)) &&
              (!('phoneVerifiedViaHint' in data) || data.phoneVerifiedViaHint is bool) &&
+             (!('acceptDeadlineMs' in data) || (data.acceptDeadlineMs is int && data.acceptDeadlineMs > 0)) &&
+             (!('reassignAttempt' in data) || (data.reassignAttempt is int && data.reassignAttempt >= 0 && data.reassignAttempt <= 5)) &&
              data.seatsBooked is int && data.seatsBooked >= 1 && data.seatsBooked <= 10 &&
              data.totalFare is int && data.totalFare >= 1 && data.totalFare <= 100000 &&
              (
@@ -473,6 +476,9 @@ service cloud.firestore {
              (!('dropLabel' in data) || (data.dropLabel is string && data.dropLabel.size() <= 120)) &&
              (!('sourceRequestId' in data) || isValidRideId(data.sourceRequestId)) &&
              (!('phoneVerifiedViaHint' in data) || data.phoneVerifiedViaHint is bool) &&
+             (!('acceptDeadlineMs' in data) || (data.acceptDeadlineMs is int && data.acceptDeadlineMs > 0)) &&
+             (!('reassignAttempt' in data) || (data.reassignAttempt is int && data.reassignAttempt >= 0 && data.reassignAttempt <= 5)) &&
+             (!('reassignedFromDriverName' in data) || (data.reassignedFromDriverName is string && data.reassignedFromDriverName.size() <= 80)) &&
              data.seatsBooked is int && data.seatsBooked >= 1 && data.seatsBooked <= 10 &&
              data.totalFare is int && data.totalFare >= 1 && data.totalFare <= 100000 &&
              data.boardingPin is string && data.boardingPin.matches('^[0-9]{4}$') &&
@@ -628,6 +634,7 @@ service cloud.firestore {
                            'pickupLat', 'pickupLng', 'pickupLabel',
                            'dropLat', 'dropLng', 'dropLabel',
                            'sourceRequestId', 'phoneVerifiedViaHint',
+                           'acceptDeadlineMs', 'reassignAttempt',
                            'seatsBooked', 'totalFare',
                            'boardingPin', 'boardingPinHash', 'status', 'createdAt', 'updatedAt'
                          ]) &&

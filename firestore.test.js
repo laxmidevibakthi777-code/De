@@ -1551,4 +1551,183 @@ test("Smart Shared Rides: in_progress open seats remain bookable, 12 auto-detect
   );
 });
 
+test("Driver accept timer & auto-reassign booking fields enforce validation and driver/rider transitions", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("driver_kyc_applications").doc(ALICE_PHONE).set({
+      userId: ALICE_UID,
+      verifiedPhoneNumber: ALICE_PHONE,
+      driverName: "Alice Auto",
+      villageName: "Madhubani",
+      vehicleType: "AUTO",
+      vehicleNumber: "BR32AA1111",
+      licenseNumber: "BR3220260001234",
+      selfiePhotoData: "data:image/jpeg;base64,/9j/4AAQ",
+      vehiclePlatePhotoData: "data:image/jpeg;base64,/9j/4AAQ",
+      idCardPhotoData: "data:image/jpeg;base64,/9j/4AAQ",
+      status: "approved",
+      createdAt: new Date(Date.now() - 86400000),
+      updatedAt: new Date(Date.now() - 86400000),
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
+  const bobPhone = "+919801122334";
+  const rideId = "ride_timer_reassign_001";
+  const bookingId = "bkg_timer_001";
+  const bookingId2 = "bkg_timer_002";
+  const createdAt = new Date(Date.now() - 8000);
+  const deadlineMs = Date.now() + 45000;
+
+  await assertSucceeds(
+    aliceDb.collection("rides").doc(rideId).set({
+      rideId,
+      userId: ALICE_UID,
+      driverPhone: ALICE_PHONE,
+      driverName: "Alice Auto",
+      driverVillage: "Madhubani",
+      isVerified: true,
+      vehicleType: "AUTO",
+      vehicleNumber: "BR32AA1111",
+      fromName: "Madhubani Station",
+      fromLat: 26.3483,
+      fromLng: 86.0712,
+      pickupGeohash: "tuwq3v4x8",
+      toName: "Benipatti",
+      toLat: 26.4470,
+      toLng: 85.9010,
+      dropGeohash: "tuwp9x2m1",
+      routePolylinePoints: [
+        { lat: 26.3483, lng: 86.0712 },
+        { lat: 26.4470, lng: 85.9010 },
+      ],
+      distanceKm: 24.5,
+      durationMins: 42,
+      departureTimestamp: Date.now() + 600000,
+      pricePerSeat: 35,
+      totalSeats: 4,
+      availableSeats: 4,
+      status: "active",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+
+  // Rider creates booking with acceptDeadlineMs + reassignAttempt = 1 + reassignedFromDriverName
+  await assertSucceeds(
+    bobDb.collection("rides").doc(rideId).update({
+      availableSeats: 3,
+      updatedAt: new Date(Date.now() - 6000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("rides").doc(rideId).collection("bookings").doc(bookingId).set({
+      bookingId,
+      rideId,
+      driverUserId: ALICE_UID,
+      passengerUserId: BOB_UID,
+      passengerName: "Bob Kumar",
+      passengerPhone: bobPhone,
+      acceptDeadlineMs: deadlineMs,
+      reassignAttempt: 1,
+      seatsBooked: 1,
+      totalFare: 35,
+      boardingPinHash: "a".repeat(64),
+      status: "confirmed",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(bobPhone).collection("bookings").doc(bookingId).set({
+      bookingId,
+      rideId,
+      driverUserId: ALICE_UID,
+      passengerUserId: BOB_UID,
+      driverPhone: ALICE_PHONE,
+      driverName: "Alice Auto",
+      vehicleNumber: "BR32AA1111",
+      vehicleType: "AUTO",
+      fromName: "Madhubani Station",
+      toName: "Benipatti",
+      acceptDeadlineMs: deadlineMs,
+      reassignAttempt: 1,
+      reassignedFromDriverName: "Ramesh Auto",
+      seatsBooked: 1,
+      totalFare: 35,
+      boardingPin: "4321",
+      status: "confirmed",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+
+  // Driver auto-expiry cancels confirmed booking & restores seat
+  const expireAt = new Date(Date.now() - 3000);
+  await assertSucceeds(
+    aliceDb.collection("rides").doc(rideId).collection("bookings").doc(bookingId).update({
+      status: "cancelled",
+      updatedAt: expireAt,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("rides").doc(rideId).update({
+      availableSeats: 4,
+      updatedAt: expireAt,
+    })
+  );
+
+  // Invalid negative acceptDeadlineMs or reassignAttempt > 5 must fail
+  await assertFails(
+    bobDb.collection("rides").doc(rideId).collection("bookings").doc(bookingId2).set({
+      bookingId: bookingId2,
+      rideId,
+      driverUserId: ALICE_UID,
+      passengerUserId: BOB_UID,
+      passengerName: "Bob Kumar",
+      passengerPhone: bobPhone,
+      acceptDeadlineMs: 0,
+      reassignAttempt: 1,
+      seatsBooked: 1,
+      totalFare: 35,
+      boardingPinHash: "b".repeat(64),
+      status: "confirmed",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(bobPhone).collection("bookings").doc(bookingId2).set({
+      bookingId: bookingId2,
+      rideId,
+      driverUserId: ALICE_UID,
+      passengerUserId: BOB_UID,
+      driverPhone: ALICE_PHONE,
+      driverName: "Alice Auto",
+      vehicleNumber: "BR32AA1111",
+      vehicleType: "AUTO",
+      fromName: "Madhubani Station",
+      toName: "Benipatti",
+      acceptDeadlineMs: deadlineMs,
+      reassignAttempt: 7,
+      seatsBooked: 1,
+      totalFare: 35,
+      boardingPin: "1122",
+      status: "confirmed",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+
+  // Mutating acceptDeadlineMs after creation must fail
+  await assertFails(
+    bobDb.collection("users").doc(bobPhone).collection("bookings").doc(bookingId).update({
+      acceptDeadlineMs: deadlineMs + 60000,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+
 

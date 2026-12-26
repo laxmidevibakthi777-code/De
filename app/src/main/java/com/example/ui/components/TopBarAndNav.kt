@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -24,7 +26,6 @@ import androidx.compose.material.icons.filled.LocalTaxi
 import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.DirectionsBus
 import androidx.compose.material.icons.outlined.LocalTaxi
-import androidx.compose.material.icons.rounded.Commute
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -51,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -143,22 +145,16 @@ fun DesiRideTopAppBar(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.secondary,
-          ) {
-            Box(
-              modifier = Modifier.padding(6.dp),
-              contentAlignment = Alignment.Center,
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Commute,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondary,
-                modifier = Modifier.size(22.dp),
-              )
-            }
-          }
+          androidx.compose.foundation.Image(
+            painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.desiride_logo_mark),
+            contentDescription = copy.appTitle,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier =
+              Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .border(1.5.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.25f), RoundedCornerShape(10.dp)),
+          )
           Text(
             text = copy.appTitle,
             style = MaterialTheme.typography.titleLarge,
@@ -173,11 +169,21 @@ fun DesiRideTopAppBar(
           onClick = { showSosDialog = true },
           modifier = Modifier.testTag("top_bar_sos_button").padding(end = 4.dp),
         ) {
-          Icon(
-            imageVector = Icons.Rounded.ReportProblem,
-            contentDescription = copy.sosButtonLabel,
-            tint = MaterialTheme.colorScheme.error,
-          )
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.errorContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+            modifier = Modifier.size(34.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Rounded.ReportProblem,
+                contentDescription = copy.sosButtonLabel,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(19.dp),
+              )
+            }
+          }
         }
         if (showSosDialog) {
           EmergencySosDialog(
@@ -1024,12 +1030,19 @@ private fun LanguageSegment(
   text: String,
   isSelected: Boolean,
 ) {
+  val isBrightPrimary = MaterialTheme.colorScheme.primary.luminance() > 0.4f
   val bgColor =
-    if (isSelected) MaterialTheme.colorScheme.secondary
-    else MaterialTheme.colorScheme.primary.copy(alpha = 0f)
+    when {
+      !isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0f)
+      isBrightPrimary -> MaterialTheme.colorScheme.onPrimary
+      else -> MaterialTheme.colorScheme.secondary
+    }
   val textColor =
-    if (isSelected) MaterialTheme.colorScheme.onSecondary
-    else MaterialTheme.colorScheme.onPrimary
+    when {
+      !isSelected -> MaterialTheme.colorScheme.onPrimary
+      isBrightPrimary -> MaterialTheme.colorScheme.primary
+      else -> MaterialTheme.colorScheme.onSecondary
+    }
   Box(
     modifier =
       Modifier
@@ -1067,9 +1080,9 @@ fun DesiRideBottomBar(
       ) {
         val navColors =
           NavigationBarItemDefaults.colors(
-            selectedIconColor = MaterialTheme.colorScheme.primary,
-            selectedTextColor = MaterialTheme.colorScheme.primary,
-            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedIconColor = MaterialTheme.colorScheme.onSecondary,
+            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+            indicatorColor = MaterialTheme.colorScheme.secondary,
             unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
           )

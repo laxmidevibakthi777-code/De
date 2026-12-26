@@ -22,7 +22,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TripOrigin
 import com.example.util.LocationHelper
 import com.example.util.UpiPaymentHelper
+import androidx.compose.ui.graphics.luminance
 import kotlin.math.roundToInt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,6 +67,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -82,6 +86,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import com.example.ui.viewmodel.AutoReassignNotice
+import kotlinx.coroutines.delay
 import com.example.data.model.AppLanguage
 import com.example.data.model.BookingStatus
 import com.example.data.model.DriverRideUtils
@@ -96,6 +103,7 @@ import com.example.domain.liveDriverGeoPoint
 import com.example.ui.components.IndianNumberPlateBadge
 import com.example.ui.components.OsmdroidMapView
 import com.example.ui.state.LocalizedCopy
+import com.example.ui.theme.OnPrimaryWhite
 import com.example.ui.theme.SeatAvailableGreen
 import com.example.ui.theme.SeatFullRed
 import com.example.ui.theme.SeatLowAmber
@@ -118,8 +126,13 @@ fun MyBookingsScreen(
   userGpsLocation: GeoPointData = LocationHelper.DEFAULT_MADHUBANI_CENTER,
   hasRealGpsFix: Boolean = false,
   isDarkTheme: Boolean = false,
+  bookingsError: String? = null,
+  onRetryBookings: () -> Unit = {},
   onQuickRebook: (UserBookingDoc) -> Unit = {},
   onDriverArrivingAlert: (String) -> Unit = {},
+  isAutoReassigning: Boolean = false,
+  autoReassignNotice: AutoReassignNotice? = null,
+  onDismissAutoReassignNotice: () -> Unit = {},
 ) {
   val context = LocalContext.current
   var bookingToCancel by remember { mutableStateOf<UserBookingDoc?>(null) }
@@ -244,6 +257,163 @@ fun MyBookingsScreen(
         }
       }
 
+      if (isAutoReassigning) {
+        item(key = "auto_reassigning_banner") {
+          Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+            border = BorderStroke(1.5.dp, SeatLowAmber.copy(alpha = 0.7f)),
+            modifier = Modifier.fillMaxWidth().testTag("auto_reassigning_banner"),
+          ) {
+            Row(
+              modifier = Modifier.padding(14.dp).fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
+              Text(
+                text = copy.autoReassigningBannerText,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+              )
+            }
+          }
+        }
+      } else if (autoReassignNotice != null) {
+        item(key = "auto_reassign_notice_banner") {
+          when (autoReassignNotice) {
+            is AutoReassignNotice.Reassigned -> {
+              Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth().testTag("auto_reassign_status_banner"),
+              ) {
+                Row(
+                  modifier = Modifier.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+                  verticalAlignment = Alignment.Top,
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp).padding(top = 2.dp),
+                  )
+                  Spacer(modifier = Modifier.width(10.dp))
+                  Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Text(
+                      text = copy.autoReassignedBannerTitle,
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.ExtraBold,
+                      color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    Text(
+                      text =
+                        copy.autoReassignedBannerBody(
+                          oldDriverName = autoReassignNotice.previousDriverName,
+                          newDriverName = autoReassignNotice.newDriverName,
+                          boardingPin = autoReassignNotice.boardingPin,
+                        ),
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                  }
+                  IconButton(
+                    onClick = onDismissAutoReassignNotice,
+                    modifier = Modifier.testTag("dismiss_auto_reassign_notice"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Close,
+                      contentDescription = copy.dismissBannerButton,
+                      tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                  }
+                }
+              }
+            }
+            is AutoReassignNotice.Exhausted -> {
+              Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f)),
+                modifier = Modifier.fillMaxWidth().testTag("auto_reassign_status_banner"),
+              ) {
+                Column(
+                  modifier = Modifier.padding(14.dp),
+                  verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Schedule,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.error,
+                      modifier = Modifier.size(22.dp).padding(top = 2.dp),
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(
+                      modifier = Modifier.weight(1f),
+                      verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                      Text(
+                        text = copy.autoReassignNoDriverTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                      )
+                      Text(
+                        text =
+                          copy.autoReassignNoDriverBody(
+                            oldDriverName = autoReassignNotice.previousDriverName,
+                            reachedAttemptLimit = autoReassignNotice.reasonExhaustedAttempts,
+                          ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                      )
+                    }
+                    IconButton(
+                      onClick = onDismissAutoReassignNotice,
+                      modifier = Modifier.testTag("dismiss_auto_reassign_notice"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = copy.dismissBannerButton,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                      )
+                    }
+                  }
+                  Button(
+                    onClick = {
+                      onDismissAutoReassignNotice()
+                      onFindRideClick()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier =
+                      Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("auto_reassign_find_ride_button"),
+                  ) {
+                    Text(
+                      text = copy.findAnotherRideButton,
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
       if (isLoading && bookings.isEmpty()) {
         item(key = "loading_bookings") {
           Card(
@@ -263,6 +433,41 @@ fun MyBookingsScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
               )
+            }
+          }
+        }
+      } else if (bookingsError != null && bookings.isEmpty()) {
+        item(key = "bookings_error_state") {
+          Card(
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.error),
+            modifier = Modifier.fillMaxWidth().testTag("my_bookings_error_card"),
+          ) {
+            Column(
+              modifier = Modifier.padding(20.dp).fillMaxWidth(),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Text(
+                text = copy.bookingsLoadErrorTitle,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+              )
+              Text(
+                text = bookingsError,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                textAlign = TextAlign.Center,
+              )
+              Button(
+                onClick = onRetryBookings,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("my_bookings_retry_button"),
+              ) {
+                Text(copy.driverRefreshStatusButton, fontWeight = FontWeight.Bold)
+              }
             }
           }
         }
@@ -597,8 +802,110 @@ private fun BookingTrackerCard(
         }
       }
 
+      if (isActive) {
+        TripProgressStepStrip(
+          currentStatus = status,
+          copy = copy,
+        )
+      }
+
+      if (isActive && booking.reassignedFromDriverName.isNotBlank()) {
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+          modifier = Modifier.testTag("booking_reassigned_from_${booking.bookingId}"),
+        ) {
+          Text(
+            text = copy.reassignedFromDriverTag(booking.reassignedFromDriverName),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+          )
+        }
+      }
+
+      val acceptDeadlineMs = booking.effectiveAcceptDeadlineMs()
+      if (status == BookingStatus.CONFIRMED && acceptDeadlineMs > 0L) {
+        var timerNowMs by remember(booking.bookingId, acceptDeadlineMs) {
+          mutableLongStateOf(System.currentTimeMillis())
+        }
+        LaunchedEffect(booking.bookingId, status, acceptDeadlineMs) {
+          val initialSecs =
+            ((acceptDeadlineMs - timerNowMs).coerceAtLeast(0L) / 1000L).toInt().coerceIn(0, 60)
+          repeat(initialSecs) {
+            if (timerNowMs >= acceptDeadlineMs) return@LaunchedEffect
+            delay(1000L)
+            timerNowMs = System.currentTimeMillis()
+          }
+        }
+        val remainingSecs = DriverRideUtils.remainingAcceptSeconds(acceptDeadlineMs, timerNowMs)
+        val progress = DriverRideUtils.acceptProgressFraction(acceptDeadlineMs, timerNowMs)
+        val isUrgent = remainingSecs in 0..10
+        val timerBg =
+          if (isUrgent) MaterialTheme.colorScheme.errorContainer
+          else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
+        val timerAccent =
+          if (isUrgent) MaterialTheme.colorScheme.error
+          else SeatLowAmber
+        val timerFg =
+          if (isUrgent) MaterialTheme.colorScheme.onErrorContainer
+          else MaterialTheme.colorScheme.onSecondaryContainer
+
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = timerBg,
+          border = BorderStroke(1.dp, timerAccent.copy(alpha = 0.65f)),
+          modifier = Modifier.fillMaxWidth().testTag("rider_accept_countdown_${booking.bookingId}"),
+        ) {
+          Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Schedule,
+                contentDescription = null,
+                tint = timerAccent,
+                modifier = Modifier.size(17.dp),
+              )
+              Text(
+                text = copy.riderWaitingAcceptTimerLabel(remainingSecs),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.ExtraBold,
+                color = timerFg,
+              )
+            }
+            Text(
+              text = copy.riderAutoReassignHint,
+              style = MaterialTheme.typography.bodySmall,
+              color = timerFg.copy(alpha = 0.85f),
+            )
+            LinearProgressIndicator(
+              progress = { progress },
+              color = timerAccent,
+              trackColor = timerAccent.copy(alpha = 0.2f),
+              modifier = Modifier.fillMaxWidth().height(5.dp),
+            )
+          }
+        }
+      }
+
       // High-contrast 4-digit Boarding PIN badge (prominent on active rides)
       if (isActive && booking.boardingPin.isNotBlank()) {
+        val isBrightPrimaryCard = MaterialTheme.colorScheme.primary.luminance() > 0.4f
+        val pinBadgeBg =
+          if (isBrightPrimaryCard) MaterialTheme.colorScheme.onPrimary
+          else MaterialTheme.colorScheme.secondary
+        val pinBadgeText =
+          if (isBrightPrimaryCard) MaterialTheme.colorScheme.primary
+          else MaterialTheme.colorScheme.onSecondary
+        val keyIconTint =
+          if (isBrightPrimaryCard) MaterialTheme.colorScheme.onPrimary
+          else MaterialTheme.colorScheme.secondary
         Surface(
           shape = RoundedCornerShape(16.dp),
           color = MaterialTheme.colorScheme.primary,
@@ -617,7 +924,7 @@ private fun BookingTrackerCard(
                 Icon(
                   imageVector = Icons.Rounded.Key,
                   contentDescription = null,
-                  tint = MaterialTheme.colorScheme.secondary,
+                  tint = keyIconTint,
                   modifier = Modifier.size(18.dp),
                 )
                 Text(
@@ -643,14 +950,14 @@ private fun BookingTrackerCard(
             }
             Surface(
               shape = RoundedCornerShape(12.dp),
-              color = MaterialTheme.colorScheme.secondary,
+              color = pinBadgeBg,
             ) {
               Text(
                 text = booking.boardingPin,
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 3.sp,
-                color = MaterialTheme.colorScheme.onSecondary,
+                color = pinBadgeText,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
               )
             }
@@ -768,6 +1075,16 @@ private fun BookingTrackerCard(
         )
       }
 
+      if (booking.dropLabel.isNotBlank()) {
+        Text(
+          text = "${copy.bookedDropPrefix} ${booking.dropLabel}",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          fontWeight = FontWeight.Bold,
+          modifier = Modifier.testTag("booked_drop_label_${booking.bookingId}"),
+        )
+      }
+
       if (booking.pickupNote.isNotBlank()) {
         Text(
           text = "${copy.postRidePickupNotePrefix} ${booking.pickupNote}",
@@ -856,7 +1173,7 @@ private fun BookingTrackerCard(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          if (booking.totalFare > 0) {
+          if (booking.totalFare > 0 && (status == BookingStatus.ACCEPTED || status == BookingStatus.ONBOARD)) {
             Button(
               onClick = onPayViaUpi,
               shape = RoundedCornerShape(14.dp),
@@ -1005,12 +1322,100 @@ private fun BookingTrackerCard(
 }
 
 @Composable
+private fun TripProgressStepStrip(
+  currentStatus: BookingStatus,
+  copy: LocalizedCopy,
+) {
+  val currentStepIndex =
+    when (currentStatus) {
+      BookingStatus.CONFIRMED -> 0
+      BookingStatus.ACCEPTED -> 1
+      BookingStatus.ONBOARD -> 2
+      BookingStatus.COMPLETED, BookingStatus.CANCELLED -> 2
+    }
+  val steps =
+    listOf(
+      copy.tripStepRequested,
+      copy.tripStepAccepted,
+      copy.tripStepOnboard,
+    )
+  Surface(
+    shape = RoundedCornerShape(12.dp),
+    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+    modifier = Modifier.fillMaxWidth().testTag("booking_trip_progress_strip"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      steps.forEachIndexed { idx, label ->
+        val isCompleted = idx < currentStepIndex
+        val isCurrent = idx == currentStepIndex
+        val dotColor =
+          when {
+            isCompleted -> SeatAvailableGreen
+            isCurrent -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.outlineVariant
+          }
+        val textColor =
+          when {
+            isCompleted -> SeatAvailableGreen
+            isCurrent -> MaterialTheme.colorScheme.onSurface
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+          }
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+          modifier = Modifier.weight(1f),
+        ) {
+          Box(
+            modifier =
+              Modifier
+                .size(18.dp)
+                .clip(CircleShape)
+                .background(dotColor),
+            contentAlignment = Alignment.Center,
+          ) {
+            if (isCompleted) {
+              Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = null,
+                tint = OnPrimaryWhite,
+                modifier = Modifier.size(12.dp),
+              )
+            } else {
+              Text(
+                text = "${idx + 1}",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color =
+                  if (isCurrent) MaterialTheme.colorScheme.onPrimary
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+          Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (isCurrent || isCompleted) FontWeight.Bold else FontWeight.Normal,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
 private fun EmptyBookingsCard(
   copy: LocalizedCopy,
   onFindRideClick: () -> Unit,
 ) {
   Card(
-    shape = RoundedCornerShape(20.dp),
+    shape = RoundedCornerShape(22.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
     modifier = Modifier.fillMaxWidth(),
@@ -1020,12 +1425,20 @@ private fun EmptyBookingsCard(
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Icon(
-        imageVector = Icons.Rounded.DirectionsCar,
-        contentDescription = null,
-        tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(52.dp),
-      )
+      Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier.size(72.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = Icons.Rounded.DirectionsCar,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(36.dp),
+          )
+        }
+      }
       Text(
         text = copy.myBookingsEmptyTitle,
         style = MaterialTheme.typography.titleLarge,

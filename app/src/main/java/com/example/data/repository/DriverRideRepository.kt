@@ -44,6 +44,11 @@ interface DriverRideGateway {
     booking: RideBookingDoc,
   ): Result<Unit>
 
+  suspend fun expirePendingBooking(
+    rideId: String,
+    booking: RideBookingDoc,
+  ): Result<Unit> = declineBooking(rideId, booking)
+
   suspend fun verifyAndMarkPassengerOnboard(
     rideId: String,
     bookingId: String,
@@ -432,6 +437,27 @@ class DriverRideRepository(
   override suspend fun declineBooking(
     rideId: String,
     booking: RideBookingDoc,
+  ): Result<Unit> =
+    cancelDriverBookingInternal(
+      rideId = rideId,
+      booking = booking,
+      confirmedOnly = false,
+    )
+
+  override suspend fun expirePendingBooking(
+    rideId: String,
+    booking: RideBookingDoc,
+  ): Result<Unit> =
+    cancelDriverBookingInternal(
+      rideId = rideId,
+      booking = booking,
+      confirmedOnly = true,
+    )
+
+  private suspend fun cancelDriverBookingInternal(
+    rideId: String,
+    booking: RideBookingDoc,
+    confirmedOnly: Boolean,
   ): Result<Unit> {
     val path = "$COLLECTION_RIDES/$rideId/$SUBCOLLECTION_BOOKINGS/${booking.bookingId}"
     return try {
@@ -461,15 +487,27 @@ class DriverRideRepository(
           val rideSnap = transaction.get(rideRef)
 
           val currentStatus = rideBookingSnap.getString("status").orEmpty()
-          if (currentStatus != BookingStatus.CONFIRMED.value &&
-            currentStatus != BookingStatus.ACCEPTED.value
-          ) {
-            throw IllegalStateException("Only pending or accepted bookings can be declined.")
+          val isAllowedStatus =
+            if (confirmedOnly) {
+              currentStatus == BookingStatus.CONFIRMED.value
+            } else {
+              currentStatus == BookingStatus.CONFIRMED.value ||
+                currentStatus == BookingStatus.ACCEPTED.value
+            }
+          if (!isAllowedStatus) {
+            throw IllegalStateException(
+              if (confirmedOnly) "Pending booking is no longer awaiting confirmation."
+              else "Only pending or accepted bookings can be declined."
+            )
           }
 
           transaction.update(rideBookingRef, cancelPayload)
 
-          if (rideSnap.exists() && rideSnap.getString("status") == RideLifecycleStatus.ACTIVE.value) {
+          val rideStatus = rideSnap.getString("status").orEmpty()
+          if (rideSnap.exists() &&
+            (rideStatus == RideLifecycleStatus.ACTIVE.value ||
+              rideStatus == RideLifecycleStatus.IN_PROGRESS.value)
+          ) {
             val currentAvailable = (rideSnap.getLong("availableSeats") ?: 0L).toInt()
             val totalSeats =
               (rideSnap.getLong("totalSeats") ?: (currentAvailable + booking.seatsBooked).toLong())

@@ -249,10 +249,12 @@ fun BestMatchRideCard(
           icon = Icons.Rounded.NearMe,
           text = distanceLabel,
         )
-        SmartMetricChip(
-          icon = Icons.Rounded.Speed,
-          text = smartMatch.formattedSpeedLabel(language, copy.smartStationaryLabel),
-        )
+        if ((ride.driverSpeedKmh ?: 0.0) >= 5.0) {
+          SmartMetricChip(
+            icon = Icons.Rounded.Speed,
+            text = smartMatch.formattedSpeedLabel(language, copy.smartStationaryLabel),
+          )
+        }
         SmartMetricChip(
           icon = Icons.Rounded.EventSeat,
           text = "${ride.availableSeats}/${ride.totalSeats}",

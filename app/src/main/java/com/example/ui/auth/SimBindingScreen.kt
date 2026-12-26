@@ -107,7 +107,6 @@ import com.example.ui.legal.LegalPolicies
 import com.example.ui.legal.PrivacyPolicyScreen
 import com.example.ui.legal.SingleConsentCheckbox
 import com.example.ui.legal.TermsAndConditionsScreen
-import com.example.ui.theme.PrimaryGreen
 import com.example.ui.theme.SeatLowAmber
 import com.example.ui.theme.VerifiedBadgeBg
 import com.example.ui.theme.VerifiedBadgeFg
@@ -1418,7 +1417,7 @@ private fun ChecklistRow(
 private fun HeroSecurityCard(copy: LocalizedCopy) {
   val gradient =
     Brush.linearGradient(
-      colors = listOf(PrimaryGreen, MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)),
+      colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)),
     )
   Surface(
     shape = RoundedCornerShape(18.dp),

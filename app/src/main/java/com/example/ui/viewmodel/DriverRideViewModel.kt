@@ -67,6 +67,7 @@ enum class DriverRideToastType {
   RIDE_CANCELLED,
   REQUEST_ACCEPTED,
   REQUEST_ALREADY_TAKEN,
+  BOOKING_TIMED_OUT,
 }
 
 data class DriverRideUiState(
@@ -193,6 +194,7 @@ class DriverRideViewModel(
   },
   private val liveBroadcastPollIntervalMs: Long = 8_000L,
   private val clockMs: () -> Long = { System.currentTimeMillis() },
+  private val autoExpireEnabled: Boolean = true,
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(DriverRideUiState())
@@ -200,6 +202,7 @@ class DriverRideViewModel(
 
   private var activeRideJob: Job? = null
   private var bookingsJob: Job? = null
+  private var bookingExpiryJob: Job? = null
   private var searchingRequestsJob: Job? = null
   private var searchDebounceJob: Job? = null
   private var reverseGeocodeJob: Job? = null
@@ -214,6 +217,7 @@ class DriverRideViewModel(
   private var observedDriverUid: String? = null
   private var observedBookingsRideId: String? = null
   private var initializedVehicleSeats: Boolean = false
+  private val autoExpiringBookingIds = mutableSetOf<String>()
 
   fun startObserving(driverUserId: String, vehicleType: VehicleType) {
     if (!initializedVehicleSeats) {
@@ -257,6 +261,7 @@ class DriverRideViewModel(
               observeBookingsForRide(ride.rideId, driverUserId)
             } else {
               bookingsJob?.cancel()
+              bookingExpiryJob?.cancel()
               observedBookingsRideId = null
               _uiState.update { it.copy(bookings = emptyList()) }
             }
@@ -407,6 +412,7 @@ class DriverRideViewModel(
     val status = active?.resolvedStatus()
     if (
       repo == null ||
+        broadcastAppContext == null ||
         !isAppForegrounded ||
         !state.isLiveLocationSharingEnabled ||
         active == null ||
@@ -550,7 +556,74 @@ class DriverRideViewModel(
           }
           .collect { list ->
             _uiState.update { it.copy(bookings = list) }
+            scheduleBookingExpiryCheck(list)
           }
+      }
+  }
+
+  private fun scheduleBookingExpiryCheck(bookings: List<RideBookingDoc>) {
+    bookingExpiryJob?.cancel()
+    val repo = repository ?: return
+    if (!autoExpireEnabled) return
+
+    val earliestPending =
+      bookings
+        .filter {
+          it.resolvedStatus() == BookingStatus.CONFIRMED &&
+            it.effectiveAcceptDeadlineMs() > 0L &&
+            it.bookingId !in autoExpiringBookingIds
+        }
+        .minByOrNull { it.effectiveAcceptDeadlineMs() }
+        ?: return
+
+    val deadlineMs = earliestPending.effectiveAcceptDeadlineMs()
+    bookingExpiryJob =
+      viewModelScope.launch {
+        val waitMs = (deadlineMs - clockMs()).coerceAtLeast(0L)
+        if (waitMs > 0L) {
+          delay(waitMs)
+        }
+        // Protect virtual-clock tests where coroutine delay completes without wall-clock advancing.
+        if (clockMs() + 150L < deadlineMs) return@launch
+
+        val activeRide = _uiState.value.activeRide ?: return@launch
+        val latest =
+          _uiState.value.bookings.firstOrNull { it.bookingId == earliestPending.bookingId }
+            ?: return@launch
+        if (latest.resolvedStatus() != BookingStatus.CONFIRMED) return@launch
+        if (_uiState.value.acceptingBookingId == latest.bookingId ||
+          _uiState.value.decliningBookingId == latest.bookingId
+        ) {
+          return@launch
+        }
+        if (!autoExpiringBookingIds.add(latest.bookingId)) return@launch
+
+        try {
+          repo
+            .expirePendingBooking(activeRide.rideId, latest)
+            .onSuccess {
+              _uiState.update { state ->
+                val updatedBookings =
+                  state.bookings.map { item ->
+                    if (item.bookingId == latest.bookingId) {
+                      item.copy(status = BookingStatus.CANCELLED.value)
+                    } else {
+                      item
+                    }
+                  }
+                state.copy(
+                  bookings = updatedBookings,
+                  toastEventId = state.toastEventId + 1,
+                  toastType = DriverRideToastType.BOOKING_TIMED_OUT,
+                )
+              }
+              val remaining =
+                _uiState.value.bookings.filter { it.bookingId != latest.bookingId }
+              scheduleBookingExpiryCheck(remaining)
+            }
+        } finally {
+          autoExpiringBookingIds.remove(latest.bookingId)
+        }
       }
   }
 
@@ -1648,6 +1721,7 @@ class DriverRideViewModel(
   override fun onCleared() {
     activeRideJob?.cancel()
     bookingsJob?.cancel()
+    bookingExpiryJob?.cancel()
     searchingRequestsJob?.cancel()
     searchDebounceJob?.cancel()
     reverseGeocodeJob?.cancel()

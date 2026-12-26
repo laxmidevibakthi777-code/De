@@ -238,6 +238,9 @@ class LiveDriverTrackingTest {
             pickupLocation: PlaceLocation?,
             phoneVerifiedViaHint: Boolean?,
             dropLocation: PlaceLocation?,
+            acceptDeadlineMs: Long?,
+            reassignAttempt: Int,
+            reassignedFromDriverName: String,
           ): Result<UserBookingDoc> = error("unused")
 
           override suspend fun cancelSeatTransaction(

@@ -299,6 +299,15 @@ interface LocalizedCopy {
   val bookingPayCashUpiNote: String
   val bookingConfirmingLabel: String
   val bookingSoldOutAlert: String
+  val bookingRideUnavailableAlert: String
+  val bookingOfflineError: String
+  val bookingPhoneMissingError: String
+  val bookingPermissionDeniedError: String
+  val bookingServerUnavailableError: String
+  val bookingNotCancellableError: String
+  val bookingNoPickupPinWarning: String
+  val bookingRefreshRidesButton: String
+  val bookingsLoadErrorTitle: String
   val bookingGenericError: String
   val myBookingsTitle: String
   val myBookingsSubtitle: String
@@ -595,6 +604,71 @@ interface LocalizedCopy {
   val driverOffPathDetailBoth: String
   val driverOffPathDetailDirection: String
   val bookedDropPrefix: String
+  // Driver accept timer & auto-reassign
+  val bookingTimedOutToast: String
+  val urgentAcceptLabel: String
+  val riderAutoReassignHint: String
+  val autoReassigningBannerText: String
+  val autoReassignedBannerTitle: String
+  val autoReassignNoDriverTitle: String
+  val findAnotherRideButton: String
+  // Daily commuter UX helpers
+  val searchCardGreeting: String
+  val quickPlacesTitle: String
+  val tripStepRequested: String
+  val tripStepAccepted: String
+  val tripStepOnboard: String
+  val driverStepPostHint: String
+
+  fun driverAcceptTimerLabel(seconds: Int): String =
+    if (language == AppLanguage.HINDI) {
+      "स्वीकार करने का समय: ${seconds} सेकंड"
+    } else {
+      "Accept within ${seconds}s"
+    }
+
+  fun riderWaitingAcceptTimerLabel(seconds: Int): String =
+    if (language == AppLanguage.HINDI) {
+      "ड्राइवर की पुष्टि का इंतज़ार • ${seconds} सेकंड"
+    } else {
+      "Waiting for driver accept • ${seconds}s"
+    }
+
+  fun reassignedFromDriverTag(previousDriverName: String): String =
+    if (language == AppLanguage.HINDI) {
+      "${previousDriverName.ifBlank { "पिछले ड्राइवर" }} से ऑटो-शिफ्ट"
+    } else {
+      "Auto-moved from ${previousDriverName.ifBlank { "previous driver" }}"
+    }
+
+  fun autoReassignedBannerBody(
+    oldDriverName: String,
+    newDriverName: String,
+    boardingPin: String,
+  ): String =
+    if (language == AppLanguage.HINDI) {
+      "${oldDriverName.ifBlank { "पिछले ड्राइवर" }} ने समय पर स्वीकार नहीं किया — आपकी सीट अब $newDriverName के साथ पक्की हो गई है। नया PIN: $boardingPin"
+    } else {
+      "${oldDriverName.ifBlank { "Previous driver" }} didn't confirm in time — moved your booking to $newDriverName. New PIN: $boardingPin"
+    }
+
+  fun autoReassignNoDriverBody(
+    oldDriverName: String,
+    reachedAttemptLimit: Boolean,
+  ): String =
+    if (language == AppLanguage.HINDI) {
+      if (reachedAttemptLimit) {
+        "कई ड्राइवरों ने समय पर स्वीकार नहीं किया। कृपया नज़दीकी सवारी फिर से खोजें।"
+      } else {
+        "${oldDriverName.ifBlank { "ड्राइवर" }} के बाद अभी कोई और खाली सीट वाला ड्राइवर उपलब्ध नहीं है। कृपया सवारी खोजें पर टैप करें।"
+      }
+    } else {
+      if (reachedAttemptLimit) {
+        "Tried multiple nearby drivers without confirmation. Tap below to refresh available shared rides."
+      } else {
+        "No other open-seat driver matched right now after ${oldDriverName.ifBlank { "the previous driver" }}. Tap below to check newly posted rides."
+      }
+    }
 
   fun offPathDetourBadge(detourKm: Double): String {
     val formatted = "%.1f".format(detourKm.coerceAtLeast(0.1))
@@ -959,6 +1033,15 @@ private object HindiCopy : LocalizedCopy {
   override val bookingPayCashUpiNote = "ड्राइवर को सीधे नकद या UPI दें।"
   override val bookingConfirmingLabel = "बुक हो रहा है..."
   override val bookingSoldOutAlert = "माफ़ करें, सीट अभी बुक हो गई है।"
+  override val bookingRideUnavailableAlert = "यह सवारी अब उपलब्ध नहीं है। दूसरी सवारी चुनें।"
+  override val bookingOfflineError = "इंटरनेट बंद है। नेटवर्क चालू करके दोबारा कोशिश करें।"
+  override val bookingPhoneMissingError = "बुकिंग से पहले अपना मोबाइल नंबर सत्यापित करें।"
+  override val bookingPermissionDeniedError = "यह बुकिंग अनुमति नहीं है। अपना अकाउंट जांचें या फिर से साइन इन करें।"
+  override val bookingServerUnavailableError = "सर्वर से अभी संपर्क नहीं हो पा रहा। कुछ सेकंड बाद दोबारा कोशिश करें।"
+  override val bookingNotCancellableError = "यह बुकिंग अब रद्द नहीं की जा सकती (यात्रा शुरू या पूरी हो चुकी है)।"
+  override val bookingNoPickupPinWarning = "आपका पिकअप पिन सेट नहीं है। ड्राइवर को खोजने में आसानी के लिए नीचे लैंडमार्क लिखें।"
+  override val bookingRefreshRidesButton = "सवारियाँ रिफ़्रेश करें"
+  override val bookingsLoadErrorTitle = "बुकिंग लोड नहीं हो सकीं"
   override val bookingGenericError = "बुकिंग नहीं हो सकी। दोबारा कोशिश करें।"
   override val myBookingsTitle = "मेरी बुकिंग"
   override val myBookingsSubtitle = "PIN और स्थिति"
@@ -1246,6 +1329,19 @@ private object HindiCopy : LocalizedCopy {
   override val driverOffPathDetailBoth = "पिकअप और ड्रॉप दोनों आपके रास्ते से बाहर हैं।"
   override val driverOffPathDetailDirection = "यात्री दूसरी दिशा में जाना चाहता है।"
   override val bookedDropPrefix = "ड्रॉप:"
+  override val bookingTimedOutToast = "45 सेकंड में स्वीकार न होने से बुकिंग अपने-आप रद्द होकर सीट खाली हुई।"
+  override val urgentAcceptLabel = "जल्दी करें"
+  override val riderAutoReassignHint = "जवाब न मिलने पर बुकिंग अपने-आप अगले बेस्ट ड्राइवर को जाएगी"
+  override val autoReassigningBannerText = "समय समाप्त • अगले बेस्ट ड्राइवर को सीट शिफ्ट कर रहे हैं..."
+  override val autoReassignedBannerTitle = "नया ड्राइवर अपने-आप चुना गया!"
+  override val autoReassignNoDriverTitle = "अभी कोई अन्य ड्राइवर उपलब्ध नहीं"
+  override val findAnotherRideButton = "अन्य सवारी खोजें"
+  override val searchCardGreeting = "आज कहाँ जाना है?"
+  override val quickPlacesTitle = "त्वरित स्थान"
+  override val tripStepRequested = "रिक्वेस्ट"
+  override val tripStepAccepted = "मंज़ूर"
+  override val tripStepOnboard = "सवार"
+  override val driverStepPostHint = "1. रास्ता चुनें  •  2. किराया व समय  •  3. पब्लिश करें"
 }
 
 private object EnglishCopy : LocalizedCopy {
@@ -1491,6 +1587,15 @@ private object EnglishCopy : LocalizedCopy {
   override val bookingPayCashUpiNote = "Pay Cash or UPI directly to driver."
   override val bookingConfirmingLabel = "Booking..."
   override val bookingSoldOutAlert = "Seat just sold out."
+  override val bookingRideUnavailableAlert = "This ride is no longer available. Please pick another ride."
+  override val bookingOfflineError = "You are offline. Check internet and try again."
+  override val bookingPhoneMissingError = "Please verify your mobile number before booking."
+  override val bookingPermissionDeniedError = "Booking was not permitted. Please check your account or sign in again."
+  override val bookingServerUnavailableError = "Server temporarily unavailable. Please try again in a moment."
+  override val bookingNotCancellableError = "This booking can no longer be cancelled."
+  override val bookingNoPickupPinWarning = "No pickup pin attached. Add a landmark below so the driver can find you."
+  override val bookingRefreshRidesButton = "Refresh Rides"
+  override val bookingsLoadErrorTitle = "Could not load bookings"
   override val bookingGenericError = "Booking failed. Try again."
   override val myBookingsTitle = "My Bookings"
   override val myBookingsSubtitle = "PIN & status"
@@ -1778,6 +1883,19 @@ private object EnglishCopy : LocalizedCopy {
   override val driverOffPathDetailBoth = "Both pickup and drop are outside your main route."
   override val driverOffPathDetailDirection = "Rider is travelling in a different direction."
   override val bookedDropPrefix = "Drop:"
+  override val bookingTimedOutToast = "Pending booking expired after 45s and the seat is open again."
+  override val urgentAcceptLabel = "Hurry"
+  override val riderAutoReassignHint = "Auto-moves to next best driver if no reply"
+  override val autoReassigningBannerText = "Accept time ended • Moving booking to next best driver..."
+  override val autoReassignedBannerTitle = "Auto-Assigned to Next Driver!"
+  override val autoReassignNoDriverTitle = "No Other Driver Free Right Now"
+  override val findAnotherRideButton = "Find Another Ride"
+  override val searchCardGreeting = "Where to today?"
+  override val quickPlacesTitle = "Quick Places"
+  override val tripStepRequested = "Requested"
+  override val tripStepAccepted = "Accepted"
+  override val tripStepOnboard = "Onboard"
+  override val driverStepPostHint = "1. Route  •  2. Fare & Time  •  3. Publish"
 }
 
 fun localizedCopy(language: AppLanguage): LocalizedCopy =
