@@ -16,6 +16,10 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 
@@ -37,8 +41,20 @@ data class UserProfileDoc(
   val deviceId: String = "",
   val role: String = "rider",
   val driverStatus: String = "none",
+  val accountStatus: String = "active",
+  val blockReason: String = "",
+  val blockedBy: String = "",
+  @ServerTimestamp val blockedAt: Timestamp? = null,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun isAccountBlocked(): Boolean = accountStatus == "blocked"
+}
+
+data class AccountBlockStatus(
+  val blocked: Boolean = false,
+  val reason: String = "",
+  val verifiedPhoneNumber: String = "",
 )
 
 interface UserProfileGateway {
@@ -64,6 +80,9 @@ interface UserProfileGateway {
 
   suspend fun findAllUserProfilesForCurrentUser(): Result<List<UserProfileDoc>> =
     findExistingUserProfileForCurrentUser().map { listOfNotNull(it) }
+
+  fun observeAccountBlockStatus(userId: String): Flow<AccountBlockStatus> =
+    flowOf(AccountBlockStatus())
 }
 
 class AuthRepository(
@@ -275,8 +294,100 @@ class AuthRepository(
     return findAllUserProfilesForCurrentUser().map { it.firstOrNull() }
   }
 
+  override fun observeAccountBlockStatus(
+    userId: String,
+  ): Flow<AccountBlockStatus> =
+    callbackFlow {
+      val cleanUid = userId.trim()
+      if (cleanUid.isBlank()) {
+        trySend(AccountBlockStatus())
+        close()
+        return@callbackFlow
+      }
+
+      val lock = Any()
+      var markerBlocked = false
+      var markerReason = ""
+      var markerPhone = ""
+      var userDocBlocked = false
+      var userDocReason = ""
+      var userDocPhone = ""
+
+      fun emitCombined() {
+        val blocked = markerBlocked || userDocBlocked
+        val reason =
+          when {
+            markerReason.isNotBlank() -> markerReason
+            userDocReason.isNotBlank() -> userDocReason
+            else -> ""
+          }
+        val phone =
+          when {
+            userDocPhone.isNotBlank() -> userDocPhone
+            markerPhone.isNotBlank() -> markerPhone
+            else -> ""
+          }
+        trySend(
+          AccountBlockStatus(
+            blocked = blocked,
+            reason = reason,
+            verifiedPhoneNumber = phone,
+          )
+        )
+      }
+
+      val markerReg =
+        db.collection(COLLECTION_BLOCKED_USERS)
+          .document(cleanUid)
+          .addSnapshotListener { snapshot, error ->
+            if (error != null) {
+              if (auth.currentUser?.uid == cleanUid) {
+                handleFirestoreError(error, OperationType.GET, "$COLLECTION_BLOCKED_USERS/$cleanUid")
+              }
+              return@addSnapshotListener
+            }
+            synchronized(lock) {
+              markerBlocked = snapshot != null && snapshot.exists()
+              markerReason = snapshot?.getString("reason").orEmpty()
+              markerPhone = snapshot?.getString("verifiedPhoneNumber").orEmpty()
+              emitCombined()
+            }
+          }
+
+      val userReg =
+        db.collection(COLLECTION_USERS)
+          .whereEqualTo("userId", cleanUid)
+          .addSnapshotListener { snapshot, error ->
+            if (error != null) {
+              if (auth.currentUser?.uid == cleanUid) {
+                handleFirestoreError(error, OperationType.LIST, COLLECTION_USERS)
+              }
+              return@addSnapshotListener
+            }
+            synchronized(lock) {
+              val blockedDoc =
+                snapshot?.documents?.firstOrNull { doc ->
+                  doc.getString("accountStatus") == "blocked"
+                }
+              userDocBlocked = blockedDoc != null
+              userDocReason = blockedDoc?.getString("blockReason").orEmpty()
+              userDocPhone =
+                blockedDoc?.getString("verifiedPhoneNumber").orEmpty().ifBlank {
+                  blockedDoc?.id.orEmpty()
+                }
+              emitCombined()
+            }
+          }
+
+      awaitClose {
+        markerReg.remove()
+        userReg.remove()
+      }
+    }
+
   private companion object {
     const val COLLECTION_USERS = "users"
+    const val COLLECTION_BLOCKED_USERS = "blocked_users"
     const val FIRESTORE_SYNC_TIMEOUT_MS = 10_000L
     const val CACHE_LOOKUP_TIMEOUT_MS = 3_000L
   }

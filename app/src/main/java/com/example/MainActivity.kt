@@ -48,7 +48,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.AppLanguage
 import com.example.data.remote.FirestoreProvider
+import com.example.data.repository.AccountBlockStatus
+import com.example.data.repository.AuthRepository
 import com.example.data.repository.DriverKycRepository
+import com.example.ui.auth.AccountBlockedScreen
 import com.example.ui.auth.AuthLockStage
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.FirebaseConfigMissingScreen
@@ -217,13 +220,31 @@ fun DesiRideRoot() {
         viewModel(key = "admin_portal_$uid", factory = AdminPortalViewModel.factory(context))
       val simUiState by simBindingViewModel.uiState.collectAsStateWithLifecycle()
       val driverUiState by driverViewModel.uiState.collectAsStateWithLifecycle()
+      val authRepository = remember(context) { AuthRepository(context.applicationContext) }
+      val accountBlockStatus by
+        remember(uid, authRepository) { authRepository.observeAccountBlockStatus(uid) }
+          .collectAsStateWithLifecycle(initialValue = AccountBlockStatus())
+      val isAccountBlocked = !isAdmin && accountBlockStatus.blocked
+
+      LaunchedEffect(isAccountBlocked) {
+        if (isAccountBlocked) {
+          driverRideViewModel.setLiveLocationForegroundContext(context, isForeground = false)
+        }
+      }
 
       LaunchedEffect(uid) {
         simBindingViewModel.checkHardwareLockAndSims(context)
       }
 
-      LaunchedEffect(uid, isAdmin, simUiState.stage, simUiState.boundRecord?.phoneNumber, simUiState.boundRecord?.role) {
-        if (simUiState.stage == AuthLockStage.UNLOCKED_MAIN_APP) {
+      LaunchedEffect(
+        uid,
+        isAdmin,
+        isAccountBlocked,
+        simUiState.stage,
+        simUiState.boundRecord?.phoneNumber,
+        simUiState.boundRecord?.role,
+      ) {
+        if (!isAccountBlocked && simUiState.stage == AuthLockStage.UNLOCKED_MAIN_APP) {
           val isDriverOrAdmin = simUiState.boundRecord?.role == "driver" || isAdmin
           if (isDriverOrAdmin) {
             driverViewModel.startObserving(userId = uid, isAdmin = isAdmin)
@@ -236,6 +257,10 @@ fun DesiRideRoot() {
               mainViewModel.startObservingMyBookings(
                 riderPhone = boundPhone,
                 riderUserId = uid,
+              )
+              mainViewModel.startObservingMyRideRequest(
+                riderUserId = uid,
+                riderPhone = boundPhone,
               )
               FcmTokenHelper.syncCurrentFcmToken(context, boundPhone)
             }
@@ -252,10 +277,16 @@ fun DesiRideRoot() {
         }
       }
 
-      LaunchedEffect(uid, driverUiState.myApplication?.status, simUiState.stage, simUiState.boundRecord?.role) {
+      LaunchedEffect(
+        uid,
+        isAccountBlocked,
+        driverUiState.myApplication?.status,
+        simUiState.stage,
+        simUiState.boundRecord?.role,
+      ) {
         val approvedApp = driverUiState.myApplication?.takeIf { it.status == "approved" }
         val isDriverOrAdmin = simUiState.boundRecord?.role == "driver" || isAdmin
-        if (simUiState.stage == AuthLockStage.UNLOCKED_MAIN_APP && approvedApp != null && isDriverOrAdmin) {
+        if (!isAccountBlocked && simUiState.stage == AuthLockStage.UNLOCKED_MAIN_APP && approvedApp != null && isDriverOrAdmin) {
           driverRideViewModel.startObserving(
             driverUserId = uid,
             vehicleType = approvedApp.resolvedVehicleType(),
@@ -265,7 +296,9 @@ fun DesiRideRoot() {
       }
 
       LifecycleEventEffect(Lifecycle.Event.ON_START) {
-        driverRideViewModel.setLiveLocationForegroundContext(context, isForeground = true)
+        if (!isAccountBlocked) {
+          driverRideViewModel.setLiveLocationForegroundContext(context, isForeground = true)
+        }
       }
 
       LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
@@ -274,17 +307,34 @@ fun DesiRideRoot() {
 
       LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         simBindingViewModel.checkHardwareLockAndSims(context)
+        driverRideViewModel.onAppResumedFromMaps()
       }
 
-      when (simUiState.stage) {
-        AuthLockStage.CHECKING -> {
-          Box(
-            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
-            contentAlignment = Alignment.Center,
-          ) {
-            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+      if (isAccountBlocked) {
+        AccountBlockedScreen(
+          phoneNumber =
+            accountBlockStatus.verifiedPhoneNumber.ifBlank {
+              simUiState.boundRecord?.phoneNumber.orEmpty()
+            },
+          blockReason = accountBlockStatus.reason,
+          language = mainUiState.selectedLanguage,
+          onToggleLanguage = mainViewModel::toggleLanguage,
+          onSignOut = {
+            FcmTokenHelper.clearCachedVerifiedPhone(context)
+            simBindingViewModel.logoutAndRebindSim()
+            signOutFromGoogle(credentialManager = credentialManager, scope = scope)
+          },
+        )
+      } else {
+        when (simUiState.stage) {
+          AuthLockStage.CHECKING -> {
+            Box(
+              modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+              contentAlignment = Alignment.Center,
+            ) {
+              CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+            }
           }
-        }
 
         AuthLockStage.STAGE_A_PHONE_HINT,
         AuthLockStage.STAGE_A_PROFILE_SETUP -> {
@@ -381,6 +431,7 @@ fun DesiRideRoot() {
             onUpgradeToDriver = { simBindingViewModel.upgradeRoleToDriver(context) },
           )
         }
+      }
       }
     }
   }
@@ -522,11 +573,19 @@ fun DesiRideApp(
           DriverRideToastType.TRIP_STARTED -> copy.tripStartedToast
           DriverRideToastType.TRIP_COMPLETED -> copy.tripCompletedToast
           DriverRideToastType.RIDE_CANCELLED -> copy.rideCancelledToast
+          DriverRideToastType.REQUEST_ACCEPTED -> copy.requestAcceptedToast
+          DriverRideToastType.REQUEST_ALREADY_TAKEN -> copy.requestAlreadyTakenToast
           null -> null
         }
       if (!msg.isNullOrBlank()) {
         snackbarHostState.showSnackbar(msg)
       }
+    }
+  }
+
+  LaunchedEffect(uiState.acceptedDispatchEventId) {
+    if (uiState.acceptedDispatchEventId > 0) {
+      snackbarHostState.showSnackbar(copy.driverAcceptedRedirectToast)
     }
   }
 
@@ -737,6 +796,32 @@ fun DesiRideApp(
               null
             },
             onBookClick = { ride -> mainViewModel.openBookingDialog(ride, userId) },
+            onSelectBookingMode = mainViewModel::selectBookingMode,
+            onSelectDispatchVehicle = mainViewModel::setDispatchVehiclePreference,
+            onDispatchSeatsChanged = mainViewModel::setDispatchSeats,
+            onDispatchPickupNoteChanged = mainViewModel::setDispatchPickupNote,
+            onRequestInstantRide = {
+              val phone = boundPhoneNumber?.trim().orEmpty()
+              if (phone.isBlank()) {
+                coroutineScope.launch { snackbarHostState.showSnackbar(copy.simNotVerifiedError) }
+              } else {
+                mainViewModel.sendInstantRideRequest(
+                  riderPhone = phone,
+                  riderName = boundFullName.orEmpty().ifBlank { "Desiride Passenger" },
+                  phoneVerifiedViaHint = isPhoneHintVerified,
+                  onError = { msg ->
+                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                  },
+                )
+              }
+            },
+            onCancelInstantRequest = {
+              mainViewModel.cancelActiveRideRequest(
+                onError = { msg ->
+                  coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                },
+              )
+            },
             onToggleSavePlace = mainViewModel::toggleFavoritePlace,
             onRemoveSavedPlace = mainViewModel::removeFavoritePlace,
             onApplyRecentRoute = mainViewModel::applyRecentRoute,
@@ -851,10 +936,30 @@ fun DesiRideApp(
                     driverName = approvedApp.driverName,
                     vehicleType = approvedApp.resolvedVehicleType(),
                     vehicleNumber = approvedApp.vehicleNumber,
+                    driverUserId = userId,
                     language = uiState.selectedLanguage,
                     copy = copy,
                     onBackClick = driverViewModel::backToGate,
                     onOpenPostRide = driverViewModel::openPostRide,
+                    onAcceptIncomingRequest = { req ->
+                      driverRideViewModel.acceptIncomingRequest(
+                        context = context,
+                        request = req,
+                        driverKyc = approvedApp,
+                      )
+                    },
+                    onSkipIncomingRequest = { req ->
+                      driverRideViewModel.skipIncomingRequest(req.requestId)
+                    },
+                    onMapsNavigationLaunched = { rId, bId, phase, label ->
+                      driverRideViewModel.recordMapsNavigationLaunch(
+                        rideId = rId,
+                        bookingId = bId,
+                        phase = phase,
+                        label = label,
+                      )
+                    },
+                    onDismissMapsReturnBanner = driverRideViewModel::dismissMapsReturnBanner,
                     onCallPassenger = { phone ->
                       val cleanPhone = SafeUriHelper.sanitizePhoneForDial(phone)
                       if (cleanPhone.isBlank()) {
@@ -1150,6 +1255,18 @@ fun DesiRideApp(
               } else {
                 "User access updated."
               },
+          )
+        },
+        currentAdminUid = userId,
+        onBlockOrUnblockUser = { targetUser, blocked, reason ->
+          adminPortalViewModel.setUserBlocked(
+            context = context,
+            user = targetUser,
+            blocked = blocked,
+            reason = reason,
+            successNotice =
+              if (blocked) copy.adminBlockSuccessNotice else copy.adminUnblockSuccessNotice,
+            selfBlockNotice = copy.adminCannotBlockSelfError,
           )
         },
       )

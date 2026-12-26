@@ -34,9 +34,15 @@ data class AdminUserDoc(
   val deviceId: String = "",
   val role: String = "rider",
   val driverStatus: String = "none",
+  val accountStatus: String = "active",
+  val blockReason: String = "",
+  val blockedBy: String = "",
+  @ServerTimestamp val blockedAt: Timestamp? = null,
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
-)
+) {
+  fun isAccountBlocked(): Boolean = accountStatus == "blocked"
+}
 
 interface AdminPortalGateway {
   fun observeAllUsers(): Flow<List<AdminUserDoc>>
@@ -48,6 +54,13 @@ interface AdminPortalGateway {
     role: String,
     driverStatus: String,
   ): Result<Unit>
+
+  suspend fun setUserBlocked(
+    verifiedPhoneNumber: String,
+    targetUserId: String,
+    blocked: Boolean,
+    reason: String = "",
+  ): Result<Unit> = Result.success(Unit)
 
   suspend fun updateRideStatus(
     rideId: String,
@@ -179,6 +192,93 @@ class AdminPortalRepository(
     }
   }
 
+  override suspend fun setUserBlocked(
+    verifiedPhoneNumber: String,
+    targetUserId: String,
+    blocked: Boolean,
+    reason: String,
+  ): Result<Unit> {
+    val cleanPhone = verifiedPhoneNumber.trim()
+    val path = "${DriverKycRepository.COLLECTION_USERS}/$cleanPhone"
+    return try {
+      val adminUid = requireSignedInAdmin()
+      require(cleanPhone.matches(Regex("^\\+[0-9]{10,15}$"))) { "Invalid phone ID." }
+
+      val userRef = db.collection(DriverKycRepository.COLLECTION_USERS).document(cleanPhone)
+      val resolvedTargetUid =
+        targetUserId.trim().ifBlank {
+          userRef.get().await().getString("userId").orEmpty().trim()
+        }
+      require(!(blocked && resolvedTargetUid.isNotBlank() && resolvedTargetUid == adminUid)) {
+        "Cannot block your own active admin account."
+      }
+
+      val adminIdentifier =
+        auth.currentUser?.email?.takeIf { it.isNotBlank() } ?: adminUid
+      val cleanReason = if (blocked) reason.trim().take(300) else ""
+
+      val batch = db.batch()
+      if (blocked) {
+        batch.update(
+          userRef,
+          mapOf(
+            "accountStatus" to ACCOUNT_STATUS_BLOCKED,
+            "blockReason" to cleanReason,
+            "blockedBy" to adminIdentifier,
+            "blockedAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        if (resolvedTargetUid.isNotBlank()) {
+          val blockedRef = db.collection(COLLECTION_BLOCKED_USERS).document(resolvedTargetUid)
+          batch.set(
+            blockedRef,
+            mapOf(
+              "userId" to resolvedTargetUid,
+              "verifiedPhoneNumber" to cleanPhone,
+              "reason" to cleanReason,
+              "blockedBy" to adminIdentifier,
+              "createdAt" to FieldValue.serverTimestamp(),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            ),
+          )
+        }
+      } else {
+        batch.update(
+          userRef,
+          mapOf(
+            "accountStatus" to ACCOUNT_STATUS_ACTIVE,
+            "blockReason" to "",
+            "blockedBy" to "",
+            "updatedAt" to FieldValue.serverTimestamp(),
+          ),
+        )
+        if (resolvedTargetUid.isNotBlank()) {
+          val otherBlockedProfile =
+            db.collection(DriverKycRepository.COLLECTION_USERS)
+              .whereEqualTo("userId", resolvedTargetUid)
+              .get()
+              .await()
+              .documents
+              .any { doc ->
+                doc.id != cleanPhone && doc.getString("accountStatus") == ACCOUNT_STATUS_BLOCKED
+              }
+          if (!otherBlockedProfile) {
+            batch.delete(db.collection(COLLECTION_BLOCKED_USERS).document(resolvedTargetUid))
+          }
+        }
+      }
+
+      batch.commit().await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, path)
+      Result.failure(e)
+    }
+  }
+
   override suspend fun updateRideStatus(
     rideId: String,
     newStatus: RideLifecycleStatus,
@@ -272,6 +372,9 @@ class AdminPortalRepository(
   }
 
   private companion object {
+    const val COLLECTION_BLOCKED_USERS = "blocked_users"
+    const val ACCOUNT_STATUS_ACTIVE = "active"
+    const val ACCOUNT_STATUS_BLOCKED = "blocked"
     val VALID_ROLES = setOf("rider", "driver")
     val VALID_DRIVER_STATUSES = setOf("none", "pending", "verified")
   }

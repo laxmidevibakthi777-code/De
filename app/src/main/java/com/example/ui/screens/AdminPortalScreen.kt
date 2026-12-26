@@ -28,10 +28,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -68,6 +70,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.AppLanguage
 import com.example.data.model.RideDoc
 import com.example.data.model.RideLifecycleStatus
@@ -104,6 +107,8 @@ fun AdminPortalScreen(
   onUserFilterChange: (AdminUserFilter) -> Unit,
   onUserSearchChange: (String) -> Unit,
   onUpdateUserRole: (AdminUserDoc, String, String) -> Unit,
+  currentAdminUid: String = "",
+  onBlockOrUnblockUser: (AdminUserDoc, Boolean, String) -> Unit = { _, _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   BackHandler { onLockAndExit() }
@@ -112,6 +117,8 @@ fun AdminPortalScreen(
   val pendingKycCount = driverUiState.adminApplications.count { it.status == "pending" }
   var pendingRideAction by remember { mutableStateOf<Pair<RideDoc, RideLifecycleStatus>?>(null) }
   var pendingUserAction by remember { mutableStateOf<Triple<AdminUserDoc, String, String>?>(null) }
+  var pendingBlockAction by remember { mutableStateOf<Pair<AdminUserDoc, Boolean>?>(null) }
+  var blockReasonDraft by remember { mutableStateOf("") }
 
   Surface(
     color = MaterialTheme.colorScheme.background,
@@ -299,11 +306,16 @@ fun AdminPortalScreen(
         AdminPortalTab.USERS ->
           AdminUsersTab(
             portalState = portalState,
+            currentAdminUid = currentAdminUid,
             isHindi = isHindi,
             onFilterChange = onUserFilterChange,
             onSearchChange = onUserSearchChange,
             onRequestRoleChange = { user, role, driverStatus ->
               pendingUserAction = Triple(user, role, driverStatus)
+            },
+            onRequestBlockToggle = { user, shouldBlock ->
+              blockReasonDraft = ""
+              pendingBlockAction = user to shouldBlock
             },
           )
       }
@@ -391,6 +403,118 @@ fun AdminPortalScreen(
       },
     )
   }
+
+  pendingBlockAction?.let { (targetUser, shouldBlock) ->
+    val displayName = targetUser.fullName.ifBlank { targetUser.verifiedPhoneNumber }
+    val roleLabel =
+      if (targetUser.role == "driver") {
+        if (isHindi) "ड्राइवर" else "Driver"
+      } else {
+        if (isHindi) "यात्री" else "Rider"
+      }
+    AlertDialog(
+      onDismissRequest = {
+        pendingBlockAction = null
+        blockReasonDraft = ""
+      },
+      properties = DialogProperties(usePlatformDefaultWidth = false),
+      modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 440.dp),
+      title = {
+        Text(
+          text =
+            if (shouldBlock) {
+              if (isHindi) "खाता ब्लॉक करें?" else "Block Account?"
+            } else {
+              if (isHindi) "खाता अनब्लॉक करें?" else "Unblock Account?"
+            },
+          fontWeight = FontWeight.Bold,
+        )
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            text =
+              if (shouldBlock) {
+                if (isHindi) {
+                  "$displayName (${targetUser.verifiedPhoneNumber} • $roleLabel) ब्लॉक हो जाएगा और जब तक अनब्लॉक न किया जाए, ऐप का उपयोग नहीं कर सकेगा।"
+                } else {
+                  "$displayName (${targetUser.verifiedPhoneNumber} • $roleLabel) will be immediately locked out of their account until unblocked."
+                }
+              } else {
+                if (isHindi) {
+                  "$displayName (${targetUser.verifiedPhoneNumber} • $roleLabel) का खाता फिर से सक्रिय किया जाएगा ताकि वे ऐप का उपयोग कर सकें।"
+                } else {
+                  "$displayName (${targetUser.verifiedPhoneNumber} • $roleLabel) will regain full access to use their Desiride account."
+                }
+              },
+            style = MaterialTheme.typography.bodyMedium,
+          )
+          if (shouldBlock) {
+            OutlinedTextField(
+              value = blockReasonDraft,
+              onValueChange = { blockReasonDraft = it.take(300) },
+              label = {
+                Text(if (isHindi) "कारण (वैकल्पिक)" else "Reason (optional)")
+              },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth().testTag("admin_block_reason_input"),
+            )
+          } else if (targetUser.blockReason.isNotBlank()) {
+            Surface(
+              color = MaterialTheme.colorScheme.surfaceVariant,
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = "${if (isHindi) "पिछला कारण:" else "Previous reason:"} ${targetUser.blockReason}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(10.dp),
+              )
+            }
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onBlockOrUnblockUser(targetUser, shouldBlock, blockReasonDraft.trim())
+            pendingBlockAction = null
+            blockReasonDraft = ""
+          },
+          colors =
+            ButtonDefaults.buttonColors(
+              containerColor = if (shouldBlock) MaterialTheme.colorScheme.error else SeatAvailableGreen,
+            ),
+          modifier =
+            Modifier
+              .heightIn(min = 48.dp)
+              .testTag(if (shouldBlock) "admin_confirm_block_user" else "admin_confirm_unblock_user"),
+        ) {
+          Text(
+            text =
+              if (shouldBlock) {
+                if (isHindi) "ब्लॉक करें" else "Block Account"
+              } else {
+                if (isHindi) "अनब्लॉक करें" else "Unblock Account"
+              },
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = {
+            pendingBlockAction = null
+            blockReasonDraft = ""
+          },
+          modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+          Text(copy.dialogCancel)
+        }
+      },
+    )
+  }
 }
 
 @Composable
@@ -448,9 +572,15 @@ private fun AdminOverviewTab(
             title = if (isHindi) "कुल यूज़र्स" else "Registered Users",
             value = "${portalState.users.size}",
             subtitle =
-              "${portalState.totalDrivers} ${if (isHindi) "ड्राइवर" else "drivers"} • ${portalState.totalRiders} ${if (isHindi) "यात्री" else "riders"}",
+              buildString {
+                append("${portalState.totalDrivers} ${if (isHindi) "ड्राइवर" else "drivers"} • ")
+                append("${portalState.totalRiders} ${if (isHindi) "यात्री" else "riders"}")
+                if (portalState.blockedUsersCount > 0) {
+                  append(" • ${portalState.blockedUsersCount} ${if (isHindi) "ब्लॉक" else "blocked"}")
+                }
+              },
             icon = Icons.Rounded.People,
-            highlight = false,
+            highlight = portalState.blockedUsersCount > 0,
             onClick = { onJumpTab(AdminPortalTab.USERS) },
             modifier = Modifier.weight(1f).testTag("kpi_users"),
           )
@@ -793,10 +923,12 @@ private fun AdminRidesTab(
 @Composable
 private fun AdminUsersTab(
   portalState: AdminPortalUiState,
+  currentAdminUid: String,
   isHindi: Boolean,
   onFilterChange: (AdminUserFilter) -> Unit,
   onSearchChange: (String) -> Unit,
   onRequestRoleChange: (AdminUserDoc, String, String) -> Unit,
+  onRequestBlockToggle: (AdminUserDoc, Boolean) -> Unit,
 ) {
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
@@ -825,12 +957,18 @@ private fun AdminUsersTab(
                 AdminUserFilter.ALL -> if (isHindi) "सभी" else "All"
                 AdminUserFilter.DRIVERS -> if (isHindi) "ड्राइवर" else "Drivers"
                 AdminUserFilter.RIDERS -> if (isHindi) "यात्री" else "Riders"
+                AdminUserFilter.BLOCKED ->
+                  if (portalState.blockedUsersCount > 0) {
+                    if (isHindi) "ब्लॉक (${portalState.blockedUsersCount})" else "Blocked (${portalState.blockedUsersCount})"
+                  } else {
+                    if (isHindi) "ब्लॉक" else "Blocked"
+                  }
               }
             FilterChip(
               selected = portalState.userFilter == filter,
               onClick = { onFilterChange(filter) },
               label = { Text(label) },
-              modifier = Modifier.heightIn(min = 48.dp),
+              modifier = Modifier.heightIn(min = 48.dp).testTag("admin_user_filter_${filter.name.lowercase()}"),
             )
           }
         }
@@ -860,10 +998,23 @@ private fun AdminUsersTab(
       } else {
         items(portalState.filteredUsers, key = { it.verifiedPhoneNumber }) { user ->
           val isBusy = portalState.busyUserPhone == user.verifiedPhoneNumber
+          val isBlocked = user.isAccountBlocked()
+          val isSelfAdmin = currentAdminUid.isNotBlank() && user.userId == currentAdminUid
           Card(
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            colors =
+              CardDefaults.cardColors(
+                containerColor =
+                  if (isBlocked) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.22f)
+                  else MaterialTheme.colorScheme.surface
+              ),
+            border =
+              BorderStroke(
+                width = if (isBlocked) 1.5.dp else 1.dp,
+                color =
+                  if (isBlocked) MaterialTheme.colorScheme.error
+                  else MaterialTheme.colorScheme.outlineVariant,
+              ),
             modifier = Modifier.fillMaxWidth().testTag("admin_user_card_${user.verifiedPhoneNumber}"),
           ) {
             Column(
@@ -877,16 +1028,25 @@ private fun AdminUsersTab(
                 Surface(
                   shape = CircleShape,
                   color =
-                    if (user.role == "driver") MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.surfaceVariant,
+                    when {
+                      isBlocked -> MaterialTheme.colorScheme.errorContainer
+                      user.role == "driver" -> MaterialTheme.colorScheme.primaryContainer
+                      else -> MaterialTheme.colorScheme.surfaceVariant
+                    },
                   modifier = Modifier.size(40.dp),
                 ) {
                   Box(contentAlignment = Alignment.Center) {
                     Icon(
                       imageVector =
-                        if (user.role == "driver") Icons.Rounded.DirectionsCar else Icons.Rounded.People,
+                        when {
+                          isBlocked -> Icons.Rounded.Block
+                          user.role == "driver" -> Icons.Rounded.DirectionsCar
+                          else -> Icons.Rounded.People
+                        },
                       contentDescription = null,
-                      tint = MaterialTheme.colorScheme.primary,
+                      tint =
+                        if (isBlocked) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.primary,
                       modifier = Modifier.size(20.dp),
                     )
                   }
@@ -917,20 +1077,57 @@ private fun AdminUsersTab(
                       else MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                 }
+                Column(
+                  horizontalAlignment = Alignment.End,
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color =
+                      if (user.driverStatus == "verified") VerifiedBadgeBg
+                      else MaterialTheme.colorScheme.surfaceVariant,
+                  ) {
+                    Text(
+                      text = "${user.role.uppercase()} • ${user.driverStatus}",
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      color =
+                        if (user.driverStatus == "verified") VerifiedBadgeFg
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                  }
+                  if (isBlocked) {
+                    Surface(
+                      shape = RoundedCornerShape(10.dp),
+                      color = MaterialTheme.colorScheme.errorContainer,
+                    ) {
+                      Text(
+                        text = if (isHindi) "ब्लॉक" else "BLOCKED",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier =
+                          Modifier
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .testTag("admin_user_blocked_badge_${user.verifiedPhoneNumber}"),
+                      )
+                    }
+                  }
+                }
+              }
+
+              if (isBlocked && user.blockReason.isNotBlank()) {
                 Surface(
                   shape = RoundedCornerShape(10.dp),
-                  color =
-                    if (user.driverStatus == "verified") VerifiedBadgeBg
-                    else MaterialTheme.colorScheme.surfaceVariant,
+                  color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                  modifier = Modifier.fillMaxWidth(),
                 ) {
                   Text(
-                    text = "${user.role.uppercase()} • ${user.driverStatus}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color =
-                      if (user.driverStatus == "verified") VerifiedBadgeFg
-                      else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    text = "${if (isHindi) "कारण:" else "Reason:"} ${user.blockReason}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                   )
                 }
               }
@@ -939,7 +1136,7 @@ private fun AdminUsersTab(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                if (user.role != "driver" || user.driverStatus != "verified") {
+                if (!isBlocked && (user.role != "driver" || user.driverStatus != "verified")) {
                   Button(
                     onClick = { onRequestRoleChange(user, "driver", "verified") },
                     enabled = !isBusy,
@@ -958,12 +1155,12 @@ private fun AdminUsersTab(
                     )
                   }
                 }
-                if (user.role == "driver") {
+                if (!isBlocked && user.role == "driver") {
                   OutlinedButton(
                     onClick = { onRequestRoleChange(user, "rider", "none") },
                     enabled = !isBusy,
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
                     modifier =
                       Modifier
                         .weight(1f)
@@ -975,6 +1172,56 @@ private fun AdminUsersTab(
                       style = MaterialTheme.typography.labelMedium,
                       fontWeight = FontWeight.Bold,
                       maxLines = 1,
+                    )
+                  }
+                }
+              }
+
+              if (!isSelfAdmin) {
+                if (isBlocked) {
+                  Button(
+                    onClick = { onRequestBlockToggle(user, false) },
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = SeatAvailableGreen),
+                    modifier =
+                      Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_unblock_user_${user.verifiedPhoneNumber}"),
+                  ) {
+                    Icon(Icons.Rounded.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                      text = if (isHindi) "खाता अनब्लॉक करें" else "Unblock Account",
+                      style = MaterialTheme.typography.labelMedium,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+                } else {
+                  OutlinedButton(
+                    onClick = { onRequestBlockToggle(user, true) },
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier =
+                      Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("admin_block_user_${user.verifiedPhoneNumber}"),
+                  ) {
+                    Icon(Icons.Rounded.Block, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                      text =
+                        if (user.role == "driver") {
+                          if (isHindi) "ड्राइवर खाता ब्लॉक करें" else "Block Driver Account"
+                        } else {
+                          if (isHindi) "यूज़र खाता ब्लॉक करें" else "Block User Account"
+                        },
+                      style = MaterialTheme.typography.labelMedium,
+                      fontWeight = FontWeight.Bold,
                     )
                   }
                 }

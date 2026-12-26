@@ -10,6 +10,8 @@ import com.example.data.repository.AdminPortalGateway
 import com.example.data.repository.AdminPortalRepository
 import com.example.data.repository.AdminUserDoc
 import com.example.util.NetworkHelper
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +32,7 @@ enum class AdminUserFilter {
   ALL,
   DRIVERS,
   RIDERS,
+  BLOCKED,
 }
 
 enum class AdminRideFilter {
@@ -59,6 +62,7 @@ data class AdminPortalUiState(
 ) {
   val totalDrivers: Int get() = users.count { it.role == "driver" }
   val totalRiders: Int get() = users.count { it.role == "rider" }
+  val blockedUsersCount: Int get() = users.count { it.isAccountBlocked() }
   val verifiedDriversCount: Int get() = users.count { it.driverStatus == "verified" }
   val activeRidesCount: Int get() = rides.count { it.resolvedStatus() == RideLifecycleStatus.ACTIVE }
   val inProgressRidesCount: Int get() = rides.count { it.resolvedStatus() == RideLifecycleStatus.IN_PROGRESS }
@@ -78,11 +82,13 @@ data class AdminPortalUiState(
             AdminUserFilter.ALL -> true
             AdminUserFilter.DRIVERS -> user.role == "driver"
             AdminUserFilter.RIDERS -> user.role == "rider"
+            AdminUserFilter.BLOCKED -> user.isAccountBlocked()
           }
         val matchesQuery =
           q.isBlank() ||
             user.fullName.lowercase().contains(q) ||
-            user.verifiedPhoneNumber.lowercase().contains(q)
+            user.verifiedPhoneNumber.lowercase().contains(q) ||
+            user.blockReason.lowercase().contains(q)
         matchesRole && matchesQuery
       }
     }
@@ -114,6 +120,9 @@ data class AdminPortalUiState(
 class AdminPortalViewModel(
   private val repository: AdminPortalGateway?,
   private val onlineChecker: (Context) -> Boolean = { NetworkHelper.isOnline(it) },
+  private val currentAdminUidProvider: () -> String? = {
+    runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+  },
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(AdminPortalUiState())
@@ -269,6 +278,43 @@ class AdminPortalViewModel(
             it.copy(
               busyUserPhone = null,
               errorMessage = err.localizedMessage ?: "Could not update user.",
+            )
+          }
+        }
+    }
+  }
+
+  fun setUserBlocked(
+    context: Context,
+    user: AdminUserDoc,
+    blocked: Boolean,
+    reason: String,
+    successNotice: String,
+    selfBlockNotice: String = "You cannot block your own active admin account.",
+  ) {
+    val repo = repository ?: return
+    val currentAdminUid = currentAdminUidProvider()?.trim().orEmpty()
+    if (blocked && user.userId.isNotBlank() && currentAdminUid.isNotBlank() && user.userId == currentAdminUid) {
+      _uiState.update { it.copy(errorMessage = selfBlockNotice, statusMessage = null) }
+      return
+    }
+    if (!onlineChecker(context)) {
+      _uiState.update { it.copy(errorMessage = "Offline — please reconnect to update account block status.") }
+      return
+    }
+    val phoneNumber = user.verifiedPhoneNumber
+    viewModelScope.launch {
+      _uiState.update { it.copy(busyUserPhone = phoneNumber, errorMessage = null, statusMessage = null) }
+      val result = repo.setUserBlocked(phoneNumber, user.userId, blocked, reason)
+      result
+        .onSuccess {
+          _uiState.update { it.copy(busyUserPhone = null, statusMessage = successNotice) }
+        }
+        .onFailure { err ->
+          _uiState.update {
+            it.copy(
+              busyUserPhone = null,
+              errorMessage = err.localizedMessage ?: "Could not update account block status.",
             )
           }
         }

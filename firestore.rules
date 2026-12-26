@@ -29,6 +29,11 @@ service cloud.firestore {
       );
     }
 
+    function isBlockedUser() {
+      return isSignedIn() && !isAdmin() &&
+        exists(/databases/$(database)/documents/blocked_users/$(request.auth.uid));
+    }
+
     function isValidTokenId(id) {
       return id is string && id.size() >= 6 && id.size() <= 32 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -70,6 +75,23 @@ service cloud.firestore {
              data.deviceId.size() <= 128 &&
              data.role in ['rider', 'driver'] &&
              data.driverStatus in ['none', 'pending', 'verified'] &&
+             (!('accountStatus' in data) || data.accountStatus in ['active', 'blocked']) &&
+             (!('blockReason' in data) || (data.blockReason is string && data.blockReason.size() <= 300)) &&
+             (!('blockedBy' in data) || (data.blockedBy is string && data.blockedBy.size() <= 128)) &&
+             (!('blockedAt' in data) || data.blockedAt == null || (data.blockedAt is timestamp && data.blockedAt <= request.time)) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidBlockedUser(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             isValidPhoneId(data.verifiedPhoneNumber) &&
+             (!('reason' in data) || (data.reason is string && data.reason.size() <= 300)) &&
+             (!('blockedBy' in data) || (data.blockedBy is string && data.blockedBy.size() <= 128)) &&
              data.createdAt is timestamp &&
              data.createdAt <= request.time &&
              data.updatedAt is timestamp &&
@@ -117,11 +139,23 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
+    match /blocked_users/{userId} {
+      allow get: if isSignedIn() && (isAdmin() || request.auth.uid == userId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+                               incoming().userId == userId &&
+                               incoming().keys().hasAll(['userId', 'verifiedPhoneNumber', 'createdAt', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['userId', 'verifiedPhoneNumber', 'reason', 'blockedBy', 'createdAt', 'updatedAt']) &&
+                               isValidBlockedUser(incoming());
+      allow delete: if isAdmin();
+    }
+
     match /pending_verifications/{token} {
       allow get: if isSignedIn() && isValidTokenId(token) && resource != null && existing().userId == request.auth.uid;
       allow list: if isSignedIn() && existing().userId == request.auth.uid;
 
       allow create: if isSignedIn() &&
+                       !isBlockedUser() &&
                        isValidTokenId(token) &&
                        incoming().userId == request.auth.uid &&
                        incoming().token == token &&
@@ -131,6 +165,7 @@ service cloud.firestore {
                        isValidPendingVerification(incoming());
 
       allow update: if isSignedIn() &&
+                       !isBlockedUser() &&
                        isValidTokenId(token) &&
                        resource != null &&
                        existing().userId == request.auth.uid &&
@@ -153,6 +188,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
 
       allow create: if isSignedIn() &&
+                       !isBlockedUser() &&
                        isValidPhoneId(verifiedPhoneNumber) &&
                        incoming().userId == request.auth.uid &&
                        incoming().verifiedPhoneNumber == verifiedPhoneNumber &&
@@ -172,25 +208,28 @@ service cloud.firestore {
                          (isAdmin() &&
                           incoming().boundSubscriptionId == existing().boundSubscriptionId &&
                           incoming().deviceId == existing().deviceId &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'driverStatus', 'updatedAt'])) ||
-                         (existing().userId == request.auth.uid &&
-                          incoming().role == existing().role &&
-                          incoming().driverStatus == existing().driverStatus &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'selfiePhotoData', 'biometricEnabled', 'fcmToken', 'boundSubscriptionId', 'deviceId', 'updatedAt'])) ||
-                         (existing().userId == request.auth.uid &&
-                          existing().role == 'rider' &&
-                          incoming().role == 'driver' &&
-                          incoming().driverStatus == existing().driverStatus &&
-                          incoming().boundSubscriptionId == existing().boundSubscriptionId &&
-                          incoming().deviceId == existing().deviceId &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])) ||
-                         (existing().userId == request.auth.uid &&
-                          existing().driverStatus == 'none' &&
-                          incoming().role == existing().role &&
-                          incoming().driverStatus == 'pending' &&
-                          incoming().boundSubscriptionId == existing().boundSubscriptionId &&
-                          incoming().deviceId == existing().deviceId &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['driverStatus', 'updatedAt']))
+                          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'driverStatus', 'accountStatus', 'blockReason', 'blockedBy', 'blockedAt', 'updatedAt'])) ||
+                         (!isBlockedUser() &&
+                          existing().get('accountStatus', 'active') != 'blocked' && (
+                            (existing().userId == request.auth.uid &&
+                             incoming().role == existing().role &&
+                             incoming().driverStatus == existing().driverStatus &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'selfiePhotoData', 'biometricEnabled', 'fcmToken', 'boundSubscriptionId', 'deviceId', 'updatedAt'])) ||
+                            (existing().userId == request.auth.uid &&
+                             existing().role == 'rider' &&
+                             incoming().role == 'driver' &&
+                             incoming().driverStatus == existing().driverStatus &&
+                             incoming().boundSubscriptionId == existing().boundSubscriptionId &&
+                             incoming().deviceId == existing().deviceId &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])) ||
+                            (existing().userId == request.auth.uid &&
+                             existing().driverStatus == 'none' &&
+                             incoming().role == existing().role &&
+                             incoming().driverStatus == 'pending' &&
+                             incoming().boundSubscriptionId == existing().boundSubscriptionId &&
+                             incoming().deviceId == existing().deviceId &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['driverStatus', 'updatedAt']))
+                          ))
                        );
 
       allow delete: if false;
@@ -207,11 +246,18 @@ service cloud.firestore {
         );
 
         allow create: if isSignedIn() &&
+                         !isBlockedUser() &&
                          isValidPhoneId(verifiedPhoneNumber) &&
                          isValidRideId(bookingId) &&
                          incoming().bookingId == bookingId &&
                          incoming().passengerUserId == request.auth.uid &&
-                         incoming().status == 'confirmed' &&
+                         (
+                           incoming().status == 'confirmed' ||
+                           (incoming().status == 'accepted' &&
+                            exists(/databases/$(database)/documents/rides/$(incoming().rideId)/bookings/$(bookingId)) &&
+                            get(/databases/$(database)/documents/rides/$(incoming().rideId)/bookings/$(bookingId)).data.passengerUserId == request.auth.uid &&
+                            get(/databases/$(database)/documents/rides/$(incoming().rideId)/bookings/$(bookingId)).data.driverUserId == incoming().driverUserId)
+                         ) &&
                          incoming().keys().hasAll([
                            'bookingId', 'rideId', 'driverUserId', 'passengerUserId',
                            'driverPhone', 'driverName', 'vehicleNumber', 'vehicleType',
@@ -222,13 +268,16 @@ service cloud.firestore {
                            'bookingId', 'rideId', 'driverUserId', 'passengerUserId',
                            'driverPhone', 'driverName', 'vehicleNumber', 'vehicleType',
                            'fromName', 'toName', 'pickupNote',
-                           'pickupLat', 'pickupLng', 'pickupLabel', 'phoneVerifiedViaHint',
+                           'pickupLat', 'pickupLng', 'pickupLabel',
+                           'dropLat', 'dropLng', 'dropLabel',
+                           'sourceRequestId', 'phoneVerifiedViaHint',
                            'seatsBooked', 'totalFare',
                            'boardingPin', 'status', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidUserBooking(incoming());
 
         allow update: if isSignedIn() &&
+                         (isAdmin() || !isBlockedUser()) &&
                          isValidPhoneId(verifiedPhoneNumber) &&
                          isValidRideId(bookingId) &&
                          resource != null &&
@@ -261,6 +310,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
 
       allow create: if isSignedIn() &&
+                       !isBlockedUser() &&
                        isValidPhoneId(verifiedPhoneNumber) &&
                        incoming().userId == request.auth.uid &&
                        incoming().verifiedPhoneNumber == verifiedPhoneNumber &&
@@ -279,7 +329,8 @@ service cloud.firestore {
                          (isAdmin() &&
                           incoming().status in ['approved', 'rejected'] &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'reviewedBy', 'updatedAt'])) ||
-                         (existing().userId == request.auth.uid &&
+                         (!isBlockedUser() &&
+                          existing().userId == request.auth.uid &&
                           existing().status in ['pending', 'rejected'] &&
                           incoming().status == 'pending' &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['driverName', 'villageName', 'vehicleType', 'vehicleNumber', 'licenseNumber', 'selfiePhotoData', 'vehiclePlatePhotoData', 'idCardPhotoData', 'status', 'rejectionReason', 'updatedAt']))
@@ -296,12 +347,14 @@ service cloud.firestore {
       return hash is string && hash.size() == 9 && hash.matches('^[0-9b-hjkmnp-z]{9}$');
     }
 
+    function isApprovedDriverDocForPhone(phone) {
+      return exists(/databases/$(database)/documents/driver_kyc_applications/$(phone)) &&
+             get(/databases/$(database)/documents/driver_kyc_applications/$(phone)).data.userId == request.auth.uid &&
+             get(/databases/$(database)/documents/driver_kyc_applications/$(phone)).data.status == 'approved';
+    }
+
     function isApprovedDriverForPhone(phone) {
-      return isAdmin() || (
-        exists(/databases/$(database)/documents/driver_kyc_applications/$(phone)) &&
-        get(/databases/$(database)/documents/driver_kyc_applications/$(phone)).data.userId == request.auth.uid &&
-        get(/databases/$(database)/documents/driver_kyc_applications/$(phone)).data.status == 'approved'
-      );
+      return isAdmin() || isApprovedDriverDocForPhone(phone);
     }
 
     function isValidRide(data) {
@@ -337,6 +390,8 @@ service cloud.firestore {
              data.toLng is number && data.toLng >= -180 && data.toLng <= 180 &&
              isValidGeohash9(data.dropGeohash) &&
              (!('landmarkNote' in data) || (data.landmarkNote is string && data.landmarkNote.size() <= 120)) &&
+             (!('stopLocations' in data) || (data.stopLocations is list && data.stopLocations.size() <= 10)) &&
+             (!('sourceRequestId' in data) || isValidRideId(data.sourceRequestId)) &&
              data.routePolylinePoints is list &&
              data.routePolylinePoints.size() >= 2 &&
              data.routePolylinePoints.size() <= 150 &&
@@ -373,6 +428,10 @@ service cloud.firestore {
              (!('pickupLat' in data) || (data.pickupLat is number && data.pickupLat >= -90 && data.pickupLat <= 90)) &&
              (!('pickupLng' in data) || (data.pickupLng is number && data.pickupLng >= -180 && data.pickupLng <= 180)) &&
              (!('pickupLabel' in data) || (data.pickupLabel is string && data.pickupLabel.size() <= 120)) &&
+             (!('dropLat' in data) || (data.dropLat is number && data.dropLat >= -90 && data.dropLat <= 90)) &&
+             (!('dropLng' in data) || (data.dropLng is number && data.dropLng >= -180 && data.dropLng <= 180)) &&
+             (!('dropLabel' in data) || (data.dropLabel is string && data.dropLabel.size() <= 120)) &&
+             (!('sourceRequestId' in data) || isValidRideId(data.sourceRequestId)) &&
              (!('phoneVerifiedViaHint' in data) || data.phoneVerifiedViaHint is bool) &&
              data.seatsBooked is int && data.seatsBooked >= 1 && data.seatsBooked <= 10 &&
              data.totalFare is int && data.totalFare >= 1 && data.totalFare <= 100000 &&
@@ -408,6 +467,10 @@ service cloud.firestore {
              (!('pickupLat' in data) || (data.pickupLat is number && data.pickupLat >= -90 && data.pickupLat <= 90)) &&
              (!('pickupLng' in data) || (data.pickupLng is number && data.pickupLng >= -180 && data.pickupLng <= 180)) &&
              (!('pickupLabel' in data) || (data.pickupLabel is string && data.pickupLabel.size() <= 120)) &&
+             (!('dropLat' in data) || (data.dropLat is number && data.dropLat >= -90 && data.dropLat <= 90)) &&
+             (!('dropLng' in data) || (data.dropLng is number && data.dropLng >= -180 && data.dropLng <= 180)) &&
+             (!('dropLabel' in data) || (data.dropLabel is string && data.dropLabel.size() <= 120)) &&
+             (!('sourceRequestId' in data) || isValidRideId(data.sourceRequestId)) &&
              (!('phoneVerifiedViaHint' in data) || data.phoneVerifiedViaHint is bool) &&
              data.seatsBooked is int && data.seatsBooked >= 1 && data.seatsBooked <= 10 &&
              data.totalFare is int && data.totalFare >= 1 && data.totalFare <= 100000 &&
@@ -415,6 +478,41 @@ service cloud.firestore {
              data.status in ['confirmed', 'accepted', 'onboard', 'completed', 'cancelled'] &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRideRequestCore(data) {
+      return isValidRideId(data.requestId) &&
+             isValidRideId(data.bookingId) &&
+             data.passengerUserId is string && data.passengerUserId.size() <= 128 &&
+             data.passengerName is string && data.passengerName.size() >= 2 && data.passengerName.size() <= 80 &&
+             isValidPhoneId(data.passengerPhone) &&
+             data.fromName is string && data.fromName.size() >= 2 && data.fromName.size() <= 120 &&
+             data.fromLat is number && data.fromLat >= -90 && data.fromLat <= 90 &&
+             data.fromLng is number && data.fromLng >= -180 && data.fromLng <= 180 &&
+             isValidGeohash9(data.pickupGeohash) &&
+             data.toName is string && data.toName.size() >= 2 && data.toName.size() <= 120 &&
+             data.toLat is number && data.toLat >= -90 && data.toLat <= 90 &&
+             data.toLng is number && data.toLng >= -180 && data.toLng <= 180 &&
+             isValidGeohash9(data.dropGeohash) &&
+             data.vehiclePreference in ['ANY', 'E_RICKSHAW', 'AUTO', 'BIKE', 'BOLERO'] &&
+             data.seatsRequested is int && data.seatsRequested >= 1 && data.seatsRequested <= 10 &&
+             data.distanceKm is number && data.distanceKm >= 0.1 && data.distanceKm <= 3500 &&
+             data.durationMins is int && data.durationMins >= 1 && data.durationMins <= 6000 &&
+             data.estimatedFare is int && data.estimatedFare >= 1 && data.estimatedFare <= 100000 &&
+             data.boardingPinHash is string && data.boardingPinHash.matches('^[a-f0-9]{64}$') &&
+             data.expiresAtMs is int && data.expiresAtMs > 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidRideRequestAcceptFields(data) {
+      return data.acceptedDriverUserId is string && data.acceptedDriverUserId.size() >= 1 && data.acceptedDriverUserId.size() <= 128 &&
+             data.acceptedDriverName is string && data.acceptedDriverName.size() >= 2 && data.acceptedDriverName.size() <= 80 &&
+             isValidPhoneId(data.acceptedDriverPhone) &&
+             (!('acceptedDriverVillage' in data) || (data.acceptedDriverVillage is string && data.acceptedDriverVillage.size() <= 80)) &&
+             data.acceptedVehicleType in ['E_RICKSHAW', 'AUTO', 'BIKE', 'BOLERO'] &&
+             data.acceptedVehicleNumber is string && data.acceptedVehicleNumber.size() >= 4 && data.acceptedVehicleNumber.size() <= 24 &&
+             isValidRideId(data.acceptedRideId);
     }
 
     match /rides/{rideId} {
@@ -431,11 +529,20 @@ service cloud.firestore {
       );
 
       allow create: if isSignedIn() &&
+                       !isBlockedUser() &&
                        isValidRideId(rideId) &&
                        incoming().rideId == rideId &&
                        incoming().userId == request.auth.uid &&
                        incoming().status == 'active' &&
-                       incoming().availableSeats == incoming().totalSeats &&
+                       (
+                         incoming().availableSeats == incoming().totalSeats ||
+                         ('sourceRequestId' in incoming() &&
+                          incoming().availableSeats >= 0 &&
+                          incoming().availableSeats < incoming().totalSeats &&
+                          getAfter(/databases/$(database)/documents/ride_requests/$(incoming().sourceRequestId)).data.status == 'accepted' &&
+                          getAfter(/databases/$(database)/documents/ride_requests/$(incoming().sourceRequestId)).data.acceptedDriverUserId == request.auth.uid &&
+                          getAfter(/databases/$(database)/documents/ride_requests/$(incoming().sourceRequestId)).data.acceptedRideId == rideId)
+                       ) &&
                        incoming().keys().hasAll([
                          'rideId', 'userId', 'driverPhone', 'driverName', 'driverVillage',
                          'isVerified', 'vehicleType', 'vehicleNumber',
@@ -449,16 +556,17 @@ service cloud.firestore {
                          'rideId', 'userId', 'driverPhone', 'driverName', 'driverPhotoUrl', 'driverVillage',
                          'isVerified', 'vehicleType', 'vehicleNumber',
                          'fromName', 'fromLat', 'fromLng', 'pickupGeohash',
-                         'toName', 'toLat', 'toLng', 'dropGeohash', 'landmarkNote',
+                         'toName', 'toLat', 'toLng', 'dropGeohash', 'landmarkNote', 'stopLocations',
                          'routePolylinePoints', 'distanceKm', 'durationMins',
                          'departureTimestamp', 'pricePerSeat', 'totalSeats', 'availableSeats',
                          'status', 'driverLiveLat', 'driverLiveLng', 'driverLiveUpdatedAt',
-                         'createdAt', 'updatedAt'
+                         'sourceRequestId', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidRide(incoming()) &&
                        isApprovedDriverForPhone(incoming().driverPhone);
 
       allow update: if isSignedIn() &&
+                       (isAdmin() || !isBlockedUser()) &&
                        isValidRideId(rideId) &&
                        resource != null &&
                        incoming().rideId == existing().rideId &&
@@ -503,12 +611,11 @@ service cloud.firestore {
         );
 
         allow create: if isSignedIn() &&
+                         !isBlockedUser() &&
                          isValidRideId(rideId) &&
                          isValidRideId(bookingId) &&
                          incoming().bookingId == bookingId &&
                          incoming().rideId == rideId &&
-                         incoming().passengerUserId == request.auth.uid &&
-                         incoming().status == 'confirmed' &&
                          incoming().keys().hasAll([
                            'bookingId', 'rideId', 'driverUserId', 'passengerUserId',
                            'passengerName', 'passengerPhone', 'seatsBooked', 'totalFare',
@@ -517,15 +624,32 @@ service cloud.firestore {
                          incoming().keys().hasOnly([
                            'bookingId', 'rideId', 'driverUserId', 'passengerUserId',
                            'passengerName', 'passengerPhone', 'pickupNote',
-                           'pickupLat', 'pickupLng', 'pickupLabel', 'phoneVerifiedViaHint',
+                           'pickupLat', 'pickupLng', 'pickupLabel',
+                           'dropLat', 'dropLng', 'dropLabel',
+                           'sourceRequestId', 'phoneVerifiedViaHint',
                            'seatsBooked', 'totalFare',
                            'boardingPin', 'boardingPinHash', 'status', 'createdAt', 'updatedAt'
                          ]) &&
-                         isValidRideBooking(incoming()) &&
-                         exists(/databases/$(database)/documents/rides/$(rideId)) &&
-                         get(/databases/$(database)/documents/rides/$(rideId)).data.userId == incoming().driverUserId;
+                         isValidRideBooking(incoming()) && (
+                           (incoming().passengerUserId == request.auth.uid &&
+                            incoming().status == 'confirmed' &&
+                            exists(/databases/$(database)/documents/rides/$(rideId)) &&
+                            get(/databases/$(database)/documents/rides/$(rideId)).data.userId == incoming().driverUserId) ||
+                           (incoming().driverUserId == request.auth.uid &&
+                            incoming().status == 'accepted' &&
+                            'sourceRequestId' in incoming() &&
+                            'boardingPinHash' in incoming() &&
+                            getAfter(/databases/$(database)/documents/rides/$(rideId)).data.userId == request.auth.uid &&
+                            getAfter(/databases/$(database)/documents/ride_requests/$(incoming().sourceRequestId)).data.status == 'accepted' &&
+                            getAfter(/databases/$(database)/documents/ride_requests/$(incoming().sourceRequestId)).data.acceptedDriverUserId == request.auth.uid &&
+                            getAfter(/databases/$(database)/documents/ride_requests/$(incoming().sourceRequestId)).data.acceptedRideId == rideId &&
+                            getAfter(/databases/$(database)/documents/ride_requests/$(incoming().sourceRequestId)).data.passengerUserId == incoming().passengerUserId &&
+                            getAfter(/databases/$(database)/documents/ride_requests/$(incoming().sourceRequestId)).data.bookingId == bookingId &&
+                            getAfter(/databases/$(database)/documents/ride_requests/$(incoming().sourceRequestId)).data.boardingPinHash == incoming().boardingPinHash)
+                         );
 
         allow update: if isSignedIn() &&
+                         (isAdmin() || !isBlockedUser()) &&
                          isValidRideId(rideId) &&
                          isValidRideId(bookingId) &&
                          resource != null &&
@@ -552,6 +676,73 @@ service cloud.firestore {
 
         allow delete: if false;
       }
+    }
+
+    match /ride_requests/{requestId} {
+      allow get: if isSignedIn() && isValidRideId(requestId) && (
+        resource == null ||
+        existing().status == 'searching' ||
+        existing().passengerUserId == request.auth.uid ||
+        existing().get('acceptedDriverUserId', '') == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().status == 'searching' ||
+        existing().passengerUserId == request.auth.uid ||
+        existing().get('acceptedDriverUserId', '') == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+                       !isBlockedUser() &&
+                       isValidRideId(requestId) &&
+                       request.resource.data.requestId == requestId &&
+                       request.resource.data.passengerUserId == request.auth.uid &&
+                       request.resource.data.status == 'searching' &&
+                       (!('pickupNote' in request.resource.data) || (request.resource.data.pickupNote is string && request.resource.data.pickupNote.size() <= 160)) &&
+                       (!('phoneVerifiedViaHint' in request.resource.data) || request.resource.data.phoneVerifiedViaHint is bool) &&
+                       request.resource.data.keys().hasAll([
+                         'requestId', 'bookingId', 'passengerUserId', 'passengerName', 'passengerPhone',
+                         'fromName', 'fromLat', 'fromLng', 'pickupGeohash',
+                         'toName', 'toLat', 'toLng', 'dropGeohash',
+                         'vehiclePreference', 'seatsRequested', 'distanceKm', 'durationMins',
+                         'estimatedFare', 'boardingPinHash', 'status', 'expiresAtMs',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       request.resource.data.keys().hasOnly([
+                         'requestId', 'bookingId', 'passengerUserId', 'passengerName', 'passengerPhone',
+                         'phoneVerifiedViaHint',
+                         'fromName', 'fromLat', 'fromLng', 'pickupGeohash',
+                         'toName', 'toLat', 'toLng', 'dropGeohash', 'pickupNote',
+                         'vehiclePreference', 'seatsRequested', 'distanceKm', 'durationMins',
+                         'estimatedFare', 'boardingPinHash', 'status', 'expiresAtMs',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidRideRequestCore(request.resource.data);
+
+      allow update: if isSignedIn() &&
+                       resource != null &&
+                       resource.data.status == 'searching' &&
+                       request.resource.data.updatedAt is timestamp &&
+                       request.resource.data.updatedAt <= request.time && (
+                         (request.resource.data.status in ['cancelled', 'expired'] &&
+                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                          ((resource.data.passengerUserId == request.auth.uid && !isBlockedUser()) || isAdmin())) ||
+                         (!isBlockedUser() &&
+                          request.resource.data.status == 'accepted' &&
+                          request.resource.data.acceptedDriverUserId == request.auth.uid &&
+                          request.resource.data.acceptedDriverUserId != resource.data.passengerUserId &&
+                          isValidRideRequestAcceptFields(request.resource.data) &&
+                          isApprovedDriverDocForPhone(request.resource.data.acceptedDriverPhone) &&
+                          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                            'status', 'acceptedDriverUserId', 'acceptedDriverName',
+                            'acceptedDriverPhone', 'acceptedDriverVillage',
+                            'acceptedVehicleType', 'acceptedVehicleNumber',
+                            'acceptedRideId', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if false;
     }
   }
 }

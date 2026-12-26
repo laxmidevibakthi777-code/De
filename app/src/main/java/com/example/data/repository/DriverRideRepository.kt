@@ -205,6 +205,23 @@ class DriverRideRepository(
       val safeDurationMins = draft.routeEstimate.durationMinutes.coerceIn(1, 6000)
       val safeDeparture = draft.departureTimestamp.coerceAtLeast(System.currentTimeMillis() - 60_000L)
 
+      val persistedStops =
+        draft.intermediateStops
+          .filter {
+            it.name.isNotBlank() &&
+              it.latitude in -90.0..90.0 &&
+              it.longitude in -180.0..180.0 &&
+              !(it.latitude == 0.0 && it.longitude == 0.0)
+          }
+          .take(10)
+          .map {
+            com.example.data.model.RideStopLocation(
+              name = it.name.trim().take(120),
+              lat = it.latitude,
+              lng = it.longitude,
+            )
+          }
+
       val payload =
         buildMap<String, Any> {
           put("rideId", rideId)
@@ -228,6 +245,9 @@ class DriverRideRepository(
           put("dropGeohash", dropGeohash)
           if (cleanLandmark.isNotBlank()) {
             put("landmarkNote", cleanLandmark)
+          }
+          if (persistedStops.isNotEmpty()) {
+            put("stopLocations", persistedStops.map { it.toFirestoreMap() })
           }
           put("routePolylinePoints", compressedPoints.map { it.toFirestoreMap() })
           put("distanceKm", safeDistanceKm)
@@ -263,6 +283,7 @@ class DriverRideRepository(
           toLng = draft.drop.longitude,
           dropGeohash = dropGeohash,
           landmarkNote = cleanLandmark,
+          stopLocations = persistedStops,
           routePolylinePoints = compressedPoints,
           distanceKm = safeDistanceKm,
           durationMins = safeDurationMins,
@@ -271,6 +292,7 @@ class DriverRideRepository(
           totalSeats = safeTotalSeats,
           availableSeats = safeTotalSeats,
           status = RideLifecycleStatus.ACTIVE.value,
+          intermediateStops = draft.intermediateStops,
         )
       )
     } catch (e: CancellationException) {

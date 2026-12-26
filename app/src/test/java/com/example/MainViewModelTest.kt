@@ -60,6 +60,7 @@ internal class TestRideGateway(initialRides: List<RidePost> = emptyList()) : Rid
     pickupNote: String,
     pickupLocation: PlaceLocation?,
     phoneVerifiedViaHint: Boolean?,
+    dropLocation: PlaceLocation?,
   ): Result<UserBookingDoc> {
     val doc =
       UserBookingDoc(

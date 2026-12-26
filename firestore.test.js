@@ -896,3 +896,538 @@ test("v1.1.0: multi-seat remaining bookings, exact pickup pin, phoneVerifiedViaH
   );
 });
 
+test("Admin can block and unblock users/drivers; blocked accounts can read status but cannot write until unblocked", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, {
+      email: "laxmirasoi56@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+  const createdAt = new Date(Date.now() - 10000);
+  const bobPhone = "+919801122334";
+
+  // Seed rider Bob and verified driver Alice
+  await assertSucceeds(
+    bobDb.collection("users").doc(bobPhone).set({
+      userId: BOB_UID,
+      verifiedPhoneNumber: bobPhone,
+      fullName: "Bob Rider",
+      boundSubscriptionId: 1,
+      deviceId: "dev-bob",
+      role: "rider",
+      driverStatus: "none",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_PHONE).set({
+      userId: ALICE_UID,
+      verifiedPhoneNumber: ALICE_PHONE,
+      fullName: "Alice Driver",
+      boundSubscriptionId: 1,
+      deviceId: "dev-alice",
+      role: "driver",
+      driverStatus: "none",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("driver_kyc_applications").doc(ALICE_PHONE).set({
+      userId: ALICE_UID,
+      verifiedPhoneNumber: ALICE_PHONE,
+      driverName: "Alice Driver",
+      villageName: "Rahika",
+      vehicleType: "AUTO",
+      vehicleNumber: "BR-32 AU 1111",
+      licenseNumber: "BR32-2024-1111",
+      selfiePhotoData: SAMPLE_JPEG_B64,
+      vehiclePlatePhotoData: SAMPLE_JPEG_B64,
+      idCardPhotoData: SAMPLE_JPEG_B64,
+      status: "pending",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("driver_kyc_applications").doc(ALICE_PHONE).update({
+      status: "approved",
+      reviewedBy: "laxmirasoi56@gmail.com",
+      updatedAt: new Date(Date.now() - 5000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_PHONE).update({
+      role: "driver",
+      driverStatus: "verified",
+      updatedAt: new Date(Date.now() - 5000),
+    })
+  );
+
+  // Non-admin cannot block anyone or forge blocked_users
+  await assertFails(
+    bobDb.collection("blocked_users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      verifiedPhoneNumber: ALICE_PHONE,
+      reason: "Fake block",
+      blockedBy: "bob",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(bobPhone).update({
+      accountStatus: "blocked",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Admin blocks both Bob (rider) and Alice (driver)
+  const blockTime = new Date(Date.now() - 2000);
+  await assertSucceeds(
+    adminDb.collection("users").doc(bobPhone).update({
+      accountStatus: "blocked",
+      blockReason: "Repeated no-show complaints",
+      blockedBy: "laxmirasoi56@gmail.com",
+      blockedAt: blockTime,
+      updatedAt: blockTime,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("blocked_users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      verifiedPhoneNumber: bobPhone,
+      reason: "Repeated no-show complaints",
+      blockedBy: "laxmirasoi56@gmail.com",
+      createdAt: blockTime,
+      updatedAt: blockTime,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_PHONE).update({
+      accountStatus: "blocked",
+      blockReason: "Misconduct reported",
+      blockedBy: "laxmirasoi56@gmail.com",
+      blockedAt: blockTime,
+      updatedAt: blockTime,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("blocked_users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      verifiedPhoneNumber: ALICE_PHONE,
+      reason: "Misconduct reported",
+      blockedBy: "laxmirasoi56@gmail.com",
+      createdAt: blockTime,
+      updatedAt: blockTime,
+    })
+  );
+
+  // Blocked users can still read their own block marker & user profile (so client displays lock screen)
+  await assertSucceeds(bobDb.collection("blocked_users").doc(BOB_UID).get());
+  await assertSucceeds(bobDb.collection("users").where("userId", "==", BOB_UID).get());
+  // Cross-user privacy: Bob cannot read Alice's block marker or list all blocked users
+  await assertFails(bobDb.collection("blocked_users").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("blocked_users").get());
+
+  // Blocked user Bob cannot unblock himself, update profile, or create bookings
+  await assertFails(bobDb.collection("blocked_users").doc(BOB_UID).delete());
+  await assertFails(
+    bobDb.collection("users").doc(bobPhone).update({
+      fullName: "New Name",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Blocked driver Alice cannot publish a new ride
+  await assertFails(
+    aliceDb.collection("rides").doc("ride_blocked_01").set({
+      rideId: "ride_blocked_01",
+      userId: ALICE_UID,
+      driverPhone: ALICE_PHONE,
+      driverName: "Alice Driver",
+      driverVillage: "Rahika",
+      isVerified: true,
+      vehicleType: "AUTO",
+      vehicleNumber: "BR-32 AU 1111",
+      fromName: "Madhubani Station",
+      fromLat: 26.3537,
+      fromLng: 86.0717,
+      pickupGeohash: "tuwq3v4x8",
+      toName: "Rahika Chowk",
+      toLat: 26.3792,
+      toLng: 86.0124,
+      dropGeohash: "tuwq1r9k2",
+      routePolylinePoints: [
+        { lat: 26.3537, lng: 86.0717 },
+        { lat: 26.3792, lng: 86.0124 },
+      ],
+      distanceKm: 7.4,
+      durationMins: 19,
+      departureTimestamp: Date.now() + 900000,
+      pricePerSeat: 25,
+      totalSeats: 4,
+      availableSeats: 4,
+      status: "active",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+
+  // Admin unblocks Alice & restores her ability to publish rides
+  const unblockTime = new Date(Date.now() - 500);
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_PHONE).update({
+      accountStatus: "active",
+      blockReason: "",
+      blockedBy: "",
+      updatedAt: unblockTime,
+    })
+  );
+  await assertSucceeds(adminDb.collection("blocked_users").doc(ALICE_UID).delete());
+
+  await assertSucceeds(
+    aliceDb.collection("rides").doc("ride_unblocked_01").set({
+      rideId: "ride_unblocked_01",
+      userId: ALICE_UID,
+      driverPhone: ALICE_PHONE,
+      driverName: "Alice Driver",
+      driverVillage: "Rahika",
+      isVerified: true,
+      vehicleType: "AUTO",
+      vehicleNumber: "BR-32 AU 1111",
+      fromName: "Madhubani Station",
+      fromLat: 26.3537,
+      fromLng: 86.0717,
+      pickupGeohash: "tuwq3v4x8",
+      toName: "Rahika Chowk",
+      toLat: 26.3792,
+      toLng: 86.0124,
+      dropGeohash: "tuwq1r9k2",
+      routePolylinePoints: [
+        { lat: 26.3537, lng: 86.0717 },
+        { lat: 26.3792, lng: 86.0124 },
+      ],
+      distanceKm: 7.4,
+      durationMins: 19,
+      departureTimestamp: Date.now() + 900000,
+      pricePerSeat: 25,
+      totalSeats: 4,
+      availableSeats: 4,
+      status: "active",
+      createdAt: unblockTime,
+      updatedAt: unblockTime,
+    })
+  );
+});
+
+test("Rapido/Uber/Ola instant dispatch: ride_requests lifecycle, atomic driver accept, stopLocations, drop coords, and security denials", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carolDb = testEnv.authenticatedContext("carol_uid_789").firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, {
+      email: "laxmirasoi56@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+
+  const createdAt = new Date(Date.now() - 8000);
+  const bobPhone = "+919801122334";
+  const carolPhone = "+919801122335";
+  const reqId = "req_instant_001";
+  const reqId2 = "req_instant_002";
+  const bookingId = "bkg_instant_001";
+  const rideId = "ride_instant_001";
+
+  // Seed Bob (rider), Alice (approved driver), and Carol (approved driver)
+  await assertSucceeds(
+    bobDb.collection("users").doc(bobPhone).set({
+      userId: BOB_UID,
+      verifiedPhoneNumber: bobPhone,
+      fullName: "Bob Rider",
+      boundSubscriptionId: 1,
+      deviceId: "dev-bob",
+      role: "rider",
+      driverStatus: "none",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("driver_kyc_applications").doc(ALICE_PHONE).set({
+      userId: ALICE_UID,
+      verifiedPhoneNumber: ALICE_PHONE,
+      driverName: "Alice Auto",
+      villageName: "Rahika",
+      vehicleType: "AUTO",
+      vehicleNumber: "BR-32 AU 4411",
+      licenseNumber: "BR32-2024-4411",
+      selfiePhotoData: SAMPLE_JPEG_B64,
+      vehiclePlatePhotoData: SAMPLE_JPEG_B64,
+      idCardPhotoData: SAMPLE_JPEG_B64,
+      status: "pending",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+  await assertSucceeds(
+    carolDb.collection("driver_kyc_applications").doc(carolPhone).set({
+      userId: "carol_uid_789",
+      verifiedPhoneNumber: carolPhone,
+      driverName: "Carol Driver",
+      villageName: "Benipatti",
+      vehicleType: "AUTO",
+      vehicleNumber: "BR-32 AU 9988",
+      licenseNumber: "BR32-2024-9988",
+      selfiePhotoData: SAMPLE_JPEG_B64,
+      vehiclePlatePhotoData: SAMPLE_JPEG_B64,
+      idCardPhotoData: SAMPLE_JPEG_B64,
+      status: "pending",
+      createdAt,
+      updatedAt: createdAt,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("driver_kyc_applications").doc(ALICE_PHONE).update({
+      status: "approved",
+      reviewedBy: "laxmirasoi56@gmail.com",
+      updatedAt: new Date(Date.now() - 6000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("driver_kyc_applications").doc(carolPhone).update({
+      status: "approved",
+      reviewedBy: "laxmirasoi56@gmail.com",
+      updatedAt: new Date(Date.now() - 6000),
+    })
+  );
+
+  const reqPayload = {
+    requestId: reqId,
+    bookingId,
+    passengerUserId: BOB_UID,
+    passengerName: "Bob Rider",
+    passengerPhone: bobPhone,
+    fromName: "Rahika Chowk",
+    fromLat: 26.3792,
+    fromLng: 86.0124,
+    pickupGeohash: "tuwq1r9k2",
+    toName: "Kalikapur More",
+    toLat: 26.4050,
+    toLng: 85.9700,
+    dropGeohash: "tuwq4d2b8",
+    pickupNote: "Opposite tea stall",
+    seatsRequested: 2,
+    estimatedFare: 60,
+    distanceKm: 5.8,
+    durationMins: 16,
+    vehiclePreference: "ANY",
+    boardingPinHash: "e".repeat(64),
+    status: "searching",
+    expiresAtMs: Date.now() + 300000,
+    createdAt,
+    updatedAt: createdAt,
+  };
+
+  // Unauthenticated cannot read/create ride_requests
+  await assertFails(unauthDb.collection("ride_requests").doc(reqId).get());
+  await assertFails(unauthDb.collection("ride_requests").doc(reqId).set(reqPayload));
+
+  // Bob creates instant ride request (with hashed PIN only)
+  await assertSucceeds(bobDb.collection("ride_requests").doc(reqId).set(reqPayload));
+
+  // Approved drivers can query searching requests (single-field query)
+  await assertSucceeds(
+    aliceDb.collection("ride_requests").where("status", "==", "searching").get()
+  );
+
+  // Bob cannot self-accept his own request
+  await assertFails(
+    bobDb.collection("ride_requests").doc(reqId).update({
+      status: "accepted",
+      acceptedDriverUserId: BOB_UID,
+      acceptedDriverPhone: bobPhone,
+      acceptedDriverName: "Bob Fake",
+      acceptedRideId: rideId,
+      acceptedVehicleType: "AUTO",
+      acceptedVehicleNumber: "BR-00",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Non-driver cannot accept someone else's request
+  const danDb = testEnv.authenticatedContext("dan_uid_000").firestore();
+  await assertFails(
+    danDb.collection("ride_requests").doc(reqId).update({
+      status: "accepted",
+      acceptedDriverUserId: "dan_uid_000",
+      acceptedDriverPhone: "+919800099999",
+      acceptedDriverName: "Dan Unapproved",
+      acceptedRideId: rideId,
+      acceptedVehicleType: "AUTO",
+      acceptedVehicleNumber: "BR-32 XX 0000",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // Alice atomically accepts request by creating a new 6-seat ride (4 seats remain!),
+  // creating the accepted booking with boardingPinHash & drop coords, and updating ride_requests
+  const acceptTime = new Date(Date.now() - 1500);
+  const batch = aliceDb.batch();
+  batch.set(aliceDb.collection("rides").doc(rideId), {
+    rideId,
+    sourceRequestId: reqId,
+    userId: ALICE_UID,
+    driverPhone: ALICE_PHONE,
+    driverName: "Alice Auto",
+    driverVillage: "Rahika",
+    isVerified: true,
+    vehicleType: "AUTO",
+    vehicleNumber: "BR-32 AU 4411",
+    fromName: "Rahika Chowk",
+    fromLat: 26.3792,
+    fromLng: 86.0124,
+    pickupGeohash: "tuwq1r9k2",
+    toName: "Kalikapur More",
+    toLat: 26.4050,
+    toLng: 85.9700,
+    dropGeohash: "tuwq4d2b8",
+    stopLocations: [
+      { name: "Shiv Mandir Stop", lat: 26.3910, lng: 85.9910 },
+    ],
+    routePolylinePoints: [
+      { lat: 26.3792, lng: 86.0124 },
+      { lat: 26.3910, lng: 85.9910 },
+      { lat: 26.4050, lng: 85.9700 },
+    ],
+    distanceKm: 5.8,
+    durationMins: 16,
+    departureTimestamp: Date.now() + 60000,
+    pricePerSeat: 30,
+    totalSeats: 6,
+    availableSeats: 4,
+    status: "active",
+    createdAt: acceptTime,
+    updatedAt: acceptTime,
+  });
+  batch.set(
+    aliceDb.collection("rides").doc(rideId).collection("bookings").doc(bookingId),
+    {
+      bookingId,
+      rideId,
+      sourceRequestId: reqId,
+      driverUserId: ALICE_UID,
+      passengerUserId: BOB_UID,
+      passengerName: "Bob Rider",
+      passengerPhone: bobPhone,
+      pickupNote: "Opposite tea stall",
+      pickupLat: 26.3792,
+      pickupLng: 86.0124,
+      pickupLabel: "Rahika Chowk",
+      dropLat: 26.4050,
+      dropLng: 85.9700,
+      dropLabel: "Kalikapur More",
+      seatsBooked: 2,
+      totalFare: 60,
+      boardingPinHash: "e".repeat(64),
+      status: "accepted",
+      createdAt: acceptTime,
+      updatedAt: acceptTime,
+    }
+  );
+  batch.update(aliceDb.collection("ride_requests").doc(reqId), {
+    status: "accepted",
+    acceptedDriverUserId: ALICE_UID,
+    acceptedDriverPhone: ALICE_PHONE,
+    acceptedDriverName: "Alice Auto",
+    acceptedRideId: rideId,
+    acceptedVehicleType: "AUTO",
+    acceptedVehicleNumber: "BR-32 AU 4411",
+    updatedAt: acceptTime,
+  });
+  await assertSucceeds(batch.commit());
+
+  // Second driver Carol cannot overwrite/steal already accepted request
+  await assertFails(
+    carolDb.collection("ride_requests").doc(reqId).update({
+      status: "accepted",
+      acceptedDriverUserId: "carol_uid_789",
+      acceptedDriverPhone: carolPhone,
+      acceptedDriverName: "Carol Driver",
+      acceptedRideId: "ride_steal_001",
+      acceptedVehicleType: "AUTO",
+      acceptedVehicleNumber: "BR-32 AU 9988",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Bob mirrors accepted booking into users/{bobPhone}/bookings/{bookingId} with plaintext PIN
+  await assertSucceeds(
+    bobDb.collection("users").doc(bobPhone).collection("bookings").doc(bookingId).set({
+      bookingId,
+      rideId,
+      sourceRequestId: reqId,
+      driverUserId: ALICE_UID,
+      passengerUserId: BOB_UID,
+      driverPhone: ALICE_PHONE,
+      driverName: "Alice Auto",
+      vehicleNumber: "BR-32 AU 4411",
+      vehicleType: "AUTO",
+      fromName: "Rahika Chowk",
+      toName: "Kalikapur More",
+      pickupNote: "Opposite tea stall",
+      pickupLat: 26.3792,
+      pickupLng: 86.0124,
+      pickupLabel: "Rahika Chowk",
+      dropLat: 26.4050,
+      dropLng: 85.9700,
+      dropLabel: "Kalikapur More",
+      seatsBooked: 2,
+      totalFare: 60,
+      boardingPin: "7412",
+      status: "accepted",
+      createdAt: acceptTime,
+      updatedAt: acceptTime,
+    })
+  );
+
+  // Owner Bob can cancel a searching request; blocked user cannot create one
+  await assertSucceeds(
+    bobDb.collection("ride_requests").doc(reqId2).set({
+      ...reqPayload,
+      requestId: reqId2,
+      bookingId: "bkg_instant_002",
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("ride_requests").doc(reqId2).update({
+      status: "cancelled",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("blocked_users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      verifiedPhoneNumber: bobPhone,
+      reason: "Spam requests",
+      blockedBy: "laxmirasoi56@gmail.com",
+      createdAt: new Date(Date.now() - 400),
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    bobDb.collection("ride_requests").doc("req_blocked_001").set({
+      ...reqPayload,
+      requestId: "req_blocked_001",
+      bookingId: "bkg_blocked_001",
+    })
+  );
+});
+
+

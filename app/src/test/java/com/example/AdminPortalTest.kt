@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.AppLanguage
 import com.example.data.model.RideDoc
@@ -12,6 +13,7 @@ import com.example.data.model.RideLifecycleStatus
 import com.example.data.repository.AdminPortalGateway
 import com.example.data.repository.AdminUserDoc
 import com.example.data.repository.DriverKycRepository
+import com.example.ui.auth.AccountBlockedScreen
 import com.example.ui.components.SessionProfileDialog
 import com.example.ui.screens.AdminPortalScreen
 import com.example.ui.screens.AdminVaultGateScreen
@@ -21,6 +23,7 @@ import com.example.ui.theme.DesiRideTheme
 import com.example.ui.viewmodel.AdminPortalTab
 import com.example.ui.viewmodel.AdminPortalUiState
 import com.example.ui.viewmodel.AdminPortalViewModel
+import com.example.ui.viewmodel.AdminUserFilter
 import com.example.ui.viewmodel.DriverUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -58,6 +61,7 @@ class AdminPortalTest {
     val ridesFlow = MutableStateFlow(initialRides)
     var lastUpdatedUser: Triple<String, String, String>? = null
     var lastUpdatedRide: Pair<String, RideLifecycleStatus>? = null
+    var lastBlockAction: Triple<String, Boolean, String>? = null
 
     override fun observeAllUsers(): Flow<List<AdminUserDoc>> = usersFlow
 
@@ -69,6 +73,27 @@ class AdminPortalTest {
       driverStatus: String,
     ): Result<Unit> {
       lastUpdatedUser = Triple(verifiedPhoneNumber, role, driverStatus)
+      return Result.success(Unit)
+    }
+
+    override suspend fun setUserBlocked(
+      verifiedPhoneNumber: String,
+      targetUserId: String,
+      blocked: Boolean,
+      reason: String,
+    ): Result<Unit> {
+      lastBlockAction = Triple(verifiedPhoneNumber, blocked, reason)
+      usersFlow.value =
+        usersFlow.value.map { user ->
+          if (user.verifiedPhoneNumber == verifiedPhoneNumber) {
+            user.copy(
+              accountStatus = if (blocked) "blocked" else "active",
+              blockReason = if (blocked) reason else "",
+            )
+          } else {
+            user
+          }
+        }
       return Result.success(Unit)
     }
 
@@ -138,63 +163,63 @@ class AdminPortalTest {
       ),
     )
 
-  @Before
-  fun setUp() {
-    Dispatchers.setMain(testDispatcher)
-  }
-
-  @After
-  fun tearDown() {
-    Dispatchers.resetMain()
-  }
-
   @Test
   fun viewModel_nonAdminTriggerIsSilentlyIgnored() = runTest(testDispatcher) {
-    val vm = AdminPortalViewModel(FakeAdminPortalGateway(sampleUsers, sampleRides))
-    vm.openSecretVaultGate(isAdmin = false)
-    assertFalse(vm.uiState.value.isVisible)
-    assertFalse(vm.uiState.value.isVaultUnlocked)
+    Dispatchers.setMain(testDispatcher)
+    try {
+      val vm = AdminPortalViewModel(FakeAdminPortalGateway(sampleUsers, sampleRides))
+      vm.openSecretVaultGate(isAdmin = false)
+      assertFalse(vm.uiState.value.isVisible)
+      assertFalse(vm.uiState.value.isVaultUnlocked)
 
-    vm.unlockVault(isAdmin = false)
-    assertFalse(vm.uiState.value.isVisible)
-    assertFalse(vm.uiState.value.isVaultUnlocked)
-    assertTrue(vm.uiState.value.users.isEmpty())
-    assertTrue(vm.uiState.value.rides.isEmpty())
+      vm.unlockVault(isAdmin = false)
+      assertFalse(vm.uiState.value.isVisible)
+      assertFalse(vm.uiState.value.isVaultUnlocked)
+      assertTrue(vm.uiState.value.users.isEmpty())
+      assertTrue(vm.uiState.value.rides.isEmpty())
+    } finally {
+      Dispatchers.resetMain()
+    }
   }
 
   @Test
   fun viewModel_adminUnlockComputesKpisModeratesAndClearsOnLock() = runTest(testDispatcher) {
-    val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-    val gateway = FakeAdminPortalGateway(sampleUsers, sampleRides)
-    val vm = AdminPortalViewModel(repository = gateway, onlineChecker = { true })
+    Dispatchers.setMain(testDispatcher)
+    try {
+      val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+      val gateway = FakeAdminPortalGateway(sampleUsers, sampleRides)
+      val vm = AdminPortalViewModel(repository = gateway, onlineChecker = { true })
 
-    vm.openSecretVaultGate(isAdmin = true)
-    assertTrue(vm.uiState.value.isVisible)
-    assertFalse(vm.uiState.value.isVaultUnlocked)
+      vm.openSecretVaultGate(isAdmin = true)
+      assertTrue(vm.uiState.value.isVisible)
+      assertFalse(vm.uiState.value.isVaultUnlocked)
 
-    vm.unlockVault(isAdmin = true)
-    advanceUntilIdle()
+      vm.unlockVault(isAdmin = true)
+      advanceUntilIdle()
 
-    val state = vm.uiState.value
-    assertTrue(state.isVaultUnlocked)
-    assertEquals(1, state.totalDrivers)
-    assertEquals(1, state.totalRiders)
-    assertEquals(1, state.activeRidesCount)
-    assertEquals(1, state.inProgressRidesCount)
-    assertEquals(120, state.estimatedGrossFareVolume) // (2*30) + (3*20); cancelled ride excluded
+      val state = vm.uiState.value
+      assertTrue(state.isVaultUnlocked)
+      assertEquals(1, state.totalDrivers)
+      assertEquals(1, state.totalRiders)
+      assertEquals(1, state.activeRidesCount)
+      assertEquals(1, state.inProgressRidesCount)
+      assertEquals(120, state.estimatedGrossFareVolume) // (2*30) + (3*20); cancelled ride excluded
 
-    vm.updateRideStatus(context, "r1", RideLifecycleStatus.CANCELLED, "Ride cancelled")
-    vm.updateUserRole(context, "+919800022222", "driver", "verified", "User updated")
-    advanceUntilIdle()
+      vm.updateRideStatus(context, "r1", RideLifecycleStatus.CANCELLED, "Ride cancelled")
+      vm.updateUserRole(context, "+919800022222", "driver", "verified", "User updated")
+      advanceUntilIdle()
 
-    assertEquals("r1" to RideLifecycleStatus.CANCELLED, gateway.lastUpdatedRide)
-    assertEquals(Triple("+919800022222", "driver", "verified"), gateway.lastUpdatedUser)
+      assertEquals("r1" to RideLifecycleStatus.CANCELLED, gateway.lastUpdatedRide)
+      assertEquals(Triple("+919800022222", "driver", "verified"), gateway.lastUpdatedUser)
 
-    vm.closeAndLock()
-    assertFalse(vm.uiState.value.isVisible)
-    assertFalse(vm.uiState.value.isVaultUnlocked)
-    assertTrue(vm.uiState.value.users.isEmpty())
-    assertTrue(vm.uiState.value.rides.isEmpty())
+      vm.closeAndLock()
+      assertFalse(vm.uiState.value.isVisible)
+      assertFalse(vm.uiState.value.isVaultUnlocked)
+      assertTrue(vm.uiState.value.users.isEmpty())
+      assertTrue(vm.uiState.value.rides.isEmpty())
+    } finally {
+      Dispatchers.resetMain()
+    }
   }
 
   @Test
@@ -361,5 +386,150 @@ class AdminPortalTest {
 
     composeTestRule.onNodeWithText("✓ Google Phone Hint").assertIsDisplayed()
     composeTestRule.onNodeWithText("Manual entry").assertIsDisplayed()
+  }
+
+  @Test
+  fun viewModel_blocksUnblocksAndPreventsSelfBlock() = runTest(testDispatcher) {
+    Dispatchers.setMain(testDispatcher)
+    try {
+      val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+      val gateway = FakeAdminPortalGateway(sampleUsers, sampleRides)
+      val vm =
+        AdminPortalViewModel(
+          repository = gateway,
+          onlineChecker = { true },
+          currentAdminUidProvider = { "u1" },
+        )
+
+      vm.unlockVault(isAdmin = true)
+      advanceUntilIdle()
+
+      // Admin cannot block self (u1)
+      vm.setUserBlocked(
+        context = context,
+        user = sampleUsers[0],
+        blocked = true,
+        reason = "Accidental",
+        successNotice = "Blocked",
+        selfBlockNotice = "Self block prevented",
+      )
+      advanceUntilIdle()
+      assertEquals("Self block prevented", vm.uiState.value.errorMessage)
+      assertEquals(0, vm.uiState.value.blockedUsersCount)
+
+      // Admin blocks rider u2 with reason
+      vm.setUserBlocked(
+        context = context,
+        user = sampleUsers[1],
+        blocked = true,
+        reason = "Repeated no-shows",
+        successNotice = "Account blocked",
+      )
+      advanceUntilIdle()
+      assertEquals(Triple("+919800022222", true, "Repeated no-shows"), gateway.lastBlockAction)
+      assertEquals("Account blocked", vm.uiState.value.statusMessage)
+      assertEquals(1, vm.uiState.value.blockedUsersCount)
+
+      vm.setUserFilter(AdminUserFilter.BLOCKED)
+      assertEquals(1, vm.uiState.value.filteredUsers.size)
+      assertEquals("+919800022222", vm.uiState.value.filteredUsers.first().verifiedPhoneNumber)
+
+      // Admin unblocks rider u2
+      vm.setUserBlocked(
+        context = context,
+        user = vm.uiState.value.users.last(),
+        blocked = false,
+        reason = "",
+        successNotice = "Account unblocked",
+      )
+      advanceUntilIdle()
+      assertEquals(Triple("+919800022222", false, ""), gateway.lastBlockAction)
+      assertEquals(0, vm.uiState.value.blockedUsersCount)
+      assertTrue(vm.uiState.value.filteredUsers.isEmpty())
+    } finally {
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
+  fun adminPortalUsersTab_blockAndUnblockButtonsTriggerConfirmDialogs() {
+    val copy = localizedCopy(AppLanguage.ENGLISH)
+    val driverBlocked =
+      sampleUsers[0].copy(accountStatus = "blocked", blockReason = "Misconduct report")
+    val riderActive = sampleUsers[1]
+    var capturedAction: Triple<String, Boolean, String>? = null
+
+    composeTestRule.setContent {
+      DesiRideTheme {
+        AdminPortalScreen(
+          portalState =
+            AdminPortalUiState(
+              isVisible = true,
+              isVaultUnlocked = true,
+              activeTab = AdminPortalTab.USERS,
+              users = listOf(driverBlocked, riderActive),
+            ),
+          driverUiState = DriverUiState(isAdmin = true),
+          adminEmail = DriverKycRepository.ADMIN_EMAIL,
+          language = AppLanguage.ENGLISH,
+          copy = copy,
+          onSelectTab = {},
+          onRefresh = {},
+          onLockAndExit = {},
+          onSelectKycFilter = {},
+          onApproveKyc = {},
+          onRejectKyc = { _, _ -> },
+          onRideFilterChange = {},
+          onRideSearchChange = {},
+          onModerateRide = { _, _ -> },
+          onUserFilterChange = {},
+          onUserSearchChange = {},
+          onUpdateUserRole = { _, _, _ -> },
+          currentAdminUid = "admin_other_uid",
+          onBlockOrUnblockUser = { user, blocked, reason ->
+            capturedAction = Triple(user.verifiedPhoneNumber, blocked, reason)
+          },
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_user_blocked_badge_+919800011111").assertIsDisplayed()
+
+    composeTestRule.onNodeWithTag("admin_block_user_+919800022222").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_block_reason_input").performTextInput("Fake booking spam")
+    composeTestRule.onNodeWithTag("admin_confirm_block_user").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(Triple("+919800022222", true, "Fake booking spam"), capturedAction)
+
+    composeTestRule.onNodeWithTag("admin_unblock_user_+919800011111").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_confirm_unblock_user").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(Triple("+919800011111", false, ""), capturedAction)
+  }
+
+  @Test
+  fun accountBlockedScreen_displaysReasonAndAllowsSignOut() {
+    var signedOut = false
+
+    composeTestRule.setContent {
+      DesiRideTheme {
+        AccountBlockedScreen(
+          phoneNumber = "+919800022222",
+          blockReason = "Repeated no-shows",
+          language = AppLanguage.ENGLISH,
+          onToggleLanguage = {},
+          onSignOut = { signedOut = true },
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("account_blocked_screen").assertIsDisplayed()
+    composeTestRule.onNodeWithText("Account Blocked").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("account_blocked_reason").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("account_blocked_sign_out_button").performClick()
+    assertTrue(signedOut)
   }
 }

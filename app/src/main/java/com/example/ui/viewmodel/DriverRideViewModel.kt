@@ -13,6 +13,7 @@ import com.example.data.model.PostRideDraft
 import com.example.data.model.RideBookingDoc
 import com.example.data.model.RideDoc
 import com.example.data.model.RideLifecycleStatus
+import com.example.data.model.RideRequestDoc
 import com.example.data.model.RouteEstimate
 import com.example.data.model.SearchFieldTarget
 import com.example.data.model.VehicleType
@@ -23,6 +24,12 @@ import com.example.data.remote.RoutingGateway
 import com.example.data.repository.DriverKycApplicationDoc
 import com.example.data.repository.DriverRideGateway
 import com.example.data.repository.DriverRideRepository
+import com.example.data.repository.PendingDispatchPinStore
+import com.example.data.repository.RequestNoLongerAvailableException
+import com.example.data.repository.RideRequestGateway
+import com.example.data.repository.RideRequestRepository
+import com.example.domain.CorridorRequestMatch
+import com.example.domain.RideMatcherAlgorithm
 import com.example.util.BoardingPinSecurity
 import com.example.util.LocationFetchResult
 import com.example.util.LocationHelper
@@ -38,6 +45,18 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class MapsReturnPhase {
+  TO_PICKUP,
+  TO_DROP,
+}
+
+data class PendingMapsReturnState(
+  val rideId: String,
+  val bookingId: String?,
+  val phase: MapsReturnPhase,
+  val label: String,
+)
+
 enum class DriverRideToastType {
   RIDE_PUBLISHED,
   BOOKING_ACCEPTED,
@@ -46,6 +65,8 @@ enum class DriverRideToastType {
   TRIP_STARTED,
   TRIP_COMPLETED,
   RIDE_CANCELLED,
+  REQUEST_ACCEPTED,
+  REQUEST_ALREADY_TAKEN,
 }
 
 data class DriverRideUiState(
@@ -100,6 +121,12 @@ data class DriverRideUiState(
   val isLiveLocationBroadcasting: Boolean = false,
   val lastBroadcastLocation: GeoPointData? = null,
   val lastBroadcastTimestampMs: Long = 0L,
+  // Instant ride request radar & Google Maps return-to-app prompt
+  val incomingRequests: List<RideRequestDoc> = emptyList(),
+  val skippedRequestIds: Set<String> = emptySet(),
+  val acceptingRequestId: String? = null,
+  val pendingMapsReturn: PendingMapsReturnState? = null,
+  val showMapsReturnBanner: Boolean = false,
 ) {
   val hasOnboardPassenger: Boolean
     get() = bookings.any { it.resolvedStatus() == BookingStatus.ONBOARD }
@@ -133,10 +160,29 @@ data class DriverRideUiState(
         selectedSeats in 1..10 &&
         activeRide == null &&
         !isPublishing
+
+  fun matchedIncomingRequests(
+    driverUserId: String?,
+    vehicleType: VehicleType?,
+  ): List<CorridorRequestMatch> {
+    val activePost = activeRide?.toRidePost()
+    val driverPt =
+      activeRide?.liveDriverPoint()
+        ?: if (hasRealGpsFix) userGpsLocation else null
+    return RideMatcherAlgorithm.matchRequestsForDriver(
+      requests = incomingRequests,
+      driverUserId = driverUserId,
+      driverLocation = driverPt,
+      activeRide = activePost,
+      vehicleType = vehicleType,
+      skippedRequestIds = skippedRequestIds,
+    )
+  }
 }
 
 class DriverRideViewModel(
   private val repository: DriverRideGateway?,
+  private val rideRequestGateway: RideRequestGateway? = null,
   private val geocodingService: GeocodingGateway = GeocodingService,
   private val routingService: RoutingGateway = OsrmRoutingService,
   private val onlineChecker: (Context) -> Boolean = { NetworkHelper.isOnline(it) },
@@ -152,6 +198,7 @@ class DriverRideViewModel(
 
   private var activeRideJob: Job? = null
   private var bookingsJob: Job? = null
+  private var searchingRequestsJob: Job? = null
   private var searchDebounceJob: Job? = null
   private var reverseGeocodeJob: Job? = null
   private var routeJob: Job? = null
@@ -213,6 +260,122 @@ class DriverRideViewModel(
             syncLiveBroadcastLoop()
           }
       }
+
+    startObservingSearchingRequests()
+  }
+
+  private fun startObservingSearchingRequests() {
+    val gateway = rideRequestGateway ?: return
+    if (searchingRequestsJob?.isActive == true) return
+    searchingRequestsJob =
+      viewModelScope.launch {
+        gateway
+          .observeSearchingRequests()
+          .catch { error ->
+            val fsError =
+              generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+          }
+          .collect { list ->
+            _uiState.update { it.copy(incomingRequests = list) }
+          }
+      }
+  }
+
+  fun skipIncomingRequest(requestId: String) {
+    if (requestId.isBlank()) return
+    _uiState.update { it.copy(skippedRequestIds = it.skippedRequestIds + requestId) }
+  }
+
+  fun acceptIncomingRequest(
+    context: Context,
+    request: RideRequestDoc,
+    driverKyc: com.example.data.repository.DriverKycApplicationDoc,
+    onAccepted: () -> Unit = {},
+  ) {
+    val gateway = rideRequestGateway ?: return
+    val state = _uiState.value
+    if (state.acceptingRequestId != null) return
+    if (!onlineChecker(context)) {
+      _uiState.update { it.copy(isOfflineError = true) }
+      return
+    }
+    val driverLoc =
+      state.activeRide?.liveDriverPoint()
+        ?: if (state.hasRealGpsFix) state.userGpsLocation else null
+
+    viewModelScope.launch {
+      _uiState.update { it.copy(acceptingRequestId = request.requestId, errorMessage = null) }
+      gateway
+        .acceptRideRequestTransaction(
+          request = request,
+          driverKyc = driverKyc,
+          activeRide = state.activeRide,
+          driverLocation = driverLoc,
+        )
+        .fold(
+          onSuccess = {
+            _uiState.update {
+              it.copy(
+                acceptingRequestId = null,
+                toastEventId = it.toastEventId + 1,
+                toastType = DriverRideToastType.REQUEST_ACCEPTED,
+              )
+            }
+            onAccepted()
+          },
+          onFailure = { error ->
+            val isTaken = error is RequestNoLongerAvailableException
+            _uiState.update {
+              it.copy(
+                acceptingRequestId = null,
+                skippedRequestIds =
+                  if (isTaken) it.skippedRequestIds + request.requestId
+                  else it.skippedRequestIds,
+                toastEventId = if (isTaken) it.toastEventId + 1 else it.toastEventId,
+                toastType = if (isTaken) DriverRideToastType.REQUEST_ALREADY_TAKEN else it.toastType,
+                errorMessage = if (isTaken) null else (error.localizedMessage ?: "Failed to accept ride"),
+              )
+            }
+          },
+        )
+    }
+  }
+
+  fun recordMapsNavigationLaunch(
+    rideId: String,
+    bookingId: String?,
+    phase: MapsReturnPhase,
+    label: String,
+  ) {
+    _uiState.update {
+      it.copy(
+        pendingMapsReturn =
+          PendingMapsReturnState(
+            rideId = rideId,
+            bookingId = bookingId,
+            phase = phase,
+            label = label.ifBlank { "Trip" },
+          ),
+        showMapsReturnBanner = false,
+      )
+    }
+  }
+
+  fun onAppResumedFromMaps() {
+    _uiState.update { state ->
+      if (state.pendingMapsReturn != null && state.activeRide != null) {
+        state.copy(showMapsReturnBanner = true)
+      } else {
+        state.copy(pendingMapsReturn = null, showMapsReturnBanner = false)
+      }
+    }
+  }
+
+  fun dismissMapsReturnBanner() {
+    _uiState.update { it.copy(pendingMapsReturn = null, showMapsReturnBanner = false) }
   }
 
   fun setLiveLocationForegroundContext(context: Context, isForeground: Boolean) {
@@ -1439,6 +1602,7 @@ class DriverRideViewModel(
   override fun onCleared() {
     activeRideJob?.cancel()
     bookingsJob?.cancel()
+    searchingRequestsJob?.cancel()
     searchDebounceJob?.cancel()
     reverseGeocodeJob?.cancel()
     routeJob?.cancel()
@@ -1451,7 +1615,11 @@ class DriverRideViewModel(
       object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-          return DriverRideViewModel(repository = DriverRideRepository(context.applicationContext)) as T
+          val appContext = context.applicationContext
+          return DriverRideViewModel(
+            repository = DriverRideRepository(appContext),
+            rideRequestGateway = RideRequestRepository(appContext, PendingDispatchPinStore(appContext)),
+          ) as T
         }
       }
   }

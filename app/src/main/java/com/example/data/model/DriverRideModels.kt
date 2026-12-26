@@ -63,6 +63,58 @@ data class RidePolylinePoint(
 
 @Keep
 @IgnoreExtraProperties
+data class RideStopLocation(
+  val name: String = "",
+  val lat: Double = 0.0,
+  val lng: Double = 0.0,
+) {
+  fun toPlaceLocation(index: Int, rideId: String): PlaceLocation =
+    PlaceLocation(
+      id = "stop_${rideId}_$index",
+      name = name,
+      nameHindi = name,
+      latitude = lat,
+      longitude = lng,
+    )
+
+  fun toFirestoreMap(): Map<String, Any> =
+    mapOf(
+      "name" to name.trim().take(120),
+      "lat" to lat,
+      "lng" to lng,
+    )
+}
+
+enum class RideRequestStatus(val value: String) {
+  SEARCHING("searching"),
+  ACCEPTED("accepted"),
+  CANCELLED("cancelled"),
+  EXPIRED("expired");
+
+  companion object {
+    fun fromValue(raw: String): RideRequestStatus =
+      entries.firstOrNull { it.value.equals(raw, ignoreCase = true) } ?: SEARCHING
+  }
+}
+
+enum class VehiclePreference(val firestoreValue: String) {
+  ANY("ANY"),
+  E_RICKSHAW(VehicleType.E_RICKSHAW.name),
+  AUTO(VehicleType.AUTO.name),
+  BIKE(VehicleType.BIKE.name),
+  BOLERO(VehicleType.BOLERO.name);
+
+  fun toVehicleTypeOrNull(): VehicleType? =
+    VehicleType.entries.firstOrNull { it.name == firestoreValue }
+
+  companion object {
+    fun fromValue(raw: String): VehiclePreference =
+      entries.firstOrNull { it.firestoreValue.equals(raw, ignoreCase = true) } ?: ANY
+  }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class RideDoc(
   val rideId: String = "",
   val userId: String = "",
@@ -82,6 +134,8 @@ data class RideDoc(
   val toLng: Double = 0.0,
   val dropGeohash: String = "",
   val landmarkNote: String = "",
+  val stopLocations: List<RideStopLocation> = emptyList(),
+  val sourceRequestId: String = "",
   val routePolylinePoints: List<RidePolylinePoint> = emptyList(),
   val distanceKm: Double = 0.0,
   val durationMins: Int = 0,
@@ -158,6 +212,14 @@ data class RideDoc(
     val drop = toDropPlace()
     val depEn = DriverRideUtils.formatDepartureTime(departureTimestamp, AppLanguage.ENGLISH)
     val depHi = DriverRideUtils.formatDepartureTime(departureTimestamp, AppLanguage.HINDI)
+    val resolvedStops =
+      if (intermediateStops.isNotEmpty()) {
+        intermediateStops
+      } else {
+        stopLocations
+          .filter { it.name.isNotBlank() && !(it.lat == 0.0 && it.lng == 0.0) }
+          .mapIndexed { idx, stop -> stop.toPlaceLocation(idx, rideId) }
+      }
     return RidePost(
       id = rideId,
       driverName = driverName,
@@ -167,7 +229,7 @@ data class RideDoc(
       vehicleNumber = vehicleNumber,
       pickupLocation = pickup,
       dropLocation = drop,
-      intermediateStops = intermediateStops,
+      intermediateStops = resolvedStops,
       departureTime = depEn,
       pricePerSeat = pricePerSeat,
       totalSeats = totalSeats,
@@ -201,6 +263,10 @@ data class RideBookingDoc(
   val pickupLat: Double? = null,
   val pickupLng: Double? = null,
   val pickupLabel: String = "",
+  val dropLat: Double? = null,
+  val dropLng: Double? = null,
+  val dropLabel: String = "",
+  val sourceRequestId: String = "",
   val phoneVerifiedViaHint: Boolean? = null,
   val seatsBooked: Int = 1,
   val totalFare: Int = 0,
@@ -218,10 +284,23 @@ data class RideBookingDoc(
     return lat in -90.0..90.0 && lng in -180.0..180.0 && !(lat == 0.0 && lng == 0.0)
   }
 
+  fun hasDropPin(): Boolean {
+    val lat = dropLat ?: return false
+    val lng = dropLng ?: return false
+    return lat in -90.0..90.0 && lng in -180.0..180.0 && !(lat == 0.0 && lng == 0.0)
+  }
+
   fun pickupGeoPoint(): GeoPointData? {
     if (!hasPickupPin()) return null
     val lat = pickupLat ?: return null
     val lng = pickupLng ?: return null
+    return GeoPointData(lat, lng)
+  }
+
+  fun dropGeoPoint(): GeoPointData? {
+    if (!hasDropPin()) return null
+    val lat = dropLat ?: return null
+    val lng = dropLng ?: return null
     return GeoPointData(lat, lng)
   }
 
@@ -230,6 +309,18 @@ data class RideBookingDoc(
     val cleanLabel = pickupLabel.trim().ifBlank { passengerName.ifBlank { "Pickup Pin" } }
     return PlaceLocation(
       id = "rider_pickup_$bookingId",
+      name = cleanLabel,
+      nameHindi = cleanLabel,
+      latitude = point.latitude,
+      longitude = point.longitude,
+    )
+  }
+
+  fun toDropPlaceOrNull(): PlaceLocation? {
+    val point = dropGeoPoint() ?: return null
+    val cleanLabel = dropLabel.trim().ifBlank { "Drop Pin" }
+    return PlaceLocation(
+      id = "rider_drop_$bookingId",
       name = cleanLabel,
       nameHindi = cleanLabel,
       latitude = point.latitude,
@@ -255,6 +346,10 @@ data class UserBookingDoc(
   val pickupLat: Double? = null,
   val pickupLng: Double? = null,
   val pickupLabel: String = "",
+  val dropLat: Double? = null,
+  val dropLng: Double? = null,
+  val dropLabel: String = "",
+  val sourceRequestId: String = "",
   val phoneVerifiedViaHint: Boolean? = null,
   val seatsBooked: Int = 1,
   val totalFare: Int = 0,
@@ -274,10 +369,23 @@ data class UserBookingDoc(
     return lat in -90.0..90.0 && lng in -180.0..180.0 && !(lat == 0.0 && lng == 0.0)
   }
 
+  fun hasDropPin(): Boolean {
+    val lat = dropLat ?: return false
+    val lng = dropLng ?: return false
+    return lat in -90.0..90.0 && lng in -180.0..180.0 && !(lat == 0.0 && lng == 0.0)
+  }
+
   fun pickupGeoPoint(): GeoPointData? {
     if (!hasPickupPin()) return null
     val lat = pickupLat ?: return null
     val lng = pickupLng ?: return null
+    return GeoPointData(lat, lng)
+  }
+
+  fun dropGeoPoint(): GeoPointData? {
+    if (!hasDropPin()) return null
+    val lat = dropLat ?: return null
+    val lng = dropLng ?: return null
     return GeoPointData(lat, lng)
   }
 
@@ -291,6 +399,85 @@ data class UserBookingDoc(
       latitude = point.latitude,
       longitude = point.longitude,
     )
+  }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class RideRequestDoc(
+  val requestId: String = "",
+  val bookingId: String = "",
+  val passengerUserId: String = "",
+  val passengerName: String = "",
+  val passengerPhone: String = "",
+  val phoneVerifiedViaHint: Boolean? = null,
+  val fromName: String = "",
+  val fromLat: Double = 0.0,
+  val fromLng: Double = 0.0,
+  val pickupGeohash: String = "",
+  val toName: String = "",
+  val toLat: Double = 0.0,
+  val toLng: Double = 0.0,
+  val dropGeohash: String = "",
+  val pickupNote: String = "",
+  val vehiclePreference: String = VehiclePreference.ANY.firestoreValue,
+  val seatsRequested: Int = 1,
+  val distanceKm: Double = 0.0,
+  val durationMins: Int = 1,
+  val estimatedFare: Int = 10,
+  val boardingPinHash: String = "",
+  val status: String = RideRequestStatus.SEARCHING.value,
+  val acceptedDriverUserId: String = "",
+  val acceptedDriverName: String = "",
+  val acceptedDriverPhone: String = "",
+  val acceptedDriverVillage: String = "",
+  val acceptedVehicleType: String = "",
+  val acceptedVehicleNumber: String = "",
+  val acceptedRideId: String = "",
+  val expiresAtMs: Long = 0L,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  fun resolvedStatus(): RideRequestStatus = RideRequestStatus.fromValue(status)
+  fun resolvedVehiclePreference(): VehiclePreference = VehiclePreference.fromValue(vehiclePreference)
+  fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean =
+    expiresAtMs > 0L && nowMs >= expiresAtMs
+
+  fun toPickupPlace(): PlaceLocation =
+    PlaceLocation(
+      id = "req_pickup_$requestId",
+      name = fromName,
+      nameHindi = fromName,
+      latitude = fromLat,
+      longitude = fromLng,
+    )
+
+  fun toDropPlace(): PlaceLocation =
+    PlaceLocation(
+      id = "req_drop_$requestId",
+      name = toName,
+      nameHindi = toName,
+      latitude = toLat,
+      longitude = toLng,
+    )
+}
+
+data class RideRequestDraft(
+  val passengerPhone: String,
+  val passengerName: String,
+  val pickup: PlaceLocation,
+  val drop: PlaceLocation,
+  val pickupNote: String = "",
+  val vehiclePreference: VehiclePreference = VehiclePreference.ANY,
+  val seatsRequested: Int = 1,
+  val distanceKm: Double,
+  val durationMins: Int,
+  val estimatedFare: Int,
+  val phoneVerifiedViaHint: Boolean? = null,
+  val ttlMillis: Long = DEFAULT_DISPATCH_TTL_MS,
+) {
+  companion object {
+    const val DEFAULT_DISPATCH_TTL_MS = 5 * 60 * 1000L // 5 minutes
   }
 }
 

@@ -97,6 +97,24 @@
           "enum": ["none", "pending", "verified"],
           "description": "Driver onboarding verification state."
         },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["active", "blocked"],
+          "description": "Admin moderation account status controlling whether the user or driver can access the app."
+        },
+        "blockReason": {
+          "type": "string",
+          "description": "Optional reason shown when an account is blocked by an admin."
+        },
+        "blockedBy": {
+          "type": "string",
+          "description": "Admin identifier who blocked the account."
+        },
+        "blockedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account was blocked."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -115,6 +133,45 @@
         "deviceId",
         "role",
         "driverStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BlockedUser": {
+      "title": "BlockedUser",
+      "description": "UID-keyed block marker managed by admins for global Firestore write enforcement and instant app lockout.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the blocked user or driver."
+        },
+        "verifiedPhoneNumber": {
+          "type": "string",
+          "description": "Verified +91 phone number associated with the blocked profile."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Optional admin block reason displayed to the blocked account."
+        },
+        "blockedBy": {
+          "type": "string",
+          "description": "Admin identifier who enforced the block."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when blocked (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when updated (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "verifiedPhoneNumber",
         "createdAt",
         "updatedAt"
       ]
@@ -228,6 +285,7 @@
         "toLng": { "type": "number" },
         "dropGeohash": { "type": "string" },
         "landmarkNote": { "type": "string" },
+        "stopLocations": { "type": "array", "description": "Optional ordered intermediate stops along the driver's route for small-stop corridor matching." },
         "routePolylinePoints": { "type": "array" },
         "distanceKm": { "type": "number" },
         "durationMins": { "type": "integer" },
@@ -239,6 +297,7 @@
         "driverLiveLat": { "type": "number", "description": "Latest driver latitude broadcast during active/in_progress ride." },
         "driverLiveLng": { "type": "number", "description": "Latest driver longitude broadcast during active/in_progress ride." },
         "driverLiveUpdatedAt": { "type": "integer", "description": "Epoch milliseconds timestamp when live GPS location was sent." },
+        "sourceRequestId": { "type": "string", "description": "Optional instant ride request ID that originated this ride." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -286,6 +345,10 @@
         "pickupLat": { "type": "number", "description": "Optional rider pickup latitude captured at booking time." },
         "pickupLng": { "type": "number", "description": "Optional rider pickup longitude captured at booking time." },
         "pickupLabel": { "type": "string", "description": "Optional human-readable pickup location label." },
+        "dropLat": { "type": "number", "description": "Optional rider drop latitude captured at booking or dispatch time." },
+        "dropLng": { "type": "number", "description": "Optional rider drop longitude captured at booking or dispatch time." },
+        "dropLabel": { "type": "string", "description": "Optional human-readable rider drop stop label." },
+        "sourceRequestId": { "type": "string", "description": "Optional instant ride request ID linked to this booking." },
         "phoneVerifiedViaHint": { "type": "boolean", "description": "True when rider phone number was picked from free Google/SIM phone hint." },
         "seatsBooked": { "type": "integer" },
         "totalFare": { "type": "integer" },
@@ -328,6 +391,10 @@
         "pickupLat": { "type": "number", "description": "Optional rider pickup latitude captured at booking time." },
         "pickupLng": { "type": "number", "description": "Optional rider pickup longitude captured at booking time." },
         "pickupLabel": { "type": "string", "description": "Optional human-readable pickup location label." },
+        "dropLat": { "type": "number", "description": "Optional rider drop latitude." },
+        "dropLng": { "type": "number", "description": "Optional rider drop longitude." },
+        "dropLabel": { "type": "string", "description": "Optional human-readable rider drop stop label." },
+        "sourceRequestId": { "type": "string", "description": "Optional instant ride request ID linked to this booking." },
         "phoneVerifiedViaHint": { "type": "boolean", "description": "True when rider phone number was picked from free Google/SIM phone hint." },
         "seatsBooked": { "type": "integer" },
         "totalFare": { "type": "integer" },
@@ -351,6 +418,70 @@
         "totalFare",
         "boardingPin",
         "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RideRequest": {
+      "title": "RideRequest",
+      "description": "Real-time Rapido/Uber/Ola-style on-demand ride request broadcast to nearby verified drivers and corridor-matched active rides.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string" },
+        "bookingId": { "type": "string" },
+        "passengerUserId": { "type": "string" },
+        "passengerName": { "type": "string" },
+        "passengerPhone": { "type": "string" },
+        "phoneVerifiedViaHint": { "type": "boolean" },
+        "fromName": { "type": "string" },
+        "fromLat": { "type": "number" },
+        "fromLng": { "type": "number" },
+        "pickupGeohash": { "type": "string" },
+        "toName": { "type": "string" },
+        "toLat": { "type": "number" },
+        "toLng": { "type": "number" },
+        "dropGeohash": { "type": "string" },
+        "pickupNote": { "type": "string" },
+        "vehiclePreference": { "type": "string", "enum": ["ANY", "E_RICKSHAW", "AUTO", "BIKE", "BOLERO"] },
+        "seatsRequested": { "type": "integer" },
+        "distanceKm": { "type": "number" },
+        "durationMins": { "type": "integer" },
+        "estimatedFare": { "type": "integer" },
+        "boardingPinHash": { "type": "string" },
+        "status": { "type": "string", "enum": ["searching", "accepted", "cancelled", "expired"] },
+        "acceptedDriverUserId": { "type": "string" },
+        "acceptedDriverName": { "type": "string" },
+        "acceptedDriverPhone": { "type": "string" },
+        "acceptedDriverVillage": { "type": "string" },
+        "acceptedVehicleType": { "type": "string", "enum": ["E_RICKSHAW", "AUTO", "BIKE", "BOLERO"] },
+        "acceptedVehicleNumber": { "type": "string" },
+        "acceptedRideId": { "type": "string" },
+        "expiresAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requestId",
+        "bookingId",
+        "passengerUserId",
+        "passengerName",
+        "passengerPhone",
+        "fromName",
+        "fromLat",
+        "fromLng",
+        "pickupGeohash",
+        "toName",
+        "toLat",
+        "toLng",
+        "dropGeohash",
+        "vehiclePreference",
+        "seatsRequested",
+        "distanceKm",
+        "durationMins",
+        "estimatedFare",
+        "boardingPinHash",
+        "status",
+        "expiresAtMs",
         "createdAt",
         "updatedAt"
       ]
@@ -392,6 +523,18 @@
         "$ref": "#/entities/UserBooking"
       },
       "description": "Mirrored rider booking records with 4-digit Boarding PIN for real-time offline-cached My Bookings tracking."
+    },
+    "/ride_requests/{requestId}": {
+      "schema": {
+        "$ref": "#/entities/RideRequest"
+      },
+      "description": "Real-time on-demand ride dispatch requests broadcast to nearby verified drivers."
+    },
+    "/blocked_users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/BlockedUser"
+      },
+      "description": "Admin-managed UID block markers enforced across Firestore writes and real-time client sessions."
     }
   }
 }

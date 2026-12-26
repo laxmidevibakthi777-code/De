@@ -237,6 +237,7 @@ class LiveDriverTrackingTest {
             pickupNote: String,
             pickupLocation: PlaceLocation?,
             phoneVerifiedViaHint: Boolean?,
+            dropLocation: PlaceLocation?,
           ): Result<UserBookingDoc> = error("unused")
 
           override suspend fun cancelSeatTransaction(
@@ -339,6 +340,13 @@ class LiveDriverTrackingTest {
       }
     }
 
+    composeTestRule
+      .onNodeWithTag("driver_dashboard_list")
+      .performScrollToNode(hasTestTag("open_full_route_maps_button"))
+    composeTestRule.onNodeWithTag("open_full_route_maps_button").assertIsDisplayed()
+    composeTestRule
+      .onNodeWithTag("driver_dashboard_list")
+      .performScrollToNode(hasTestTag("driver_live_gps_toggle"))
     composeTestRule.onNodeWithTag("driver_live_gps_toggle").assertIsDisplayed().performClick()
     assertEquals(1, toggled)
   }

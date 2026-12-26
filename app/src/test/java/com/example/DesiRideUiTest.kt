@@ -58,10 +58,14 @@ class DesiRideUiTest {
     composeTestRule.onNodeWithText("My Location").assertIsDisplayed()
     composeTestRule.onNodeWithText("Pick on Map").assertIsDisplayed()
 
-    // Expand BottomSheet & verify Zero Commission banner is removed
+    // Expand BottomSheet, verify Instant/Shared mode switcher, switch to Shared Rides & book
     composeTestRule
       .onNodeWithTag("rider_rides_list")
       .performTouchInput { swipeUp(startY = 250f, endY = -1200f) }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("mode_tab_instant").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("mode_tab_shared").assertIsDisplayed().performClick()
     composeTestRule.waitForIdle()
 
     composeTestRule

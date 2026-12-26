@@ -12,15 +12,23 @@ import com.example.data.model.GeoPointData
 import com.example.data.model.PlaceLocation
 import com.example.data.model.RideDoc
 import com.example.data.model.RidePost
+import com.example.data.model.RideRequestDoc
+import com.example.data.model.RideRequestDraft
+import com.example.data.model.RideRequestStatus
 import com.example.data.model.RouteEstimate
 import com.example.data.model.SearchFieldTarget
 import com.example.data.model.UserBookingDoc
+import com.example.data.model.VehiclePreference
 import com.example.data.model.VehicleType
 import com.example.data.remote.GeocodingGateway
 import com.example.data.remote.GeocodingService
 import com.example.data.remote.OsrmRoutingService
 import com.example.data.remote.RoutingGateway
+import com.example.data.repository.DispatchPinStore
+import com.example.data.repository.PendingDispatchPinStore
 import com.example.data.repository.RideGateway
+import com.example.data.repository.RideRequestGateway
+import com.example.data.repository.RideRequestRepository
 import com.example.data.repository.RideSoldOutException
 import com.example.domain.MatchedRide
 import com.example.domain.RideMatcherAlgorithm
@@ -42,6 +50,11 @@ enum class MainTab {
   RIDER,
   DRIVER,
   BOOKINGS,
+}
+
+enum class RiderBookingMode {
+  INSTANT,
+  SHARED,
 }
 
 enum class GpsErrorType {
@@ -104,6 +117,15 @@ data class DesiRideUiState(
   val emergencyContacts: List<String> = listOf("112"),
   val sameLocationError: Boolean = false,
   val isSearchError: Boolean = false,
+  // Instant ride dispatch (Rapido/Uber/Ola model)
+  val bookingMode: RiderBookingMode = RiderBookingMode.INSTANT,
+  val activeRideRequest: RideRequestDoc? = null,
+  val dispatchVehiclePreference: VehiclePreference = VehiclePreference.ANY,
+  val dispatchSeats: Int = 1,
+  val dispatchPickupNote: String = "",
+  val isSendingRideRequest: Boolean = false,
+  val rideRequestError: String? = null,
+  val acceptedDispatchEventId: Int = 0,
 ) {
   val routeMatchedRides: List<MatchedRide>
     get() =
@@ -136,6 +158,8 @@ class MainViewModel(
   private val geocodingGateway: GeocodingGateway = GeocodingService,
   private val routingGateway: RoutingGateway = OsrmRoutingService,
   private val rideGateway: RideGateway? = null,
+  private val rideRequestGateway: RideRequestGateway? = null,
+  private val dispatchPinStore: DispatchPinStore? = null,
   private val notificationPreferencesStore: NotificationPreferencesStore? = null,
   private val searchDebounceMs: Long = 400L,
   private val locationFetcher: suspend (Context) -> LocationFetchResult = {
@@ -182,9 +206,12 @@ class MainViewModel(
   private var reverseGeocodeJob: Job? = null
   private var liveRidesJob: Job? = null
   private var myBookingsJob: Job? = null
+  private var myRideRequestJob: Job? = null
   private val rideTrackingJobs = mutableMapOf<String, Job>()
   private var lastQueriedCenter: GeoPointData? = null
   private var lastBookingsKey: String? = null
+  private var lastRideRequestKey: String? = null
+  private val syncedAcceptedRequestIds = mutableSetOf<String>()
 
   fun toggleLanguage() {
     _uiState.update { state ->
@@ -1077,6 +1104,7 @@ class MainViewModel(
           pickupNote = pickupNote,
           pickupLocation = pickupLocation,
           phoneVerifiedViaHint = phoneVerifiedViaHint,
+          dropLocation = _uiState.value.dropLocation,
         )
       result
         .onSuccess { confirmed ->
@@ -1314,9 +1342,197 @@ class MainViewModel(
     }
   }
 
+  fun selectBookingMode(mode: RiderBookingMode) {
+    _uiState.update { it.copy(bookingMode = mode, rideRequestError = null) }
+  }
+
+  fun setDispatchVehiclePreference(pref: VehiclePreference) {
+    val maxSeats = pref.toVehicleTypeOrNull()?.let { com.example.data.model.DriverRideUtils.maxSeatsForVehicle(it) } ?: 6
+    _uiState.update { state ->
+      state.copy(
+        dispatchVehiclePreference = pref,
+        dispatchSeats = state.dispatchSeats.coerceIn(1, maxSeats),
+      )
+    }
+  }
+
+  fun setDispatchSeats(seats: Int) {
+    val maxSeats =
+      _uiState.value.dispatchVehiclePreference.toVehicleTypeOrNull()?.let {
+        com.example.data.model.DriverRideUtils.maxSeatsForVehicle(it)
+      } ?: 6
+    _uiState.update { it.copy(dispatchSeats = seats.coerceIn(1, maxSeats)) }
+  }
+
+  fun setDispatchPickupNote(note: String) {
+    _uiState.update { it.copy(dispatchPickupNote = note.take(120)) }
+  }
+
+  fun clearRideRequestError() {
+    _uiState.update { it.copy(rideRequestError = null) }
+  }
+
+  fun startObservingMyRideRequest(
+    riderUserId: String,
+    riderPhone: String,
+    forceRestart: Boolean = false,
+  ) {
+    val gateway = rideRequestGateway ?: return
+    val cleanUid = riderUserId.trim()
+    val cleanPhone = riderPhone.trim()
+    if (cleanUid.isBlank() || cleanPhone.isBlank()) return
+    val key = "$cleanUid|$cleanPhone"
+    if (!forceRestart && lastRideRequestKey == key && myRideRequestJob?.isActive == true) {
+      return
+    }
+    lastRideRequestKey = key
+    myRideRequestJob?.cancel()
+    myRideRequestJob =
+      viewModelScope.launch {
+        gateway
+          .observeActiveRiderRequest(cleanUid)
+          .catch { error ->
+            val fsError =
+              generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+          }
+          .collect { req ->
+            if (req != null && req.resolvedStatus() == RideRequestStatus.ACCEPTED) {
+              val pin = dispatchPinStore?.getPin(req.requestId)
+              if (pin != null && syncedAcceptedRequestIds.add(req.requestId)) {
+                gateway
+                  .syncAcceptedRequestToUserBooking(
+                    request = req,
+                    riderPhone = cleanPhone,
+                    boardingPin = pin,
+                  )
+                  .onSuccess { confirmed ->
+                    _uiState.update { state ->
+                      val nextBookings =
+                        listOf(confirmed) + state.myBookings.filterNot { it.bookingId == confirmed.bookingId }
+                      state.copy(
+                        activeRideRequest = null,
+                        myBookings = nextBookings,
+                        bookedSeatsByRideId = computeActiveBookedSeats(nextBookings),
+                        activeTab = MainTab.BOOKINGS,
+                        acceptedDispatchEventId = state.acceptedDispatchEventId + 1,
+                        rideRequestError = null,
+                      )
+                    }
+                  }
+                  .onFailure {
+                    syncedAcceptedRequestIds.remove(req.requestId)
+                  }
+              } else {
+                _uiState.update { it.copy(activeRideRequest = null) }
+              }
+            } else {
+              _uiState.update { it.copy(activeRideRequest = req) }
+            }
+          }
+      }
+  }
+
+  fun sendInstantRideRequest(
+    riderPhone: String,
+    riderName: String,
+    phoneVerifiedViaHint: Boolean? = null,
+    onError: (String) -> Unit = {},
+  ) {
+    val state = _uiState.value
+    val copy = localizedCopy(state.selectedLanguage)
+    if (state.isSendingRideRequest) return
+    val pickup = state.pickupLocation
+    val drop = state.dropLocation
+    if (pickup == null || drop == null || state.sameLocationError) {
+      val msg = copy.requestNeedRouteHint
+      _uiState.update { it.copy(rideRequestError = msg) }
+      onError(msg)
+      return
+    }
+    val gateway = rideRequestGateway ?: run {
+      onError(copy.bookingGenericError)
+      return
+    }
+    val distKm =
+      state.routeEstimate?.distanceKm
+        ?: RideMatcherAlgorithm.haversineKm(
+          pickup.latitude,
+          pickup.longitude,
+          drop.latitude,
+          drop.longitude,
+        ).coerceAtLeast(0.5)
+    val durationMins =
+      state.routeEstimate?.durationMinutes
+        ?: com.example.data.model.DriverRideUtils.estimateEtaMinutes(
+          distKm,
+          state.dispatchVehiclePreference.toVehicleTypeOrNull() ?: VehicleType.AUTO,
+        )
+    val fareVehicle = state.dispatchVehiclePreference.toVehicleTypeOrNull() ?: VehicleType.AUTO
+    val unitFare = com.example.data.model.DriverRideUtils.suggestedPerSeatFare(fareVehicle, distKm)
+    val totalFare = (unitFare * state.dispatchSeats).coerceAtLeast(10)
+
+    _uiState.update { it.copy(isSendingRideRequest = true, rideRequestError = null) }
+    viewModelScope.launch {
+      gateway
+        .createRideRequest(
+          RideRequestDraft(
+            passengerPhone = riderPhone,
+            passengerName = riderName,
+            pickup = pickup,
+            drop = drop,
+            pickupNote = state.dispatchPickupNote,
+            vehiclePreference = state.dispatchVehiclePreference,
+            seatsRequested = state.dispatchSeats,
+            distanceKm = distKm,
+            durationMins = durationMins,
+            estimatedFare = totalFare,
+            phoneVerifiedViaHint = phoneVerifiedViaHint,
+          )
+        )
+        .onSuccess { created ->
+          _uiState.update {
+            it.copy(
+              isSendingRideRequest = false,
+              activeRideRequest = created,
+              rideRequestError = null,
+            )
+          }
+        }
+        .onFailure { error ->
+          val msg = error.localizedMessage?.takeIf { it.isNotBlank() } ?: copy.bookingGenericError
+          _uiState.update { it.copy(isSendingRideRequest = false, rideRequestError = msg) }
+          onError(msg)
+        }
+    }
+  }
+
+  fun cancelActiveRideRequest(
+    onCancelled: () -> Unit = {},
+    onError: (String) -> Unit = {},
+  ) {
+    val active = _uiState.value.activeRideRequest ?: return
+    val gateway = rideRequestGateway ?: return
+    viewModelScope.launch {
+      gateway
+        .cancelRideRequest(active.requestId)
+        .onSuccess {
+          _uiState.update { it.copy(activeRideRequest = null, rideRequestError = null) }
+          onCancelled()
+        }
+        .onFailure {
+          val msg = localizedCopy(_uiState.value.selectedLanguage).bookingGenericError
+          onError(msg)
+        }
+    }
+  }
+
   override fun onCleared() {
     liveRidesJob?.cancel()
     myBookingsJob?.cancel()
+    myRideRequestJob?.cancel()
     rideTrackingJobs.values.forEach { it.cancel() }
     rideTrackingJobs.clear()
     super.onCleared()
@@ -1328,8 +1544,11 @@ class MainViewModel(
       return object : androidx.lifecycle.ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
+          val pinStore = PendingDispatchPinStore(appContext)
           return MainViewModel(
             rideGateway = com.example.data.repository.RideRepository(appContext),
+            rideRequestGateway = RideRequestRepository(appContext, pinStore),
+            dispatchPinStore = pinStore,
             notificationPreferencesStore = DataStoreNotificationPreferencesStore(appContext),
           ) as T
         }

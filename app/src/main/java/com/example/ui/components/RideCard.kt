@@ -78,6 +78,7 @@ fun RideCard(
   isOwnRide: Boolean = false,
   isSelected: Boolean = false,
   badges: RideBadgeSet = RideBadgeSet(),
+  routeMatchBadge: String? = null,
   onCardClick: () -> Unit = {},
   onBookClick: () -> Unit,
   onCallClick: () -> Unit,
@@ -277,6 +278,15 @@ fun RideCard(
                   containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                   contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                   testTag = "badge_closest_${ride.id}",
+                )
+              }
+              if (!routeMatchBadge.isNullOrBlank()) {
+                SmartRideBadgePill(
+                  label = routeMatchBadge,
+                  icon = Icons.Rounded.TripOrigin,
+                  containerColor = MaterialTheme.colorScheme.primaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                  testTag = "route_match_badge_${ride.id}",
                 )
               }
             }

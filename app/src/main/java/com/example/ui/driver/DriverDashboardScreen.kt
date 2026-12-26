@@ -98,6 +98,7 @@ import com.example.data.model.GeoPointData
 import com.example.data.model.RideBookingDoc
 import com.example.data.model.RideDoc
 import com.example.data.model.RideLifecycleStatus
+import com.example.data.model.RideRequestDoc
 import com.example.data.model.VehicleType
 import com.example.domain.LiveArrivalTracker
 import com.example.ui.components.IndianNumberPlateBadge
@@ -107,6 +108,8 @@ import com.example.ui.theme.SeatLowAmber
 import com.example.ui.theme.VerifiedBadgeBg
 import com.example.ui.theme.VerifiedBadgeFg
 import com.example.ui.viewmodel.DriverRideUiState
+import com.example.ui.viewmodel.MapsReturnPhase
+import com.example.util.MapsNavigationHelper
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -131,6 +134,11 @@ fun DriverDashboardScreen(
   onSaveDriverUpiId: ((String) -> Unit)? = null,
   onToggleLiveLocationSharing: (() -> Unit)? = null,
   onNavigationUnavailable: (() -> Unit)? = null,
+  driverUserId: String = "",
+  onAcceptIncomingRequest: (RideRequestDoc) -> Unit = {},
+  onSkipIncomingRequest: (RideRequestDoc) -> Unit = {},
+  onMapsNavigationLaunched: (rideId: String, bookingId: String?, phase: MapsReturnPhase, label: String) -> Unit = { _, _, _, _ -> },
+  onDismissMapsReturnBanner: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -189,14 +197,83 @@ fun DriverDashboardScreen(
         }
       } else {
         val activeRide = uiState.activeRide
+        val matchedRequests =
+          remember(
+            uiState.incomingRequests,
+            uiState.skippedRequestIds,
+            activeRide,
+            uiState.userGpsLocation,
+            uiState.hasRealGpsFix,
+            driverUserId,
+            vehicleType,
+          ) {
+            uiState.matchedIncomingRequests(driverUserId = driverUserId, vehicleType = vehicleType)
+          }
+        val showRequestsRadar = activeRide == null || activeRide.availableSeats > 0
+
         LazyColumn(
           modifier = Modifier.weight(1f).fillMaxWidth().testTag("driver_dashboard_list"),
           contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+          val returnState = uiState.pendingMapsReturn
+          if (uiState.showMapsReturnBanner && returnState != null && activeRide != null) {
+            item(key = "welcome_back_maps_banner") {
+              WelcomeBackFromMapsBanner(
+                returnState = returnState,
+                copy = copy,
+                onPrimaryAction = {
+                  onDismissMapsReturnBanner()
+                  if (returnState.phase == MapsReturnPhase.TO_PICKUP) {
+                    val targetBooking =
+                      uiState.bookings.firstOrNull { it.bookingId == returnState.bookingId }
+                        ?: uiState.bookings.firstOrNull { it.resolvedStatus() == BookingStatus.ACCEPTED }
+                    if (targetBooking != null) {
+                      onClearPinError()
+                      enteredPin = ""
+                      pinDialogBooking = targetBooking
+                    }
+                  } else {
+                    showCompleteDialog = true
+                  }
+                },
+                onDismiss = onDismissMapsReturnBanner,
+              )
+            }
+          }
+
           if (activeRide == null) {
             item(key = "empty_active_ride") {
               NoActiveRideCard(copy = copy, onPostRide = onOpenPostRide)
+            }
+            if (matchedRequests.isNotEmpty()) {
+              item(key = "nearby_requests_header_idle") {
+                NearbyRequestsHeader(
+                  count = matchedRequests.size,
+                  isCorridorMode = false,
+                  copy = copy,
+                )
+              }
+              items(items = matchedRequests, key = { "req_${it.request.requestId}" }) { match ->
+                IncomingRideRequestCard(
+                  match = match,
+                  language = language,
+                  copy = copy,
+                  isAccepting = uiState.acceptingRequestId == match.request.requestId,
+                  onAccept = onAcceptIncomingRequest,
+                  onSkip = onSkipIncomingRequest,
+                  onOpenMaps = { req ->
+                    launchMapsNavigation(
+                      context = context,
+                      lat = req.fromLat,
+                      lng = req.fromLng,
+                      label = req.fromName,
+                      vehicleType = vehicleType,
+                      onUnavailable = onNavigationUnavailable,
+                    )
+                  },
+                )
+              }
             }
           } else {
             item(key = "active_ride_summary") {
@@ -211,11 +288,54 @@ fun DriverDashboardScreen(
                 language = language,
                 copy = copy,
                 onToggleLiveSharing = onToggleLiveLocationSharing,
+                onOpenFullRouteMaps = {
+                  val launched = MapsNavigationHelper.openRouteOverview(context, activeRide.toRidePost())
+                  if (launched) {
+                    onMapsNavigationLaunched(
+                      activeRide.rideId,
+                      null,
+                      MapsReturnPhase.TO_DROP,
+                      "${activeRide.fromName} → ${activeRide.toName}",
+                    )
+                  } else {
+                    onNavigationUnavailable?.invoke()
+                  }
+                },
                 onShowPaymentQr = {
                   qrDialogAmount = uiState.totalCashToCollect
                   qrDialogSubtitle = "${activeRide.fromName} → ${activeRide.toName}"
                 },
               )
+            }
+
+            if (showRequestsRadar && matchedRequests.isNotEmpty()) {
+              item(key = "nearby_requests_header_corridor") {
+                NearbyRequestsHeader(
+                  count = matchedRequests.size,
+                  isCorridorMode = true,
+                  copy = copy,
+                )
+              }
+              items(items = matchedRequests, key = { "req_corridor_${it.request.requestId}" }) { match ->
+                IncomingRideRequestCard(
+                  match = match,
+                  language = language,
+                  copy = copy,
+                  isAccepting = uiState.acceptingRequestId == match.request.requestId,
+                  onAccept = onAcceptIncomingRequest,
+                  onSkip = onSkipIncomingRequest,
+                  onOpenMaps = { req ->
+                    launchMapsNavigation(
+                      context = context,
+                      lat = req.fromLat,
+                      lng = req.fromLng,
+                      label = req.fromName,
+                      vehicleType = vehicleType,
+                      onUnavailable = onNavigationUnavailable,
+                    )
+                  },
+                )
+              }
             }
 
             item(key = "manifest_header") {
@@ -297,12 +417,45 @@ fun DriverDashboardScreen(
                     val lat = booking.pickupLat
                     val lng = booking.pickupLng
                     if (lat != null && lng != null) {
+                      val label = booking.pickupLabel.ifBlank { booking.passengerName }
+                      val launched =
+                        launchMapsNavigation(
+                          context = context,
+                          lat = lat,
+                          lng = lng,
+                          label = label,
+                          vehicleType = vehicleType,
+                          onUnavailable = onNavigationUnavailable,
+                        )
+                      if (launched) {
+                        onMapsNavigationLaunched(
+                          activeRide.rideId,
+                          booking.bookingId,
+                          MapsReturnPhase.TO_PICKUP,
+                          label,
+                        )
+                      }
+                    }
+                  },
+                  onNavigateDropClick = {
+                    val lat = booking.dropLat ?: activeRide.toLat
+                    val lng = booking.dropLng ?: activeRide.toLng
+                    val label = booking.dropLabel.ifBlank { activeRide.toName }
+                    val launched =
                       launchMapsNavigation(
                         context = context,
                         lat = lat,
                         lng = lng,
-                        label = booking.pickupLabel.ifBlank { booking.passengerName },
+                        label = label,
+                        vehicleType = vehicleType,
                         onUnavailable = onNavigationUnavailable,
+                      )
+                    if (launched) {
+                      onMapsNavigationLaunched(
+                        activeRide.rideId,
+                        booking.bookingId,
+                        MapsReturnPhase.TO_DROP,
+                        label,
                       )
                     }
                   },
@@ -787,6 +940,7 @@ private fun ActiveRideHeroCard(
   copy: LocalizedCopy,
   onToggleLiveSharing: (() -> Unit)? = null,
   onShowPaymentQr: () -> Unit = {},
+  onOpenFullRouteMaps: (() -> Unit)? = null,
 ) {
   val isLive = ride.resolvedStatus() == RideLifecycleStatus.ACTIVE
   Card(
@@ -990,6 +1144,22 @@ private fun ActiveRideHeroCard(
         }
       }
 
+      if (onOpenFullRouteMaps != null) {
+        FilledTonalButton(
+          onClick = onOpenFullRouteMaps,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("open_full_route_maps_button"),
+        ) {
+          Icon(Icons.Rounded.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(
+            text = copy.openGoogleMapsRouteButton,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+
       Surface(
         onClick = { onToggleLiveSharing?.invoke() },
         enabled = onToggleLiveSharing != null,
@@ -1098,6 +1268,7 @@ private fun PassengerManifestCard(
   onVerifyByCallClick: () -> Unit = onCallClick,
   onViewPickupMapClick: () -> Unit = {},
   onNavigatePickupClick: () -> Unit = {},
+  onNavigateDropClick: () -> Unit = {},
   onShowQrClick: () -> Unit,
   onAcceptClick: () -> Unit,
   onDeclineClick: () -> Unit,
@@ -1462,6 +1633,29 @@ private fun PassengerManifestCard(
               overflow = TextOverflow.Ellipsis,
             )
           }
+        }
+      }
+
+      if (status == BookingStatus.ONBOARD) {
+        Button(
+          onClick = onNavigateDropClick,
+          shape = RoundedCornerShape(12.dp),
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("navigate_drop_${booking.bookingId}"),
+        ) {
+          Icon(Icons.Rounded.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(
+            text = copy.navigateDropButton,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
         }
       }
 
@@ -1866,15 +2060,20 @@ private fun launchMapsNavigation(
   lat: Double,
   lng: Double,
   label: String,
+  vehicleType: VehicleType? = null,
   onUnavailable: (() -> Unit)?,
-) {
-  val encodedLabel = Uri.encode(label.ifBlank { "Pickup" })
-  val geoUri = Uri.parse("geo:$lat,$lng?q=$lat,$lng($encodedLabel)")
-  val intent = Intent(Intent.ACTION_VIEW, geoUri)
-  try {
-    context.startActivity(intent)
-  } catch (_: ActivityNotFoundException) {
+): Boolean {
+  val launched =
+    MapsNavigationHelper.openTurnByTurnNavigation(
+      context = context,
+      lat = lat,
+      lng = lng,
+      label = label,
+      vehicleType = vehicleType,
+    )
+  if (!launched) {
     onUnavailable?.invoke()
   }
+  return launched
 }
 

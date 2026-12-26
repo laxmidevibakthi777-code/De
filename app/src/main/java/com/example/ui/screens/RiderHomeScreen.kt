@@ -59,8 +59,12 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.PlaceLocation
 import com.example.data.model.RidePost
 import com.example.data.model.SearchFieldTarget
+import com.example.data.model.VehiclePreference
 import com.example.data.model.VehicleType
+import com.example.ui.components.BookingModeSwitcher
+import com.example.ui.components.FindingDriverRadarCard
 import com.example.ui.components.FloatingRiderTopBar
+import com.example.ui.components.InstantRideDispatchCard
 import com.example.ui.components.LocationSearchOverlay
 import com.example.ui.components.MapCenterPinConfirmationOverlay
 import com.example.ui.components.MapFloatingControls
@@ -75,6 +79,7 @@ import com.example.domain.RideBadgeSet
 import com.example.domain.SmartRideBadgeCalculator
 import com.example.ui.state.LocalizedCopy
 import com.example.ui.viewmodel.DesiRideUiState
+import com.example.ui.viewmodel.RiderBookingMode
 import com.example.util.LocationHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -129,6 +134,12 @@ fun RiderHomeScreen(
   onEditStopClick: (Int) -> Unit = {},
   onRemoveStopClick: (Int) -> Unit = {},
   onMoveStopClick: (Int, Int) -> Unit = { _, _ -> },
+  onSelectBookingMode: (RiderBookingMode) -> Unit = {},
+  onSelectDispatchVehicle: (VehiclePreference) -> Unit = {},
+  onDispatchSeatsChanged: (Int) -> Unit = {},
+  onDispatchPickupNoteChanged: (String) -> Unit = {},
+  onRequestInstantRide: () -> Unit = {},
+  onCancelInstantRequest: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -289,6 +300,49 @@ fun RiderHomeScreen(
               }
             }
 
+            item(key = "booking_mode_switcher") {
+              BookingModeSwitcher(
+                selectedMode = uiState.bookingMode,
+                sharedRidesCount = uiState.routeMatchedRides.size,
+                copy = copy,
+                onSelectMode = onSelectBookingMode,
+              )
+            }
+
+            val activeInstantRequest = uiState.activeRideRequest
+            if (activeInstantRequest != null) {
+              item(key = "finding_driver_radar") {
+                FindingDriverRadarCard(
+                  request = activeInstantRequest,
+                  copy = copy,
+                  onCancel = onCancelInstantRequest,
+                )
+              }
+            } else if (uiState.bookingMode == RiderBookingMode.INSTANT) {
+              item(key = "instant_ride_dispatch_card") {
+                InstantRideDispatchCard(
+                  pickupLocation = uiState.pickupLocation,
+                  dropLocation = uiState.dropLocation,
+                  routeEstimate = uiState.routeEstimate,
+                  sameLocationError = uiState.sameLocationError,
+                  selectedVehicle = uiState.dispatchVehiclePreference,
+                  seatsRequested = uiState.dispatchSeats,
+                  pickupNote = uiState.dispatchPickupNote,
+                  isSending = uiState.isSendingRideRequest,
+                  errorMessage = uiState.rideRequestError,
+                  sharedMatchesCount = uiState.routeMatchedRides.size,
+                  language = language,
+                  copy = copy,
+                  onSelectVehicle = onSelectDispatchVehicle,
+                  onSeatsChanged = onDispatchSeatsChanged,
+                  onPickupNoteChanged = onDispatchPickupNoteChanged,
+                  onRequestRide = onRequestInstantRide,
+                  onSwitchToShared = { onSelectBookingMode(RiderBookingMode.SHARED) },
+                )
+              }
+            }
+
+            if (uiState.bookingMode == RiderBookingMode.SHARED) {
             item(key = "vehicle_filter_chips") {
               VehicleFilterChipsRow(
                 selectedFilter = uiState.vehicleTypeFilter,
@@ -460,11 +514,13 @@ fun RiderHomeScreen(
                   isOwnRide = isOwn,
                   isSelected = matched.ride.id == uiState.selectedRideId,
                   badges = rideBadges[matched.ride.id] ?: RideBadgeSet(),
+                  routeMatchBadge = matched.formattedRouteMatchBadge(language),
                   onCardClick = { onSelectRideCard(matched.ride) },
                   onBookClick = { onBookClick(matched.ride) },
                   onCallClick = { onCallClick(matched.ride) },
                 )
               }
+            }
             }
 
             item(key = "bottom_spacer") {

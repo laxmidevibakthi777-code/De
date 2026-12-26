@@ -55,6 +55,7 @@ interface RideGateway {
     pickupNote: String,
     pickupLocation: PlaceLocation? = null,
     phoneVerifiedViaHint: Boolean? = null,
+    dropLocation: PlaceLocation? = null,
   ): Result<UserBookingDoc>
 
   suspend fun cancelSeatTransaction(
@@ -230,6 +231,7 @@ class RideRepository(
     pickupNote: String,
     pickupLocation: PlaceLocation?,
     phoneVerifiedViaHint: Boolean?,
+    dropLocation: PlaceLocation?,
   ): Result<UserBookingDoc> {
     val bookingId = SecureRandomIds.generateBookingId()
     val path = "$COLLECTION_RIDES/${ride.id}/$SUBCOLLECTION_BOOKINGS/$bookingId"
@@ -248,6 +250,13 @@ class RideRepository(
             !(it.latitude == 0.0 && it.longitude == 0.0)
         }
       val cleanPickupLabel = validPickup?.name?.trim()?.take(120).orEmpty()
+      val validDrop =
+        dropLocation?.takeIf {
+          it.latitude in -90.0..90.0 &&
+            it.longitude in -180.0..180.0 &&
+            !(it.latitude == 0.0 && it.longitude == 0.0)
+        }
+      val cleanDropLabel = validDrop?.name?.trim()?.take(120).orEmpty()
       val safeSeatsRequested = seatsRequested.coerceIn(1, 10)
       val boardingPin = SecureRandomIds.generateBoardingPin()
 
@@ -318,6 +327,13 @@ class RideRepository(
                     put("pickupLabel", cleanPickupLabel)
                   }
                 }
+                if (validDrop != null) {
+                  put("dropLat", validDrop.latitude)
+                  put("dropLng", validDrop.longitude)
+                  if (cleanDropLabel.isNotBlank()) {
+                    put("dropLabel", cleanDropLabel)
+                  }
+                }
                 if (phoneVerifiedViaHint != null) {
                   put("phoneVerifiedViaHint", phoneVerifiedViaHint)
                 }
@@ -352,6 +368,13 @@ class RideRepository(
                     put("pickupLabel", cleanPickupLabel)
                   }
                 }
+                if (validDrop != null) {
+                  put("dropLat", validDrop.latitude)
+                  put("dropLng", validDrop.longitude)
+                  if (cleanDropLabel.isNotBlank()) {
+                    put("dropLabel", cleanDropLabel)
+                  }
+                }
                 if (phoneVerifiedViaHint != null) {
                   put("phoneVerifiedViaHint", phoneVerifiedViaHint)
                 }
@@ -379,6 +402,9 @@ class RideRepository(
               pickupLat = validPickup?.latitude,
               pickupLng = validPickup?.longitude,
               pickupLabel = cleanPickupLabel,
+              dropLat = validDrop?.latitude,
+              dropLng = validDrop?.longitude,
+              dropLabel = cleanDropLabel,
               phoneVerifiedViaHint = phoneVerifiedViaHint,
               seatsBooked = safeSeatsRequested,
               totalFare = totalFare,

@@ -521,6 +521,48 @@ interface LocalizedCopy {
   val retrySearchButton: String
   val useTypedPlacePrefix: String
   val samePickupDropError: String
+  // Admin account block/unblock & lockout screen
+  val accountBlockedTitle: String
+  val accountBlockedBody: String
+  val accountBlockedReasonPrefix: String
+  val accountBlockedPhonePrefix: String
+  val accountBlockedWaitHint: String
+  val accountBlockedSupportNote: String
+  val accountBlockedSignOutButton: String
+  val adminBlockSuccessNotice: String
+  val adminUnblockSuccessNotice: String
+  val adminCannotBlockSelfError: String
+  // Instant ride dispatch (Rapido/Uber/Ola model) & Google Maps return flow
+  val bookingModeInstantLabel: String
+  val bookingModeSharedLabel: String
+  val instantDispatchTitle: String
+  val instantDispatchSubtitle: String
+  val instantVehicleAnyLabel: String
+  val instantPickupNotePlaceholder: String
+  val requestInstantRideButton: String
+  val requestingRideLabel: String
+  val findingDriverTitle: String
+  val findingDriverSubtitle: String
+  val cancelRequestButton: String
+  val driverAcceptedRedirectToast: String
+  val requestCancelledToast: String
+  val requestExpiredNotice: String
+  val requestNeedRouteHint: String
+  val nearbyRequestsSectionTitle: String
+  val nearbyRequestsOnRouteBadge: String
+  val acceptRideRequestButton: String
+  val skipRideRequestButton: String
+  val acceptingRequestLabel: String
+  val requestAcceptedToast: String
+  val requestAlreadyTakenToast: String
+  val noNearbyRequestsHint: String
+  val openGoogleMapsRouteButton: String
+  val navigateDropButton: String
+  val welcomeBackMapsTitle: String
+  val welcomeBackPickupAction: String
+  val welcomeBackDropAction: String
+  val dismissBannerButton: String
+  val alongRouteStopsHint: String
 
   fun alreadyBookedSummary(bookedSeats: Int, remainingSeats: Int): String =
     if (language == AppLanguage.HINDI) {
@@ -1076,6 +1118,48 @@ private object HindiCopy : LocalizedCopy {
   override val retrySearchButton = "फिर से खोजें"
   override val useTypedPlacePrefix = "चुनें:"
   override val samePickupDropError = "पिकअप और ड्रॉप कम से कम 100 मीटर अलग होने चाहिए।"
+  override val accountBlockedTitle = "खाता ब्लॉक किया गया है"
+  override val accountBlockedBody =
+    "एडमिन द्वारा आपका Desiride खाता ब्लॉक कर दिया गया है, इसलिए अभी आप सवारी बुक या पोस्ट नहीं कर सकते।"
+  override val accountBlockedReasonPrefix = "कारण:"
+  override val accountBlockedPhonePrefix = "पंजीकृत नंबर:"
+  override val accountBlockedWaitHint = "एडमिन द्वारा अनब्लॉक करते ही आपका खाता अपने-आप फिर से चालू हो जाएगा।"
+  override val accountBlockedSupportNote =
+    "सहायता या खाता अनब्लॉक कराने के लिए ईमेल करें: laxmirasoi56@gmail.com"
+  override val accountBlockedSignOutButton = "साइन आउट करें"
+  override val adminBlockSuccessNotice = "खाता सफलतापूर्वक ब्लॉक कर दिया गया।"
+  override val adminUnblockSuccessNotice = "खाता अनब्लॉक कर दिया गया है।"
+  override val adminCannotBlockSelfError = "आप अपना खुद का सक्रिय एडमिन खाता ब्लॉक नहीं कर सकते।"
+  override val bookingModeInstantLabel = "तुरंत राइड"
+  override val bookingModeSharedLabel = "शेयर्ड सवारियाँ"
+  override val instantDispatchTitle = "नज़दीकी ड्राइवर तुरंत बुलाएँ"
+  override val instantDispatchSubtitle = "आस-पास के सत्यापित ड्राइवर आपकी रिक्वेस्ट स्वीकार करेंगे • वही 4-अंकों का PIN"
+  override val instantVehicleAnyLabel = "कोई भी"
+  override val instantPickupNotePlaceholder = "पिकअप नोट (जैसे: चाय दुकान के पास)"
+  override val requestInstantRideButton = "तुरंत सवारी मंगाएँ"
+  override val requestingRideLabel = "भेज रहे हैं..."
+  override val findingDriverTitle = "नज़दीकी ड्राइवर खोज रहे हैं..."
+  override val findingDriverSubtitle = "सत्यापित ड्राइवर स्वीकार करते ही आपका 4-अंकों का PIN तैयार होगा।"
+  override val cancelRequestButton = "रिक्वेस्ट रद्द करें"
+  override val driverAcceptedRedirectToast = "ड्राइवर मिल गया! मेरी बुकिंग में PIN देखें।"
+  override val requestCancelledToast = "रिक्वेस्ट रद्द की गई।"
+  override val requestExpiredNotice = "कोई ड्राइवर अभी उपलब्ध नहीं मिला — फिर से कोशिश करें या शेयर्ड सवारी चुनें।"
+  override val requestNeedRouteHint = "तुरंत सवारी के लिए ऊपर पिकअप और ड्रॉप चुनें।"
+  override val nearbyRequestsSectionTitle = "नज़दीकी राइड रिक्वेस्ट"
+  override val nearbyRequestsOnRouteBadge = "आपके रास्ते के स्टॉप"
+  override val acceptRideRequestButton = "स्वीकार करें"
+  override val skipRideRequestButton = "छोड़ें"
+  override val acceptingRequestLabel = "स्वीकार हो रहा..."
+  override val requestAcceptedToast = "राइड स्वीकार हुई! यात्री को PIN से सत्यापित करें।"
+  override val requestAlreadyTakenToast = "यह राइड किसी अन्य ड्राइवर ने ले ली है।"
+  override val noNearbyRequestsHint = "अभी आसपास कोई नई राइड रिक्वेस्ट नहीं है।"
+  override val openGoogleMapsRouteButton = "Google Maps में पूरा रूट"
+  override val navigateDropButton = "ड्रॉप रास्ता"
+  override val welcomeBackMapsTitle = "Google Maps से वापसी"
+  override val welcomeBackPickupAction = "PIN सत्यापित करें"
+  override val welcomeBackDropAction = "यात्रा पूरी करें"
+  override val dismissBannerButton = "बंद करें"
+  override val alongRouteStopsHint = "छोटे स्टॉप और बीच के इलाके भी शामिल हैं"
 }
 
 private object EnglishCopy : LocalizedCopy {
@@ -1537,6 +1621,48 @@ private object EnglishCopy : LocalizedCopy {
   override val retrySearchButton = "Search Again"
   override val useTypedPlacePrefix = "Use"
   override val samePickupDropError = "Pickup and Drop must be at least 100 m apart."
+  override val accountBlockedTitle = "Account Blocked"
+  override val accountBlockedBody =
+    "Your Desiride account has been blocked by the administrator, so booking or posting rides is currently disabled."
+  override val accountBlockedReasonPrefix = "Reason:"
+  override val accountBlockedPhonePrefix = "Registered Phone:"
+  override val accountBlockedWaitHint = "Access resumes automatically as soon as an admin unblocks your account."
+  override val accountBlockedSupportNote =
+    "To appeal or request an unblock, email support at laxmirasoi56@gmail.com"
+  override val accountBlockedSignOutButton = "Sign Out"
+  override val adminBlockSuccessNotice = "Account blocked successfully."
+  override val adminUnblockSuccessNotice = "Account unblocked successfully."
+  override val adminCannotBlockSelfError = "You cannot block your own active admin account."
+  override val bookingModeInstantLabel = "Instant Ride"
+  override val bookingModeSharedLabel = "Shared Rides"
+  override val instantDispatchTitle = "Dispatch Nearby Driver"
+  override val instantDispatchSubtitle = "Nearby verified drivers accept live • same 4-digit Boarding PIN"
+  override val instantVehicleAnyLabel = "Any"
+  override val instantPickupNotePlaceholder = "Pickup landmark (e.g. near tea stall)"
+  override val requestInstantRideButton = "Request Nearby Ride"
+  override val requestingRideLabel = "Sending..."
+  override val findingDriverTitle = "Finding nearby drivers..."
+  override val findingDriverSubtitle = "As soon as a driver accepts, your 4-digit PIN opens automatically."
+  override val cancelRequestButton = "Cancel Request"
+  override val driverAcceptedRedirectToast = "Driver accepted! View your PIN in My Bookings."
+  override val requestCancelledToast = "Ride request cancelled."
+  override val requestExpiredNotice = "No nearby driver accepted yet — retry or pick a shared ride."
+  override val requestNeedRouteHint = "Select Pickup and Drop above to request an instant ride."
+  override val nearbyRequestsSectionTitle = "Nearby Ride Requests"
+  override val nearbyRequestsOnRouteBadge = "Along your route stops"
+  override val acceptRideRequestButton = "Accept Ride"
+  override val skipRideRequestButton = "Skip"
+  override val acceptingRequestLabel = "Accepting..."
+  override val requestAcceptedToast = "Ride accepted! Verify the rider's 4-digit PIN on arrival."
+  override val requestAlreadyTakenToast = "Another driver already accepted this request."
+  override val noNearbyRequestsHint = "No matching nearby ride requests right now."
+  override val openGoogleMapsRouteButton = "Full Route in Maps"
+  override val navigateDropButton = "Navigate Drop"
+  override val welcomeBackMapsTitle = "Back from Google Maps"
+  override val welcomeBackPickupAction = "Verify PIN"
+  override val welcomeBackDropAction = "Complete Trip"
+  override val dismissBannerButton = "Dismiss"
+  override val alongRouteStopsHint = "Matches small stops & regions along the route"
 }
 
 fun localizedCopy(language: AppLanguage): LocalizedCopy =
