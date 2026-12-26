@@ -103,7 +103,8 @@ class RideRepository(
             .distinctBy { it.rideId }
             .filter { ride ->
               ride.rideId.isNotBlank() &&
-                ride.status == RideLifecycleStatus.ACTIVE.value &&
+                (ride.status == RideLifecycleStatus.ACTIVE.value ||
+                  ride.status == RideLifecycleStatus.IN_PROGRESS.value) &&
                 ride.availableSeats > 0 &&
                 RideMatcherAlgorithm.haversineKm(
                   center.latitude,
@@ -127,7 +128,10 @@ class RideRepository(
       bounds.forEachIndexed { index, bound ->
         val query =
           db.collection(COLLECTION_RIDES)
-            .whereEqualTo("status", RideLifecycleStatus.ACTIVE.value)
+            .whereIn(
+              "status",
+              listOf(RideLifecycleStatus.ACTIVE.value, RideLifecycleStatus.IN_PROGRESS.value),
+            )
             .orderBy("pickupGeohash")
             .startAt(bound.startHash)
             .endAt(bound.endHash)
@@ -291,10 +295,10 @@ class RideRepository(
             val fromName = rideSnap.getString("fromName").orEmpty().ifBlank { ride.pickupLocation.name }
             val toName = rideSnap.getString("toName").orEmpty().ifBlank { ride.dropLocation.name }
 
-            if (
-              currentStatus != RideLifecycleStatus.ACTIVE.value ||
-                currentAvailable < safeSeatsRequested
-            ) {
+            val isBookableStatus =
+              currentStatus == RideLifecycleStatus.ACTIVE.value ||
+                currentStatus == RideLifecycleStatus.IN_PROGRESS.value
+            if (!isBookableStatus || currentAvailable < safeSeatsRequested) {
               throw RideSoldOutException("Maaf karein, seat abhi book ho gayi hai / Seat just sold out")
             }
 
@@ -481,7 +485,11 @@ class RideRepository(
             )
           }
 
-          if (rideSnap.exists() && rideSnap.getString("status") == RideLifecycleStatus.ACTIVE.value) {
+          val rideStatus = rideSnap.getString("status").orEmpty()
+          if (rideSnap.exists() &&
+            (rideStatus == RideLifecycleStatus.ACTIVE.value ||
+              rideStatus == RideLifecycleStatus.IN_PROGRESS.value)
+          ) {
             val currentAvailable = (rideSnap.getLong("availableSeats") ?: 0L).toInt()
             val totalSeats = (rideSnap.getLong("totalSeats") ?: (currentAvailable + booking.seatsBooked).toLong()).toInt()
             val restored = (currentAvailable + booking.seatsBooked).coerceAtMost(totalSeats)

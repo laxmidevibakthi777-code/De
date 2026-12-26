@@ -81,6 +81,8 @@ data class DriverRideUiState(
   val pickupLocation: PlaceLocation? = null,
   val dropLocation: PlaceLocation? = null,
   val intermediateStops: List<PlaceLocation> = emptyList(),
+  val autoDetectedStops: List<PlaceLocation> = emptyList(),
+  val isDiscoveringStops: Boolean = false,
   val activeStopEditIndex: Int? = null,
   val landmarkNote: String = "",
   val routeEstimate: RouteEstimate? = null,
@@ -202,6 +204,7 @@ class DriverRideViewModel(
   private var searchDebounceJob: Job? = null
   private var reverseGeocodeJob: Job? = null
   private var routeJob: Job? = null
+  private var stopDiscoveryJob: Job? = null
   private var liveBroadcastJob: Job? = null
   private var broadcastingRideId: String? = null
   private var broadcastAppContext: Context? = null
@@ -260,8 +263,6 @@ class DriverRideViewModel(
             syncLiveBroadcastLoop()
           }
       }
-
-    startObservingSearchingRequests()
   }
 
   private fun startObservingSearchingRequests() {
@@ -476,12 +477,21 @@ class DriverRideViewModel(
                     }
                   val elapsedMs = nowMs - lastPushedTimestampMs
                   if (prev == null || movedMeters >= 20.0 || elapsedMs >= 20_000L) {
+                    val computedSpeedKmh =
+                      if (prev != null && elapsedMs > 1_000L && movedMeters >= 5.0) {
+                        ((movedMeters / 1000.0) / (elapsedMs / 3_600_000.0)).coerceIn(0.0, 120.0)
+                      } else if (prev != null && elapsedMs >= 20_000L && movedMeters < 5.0) {
+                        0.0
+                      } else {
+                        null
+                      }
                     val pushResult =
-                      repo.updateDriverLiveLocation(
+                      repo.updateDriverLiveLocationWithSpeed(
                         rideId = targetRideId,
                         latitude = pt.latitude,
                         longitude = pt.longitude,
                         updatedAtMillis = nowMs,
+                        speedKmh = computedSpeedKmh,
                       )
                     if (pushResult.isSuccess) {
                       lastPushedPoint = pt
@@ -494,6 +504,7 @@ class DriverRideViewModel(
                                 driverLiveLat = pt.latitude,
                                 driverLiveLng = pt.longitude,
                                 driverLiveUpdatedAt = nowMs,
+                                driverSpeedKmh = computedSpeedKmh ?: r.driverSpeedKmh,
                               )
                             } else {
                               r
@@ -956,6 +967,7 @@ class DriverRideViewModel(
     intermediateStops: List<PlaceLocation> = _uiState.value.intermediateStops,
   ) {
     routeJob?.cancel()
+    stopDiscoveryJob?.cancel()
     val straightKm =
       DriverRideUtils.haversineKm(
         pickup.latitude,
@@ -967,6 +979,8 @@ class DriverRideViewModel(
       _uiState.update {
         it.copy(
           routeEstimate = null,
+          autoDetectedStops = emptyList(),
+          isDiscoveringStops = false,
           isCalculatingRoute = false,
           sameLocationError = true,
         )
@@ -988,6 +1002,7 @@ class DriverRideViewModel(
           state.copy(
             routeEstimate = estimate,
             isCalculatingRoute = false,
+            isDiscoveringStops = true,
             pricePerSeatInput =
               if (state.pricePerSeatInput.isBlank() || state.fareAutoSynced) {
                 suggestedFare.toString()
@@ -996,6 +1011,24 @@ class DriverRideViewModel(
               },
           )
         }
+        stopDiscoveryJob?.cancel()
+        stopDiscoveryJob =
+          viewModelScope.launch {
+            val discovered =
+              com.example.domain.RouteStopDiscoveryService.discoverStopsAlongRoute(
+                pickup = pickup,
+                drop = drop,
+                polylinePoints = estimate.polylinePoints,
+                totalDistanceKm = estimate.distanceKm,
+                geocodingGateway = geocodingService,
+              )
+            _uiState.update { state ->
+              state.copy(
+                autoDetectedStops = discovered,
+                isDiscoveringStops = false,
+              )
+            }
+          }
       }
   }
 
@@ -1113,6 +1146,15 @@ class DriverRideViewModel(
       return
     }
 
+    val mergedStops =
+      com.example.domain.RouteStopDiscoveryService.mergeManualAndAutoStops(
+        pickup = pickup,
+        drop = drop,
+        polylinePoints = route.polylinePoints,
+        manualStops = state.intermediateStops,
+        autoDetectedStops = state.autoDetectedStops,
+      )
+
     val draft =
       PostRideDraft(
         driverPhone = driverKyc.verifiedPhoneNumber,
@@ -1128,7 +1170,7 @@ class DriverRideViewModel(
         departureTimestamp = state.resolvedDepartureTimestamp,
         pricePerSeat = fare,
         totalSeats = state.selectedSeats.coerceIn(1, DriverRideUtils.maxSeatsForVehicle(driverKyc.resolvedVehicleType())),
-        intermediateStops = state.intermediateStops,
+        intermediateStops = mergedStops,
       )
 
     viewModelScope.launch {
@@ -1177,6 +1219,8 @@ class DriverRideViewModel(
             isPublishing = false,
             activeRide = localDoc,
             intermediateStops = emptyList(),
+            autoDetectedStops = emptyList(),
+            isDiscoveringStops = false,
             activeStopEditIndex = null,
             fareAutoSynced = true,
             toastEventId = it.toastEventId + 1,
@@ -1197,6 +1241,8 @@ class DriverRideViewModel(
               pickupLocation = null,
               dropLocation = null,
               intermediateStops = emptyList(),
+              autoDetectedStops = emptyList(),
+              isDiscoveringStops = false,
               activeStopEditIndex = null,
               landmarkNote = "",
               routeEstimate = null,
@@ -1606,6 +1652,7 @@ class DriverRideViewModel(
     searchDebounceJob?.cancel()
     reverseGeocodeJob?.cancel()
     routeJob?.cancel()
+    stopDiscoveryJob?.cancel()
     liveBroadcastJob?.cancel()
     super.onCleared()
   }

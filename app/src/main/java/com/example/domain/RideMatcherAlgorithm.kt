@@ -3,6 +3,8 @@ package com.example.domain
 import com.example.data.model.AppLanguage
 import com.example.data.model.GeoPointData
 import com.example.data.model.PlaceLocation
+import com.example.data.model.RideBookingDoc
+import com.example.data.model.RideDoc
 import com.example.data.model.RidePost
 import com.example.data.model.RideRequestDoc
 import com.example.data.model.RideRequestStatus
@@ -19,6 +21,25 @@ data class CorridorProjection(
   val progress: Double,
 )
 
+enum class OffPathReason {
+  ON_PATH,
+  PICKUP_OFF_PATH,
+  DROP_OFF_PATH,
+  BOTH_OFF_PATH,
+  WRONG_DIRECTION,
+}
+
+data class BookingPathAlignment(
+  val isOffPath: Boolean,
+  val reason: OffPathReason,
+  val detourKm: Double,
+)
+
+data class MatchSearchResult(
+  val matches: List<MatchedRide>,
+  val isNearestFallback: Boolean,
+)
+
 data class MatchedRide(
   val ride: RidePost,
   val pickupDistanceKm: Double,
@@ -26,6 +47,8 @@ data class MatchedRide(
   val matchedAlongRoute: Boolean = false,
   val pickupSegmentProgress: Double = 0.0,
   val dropSegmentProgress: Double = 1.0,
+  val isNearestFallback: Boolean = false,
+  val offPathDetourKm: Double = 0.0,
 ) {
   fun formattedPickupDistance(language: AppLanguage): String {
     val meters = (pickupDistanceKm * 1000.0).roundToInt()
@@ -92,6 +115,7 @@ data class CorridorRequestMatch(
 object RideMatcherAlgorithm {
   const val DEFAULT_CORRIDOR_RADIUS_KM = 4.0
   const val DEFAULT_IDLE_DISPATCH_RADIUS_KM = 15.0
+  const val NEAREST_FALLBACK_MAX_RADIUS_KM = 25.0
   private const val LOCAL_BROWSE_RADIUS_KM = 50.0
   private const val EARTH_RADIUS_KM = 6371.0
 
@@ -221,6 +245,222 @@ object RideMatcherAlgorithm {
           .thenBy { it.ride.pricePerSeat }
       )
     }
+  }
+
+  /**
+   * Matches shared rides along the rider's exact route first. If no exact corridor match
+   * exists, gracefully falls back to the nearest available driver(s) with open seats
+   * within [maxFallbackRadiusKm] so riders aren't stranded.
+   */
+  fun matchAndRankRidesWithFallback(
+    rides: List<RidePost>,
+    pickupFilter: PlaceLocation?,
+    dropFilter: PlaceLocation?,
+    userReferencePoint: GeoPointData,
+    vehicleTypeFilter: VehicleType? = null,
+    corridorRadiusKm: Double = DEFAULT_CORRIDOR_RADIUS_KM,
+    maxFallbackRadiusKm: Double = NEAREST_FALLBACK_MAX_RADIUS_KM,
+  ): MatchSearchResult {
+    val exact =
+      matchAndRankRides(
+        rides = rides,
+        pickupFilter = pickupFilter,
+        dropFilter = dropFilter,
+        userReferencePoint = userReferencePoint,
+        vehicleTypeFilter = vehicleTypeFilter,
+        corridorRadiusKm = corridorRadiusKm,
+      )
+    if (exact.isNotEmpty() || (pickupFilter == null && dropFilter == null)) {
+      return MatchSearchResult(matches = exact, isNearestFallback = false)
+    }
+    val fallback =
+      findNearestFallbackRides(
+        rides = rides,
+        pickupFilter = pickupFilter,
+        dropFilter = dropFilter,
+        userReferencePoint = userReferencePoint,
+        vehicleTypeFilter = vehicleTypeFilter,
+        maxFallbackRadiusKm = maxFallbackRadiusKm,
+      )
+    return MatchSearchResult(matches = fallback, isNearestFallback = fallback.isNotEmpty())
+  }
+
+  /**
+   * Finds nearest open-seat shared rides outside the exact corridor so the rider still gets
+   * a graceful fallback driver, while flagging them as off-path with estimated detour distance.
+   */
+  fun findNearestFallbackRides(
+    rides: List<RidePost>,
+    pickupFilter: PlaceLocation?,
+    dropFilter: PlaceLocation?,
+    userReferencePoint: GeoPointData,
+    vehicleTypeFilter: VehicleType? = null,
+    maxFallbackRadiusKm: Double = NEAREST_FALLBACK_MAX_RADIUS_KM,
+  ): List<MatchedRide> {
+    if (pickupFilter == null && dropFilter == null) return emptyList()
+    val openRides = rides.filter { it.availableSeats > 0 }
+    if (openRides.isEmpty()) return emptyList()
+
+    val preferredPool =
+      if (vehicleTypeFilter != null) {
+        val matchingType = openRides.filter { it.vehicleType == vehicleTypeFilter }
+        matchingType.ifEmpty { openRides }
+      } else {
+        openRides
+      }
+
+    val refLat = pickupFilter?.latitude ?: userReferencePoint.latitude
+    val refLng = pickupFilter?.longitude ?: userReferencePoint.longitude
+
+    fun scorePool(pool: List<RidePost>): List<MatchedRide> =
+      pool
+        .mapNotNull { ride ->
+          val corridorPoints = rideCorridorPoints(ride)
+          val pickupProj = projectPointOntoCorridor(corridorPoints, refLat, refLng)
+          val nearestStopPickup =
+            if (ride.intermediateStops.isNotEmpty()) {
+              ride.intermediateStops.minOfOrNull { stop ->
+                haversineKm(refLat, refLng, stop.latitude, stop.longitude)
+              } ?: Double.MAX_VALUE
+            } else {
+              Double.MAX_VALUE
+            }
+          val livePoint = ride.liveDriverPoint()
+          val liveDistKm =
+            livePoint?.let { haversineKm(refLat, refLng, it.latitude, it.longitude) } ?: Double.MAX_VALUE
+          val effectivePickupDistKm = minOf(pickupProj.distanceKm, nearestStopPickup, liveDistKm)
+
+          if (effectivePickupDistKm > maxFallbackRadiusKm) {
+            return@mapNotNull null
+          }
+
+          val dropProj =
+            if (dropFilter != null) {
+              projectPointOntoCorridor(corridorPoints, dropFilter.latitude, dropFilter.longitude)
+            } else {
+              CorridorProjection(distanceKm = 0.0, progress = corridorPoints.lastIndex.toDouble().coerceAtLeast(1.0))
+            }
+          val nearestStopDrop =
+            if (dropFilter != null && ride.intermediateStops.isNotEmpty()) {
+              ride.intermediateStops.minOfOrNull { stop ->
+                haversineKm(dropFilter.latitude, dropFilter.longitude, stop.latitude, stop.longitude)
+              } ?: Double.MAX_VALUE
+            } else {
+              Double.MAX_VALUE
+            }
+          val effectiveDropDistKm = if (dropFilter != null) minOf(dropProj.distanceKm, nearestStopDrop) else 0.0
+          val estimatedDetourKm = (effectivePickupDistKm + effectiveDropDistKm).coerceAtLeast(0.0)
+
+          MatchedRide(
+            ride = ride,
+            pickupDistanceKm = effectivePickupDistKm,
+            dropCorridorDistanceKm = effectiveDropDistKm,
+            matchedAlongRoute = false,
+            pickupSegmentProgress = pickupProj.progress,
+            dropSegmentProgress = dropProj.progress,
+            isNearestFallback = true,
+            offPathDetourKm = estimatedDetourKm,
+          )
+        }
+        .sortedWith(
+          compareBy<MatchedRide> { it.pickupDistanceKm }
+            .thenBy { it.offPathDetourKm }
+            .thenByDescending { it.ride.isVerified }
+            .thenBy { it.ride.pricePerSeat }
+        )
+
+    val fromPreferred = scorePool(preferredPool)
+    if (fromPreferred.isNotEmpty() || preferredPool.size == openRides.size) {
+      return fromPreferred
+    }
+    return scorePool(openRides)
+  }
+
+  /**
+   * Evaluates whether a passenger booking lies along the driver's active ride corridor.
+   * Used on the driver dashboard to clearly warn when a rider booked an off-path fallback.
+   */
+  fun assessBookingPathAlignment(
+    ride: RideDoc,
+    booking: RideBookingDoc,
+    corridorRadiusKm: Double = DEFAULT_CORRIDOR_RADIUS_KM,
+  ): BookingPathAlignment {
+    val hasPickup = booking.hasPickupPin()
+    val hasDrop = booking.hasDropPin()
+    if (!hasPickup && !hasDrop) {
+      return BookingPathAlignment(isOffPath = false, reason = OffPathReason.ON_PATH, detourKm = 0.0)
+    }
+
+    val ridePost = ride.toRidePost()
+    val corridorPoints = rideCorridorPoints(ridePost)
+    if (corridorPoints.size < 2) {
+      return BookingPathAlignment(isOffPath = false, reason = OffPathReason.ON_PATH, detourKm = 0.0)
+    }
+
+    val pickupPoint = booking.pickupGeoPoint()
+    val dropPoint = booking.dropGeoPoint()
+
+    val pickupProj =
+      pickupPoint?.let { projectPointOntoCorridor(corridorPoints, it.latitude, it.longitude) }
+    val nearestStopPickup =
+      if (pickupPoint != null && ridePost.intermediateStops.isNotEmpty()) {
+        ridePost.intermediateStops.minOfOrNull { stop ->
+          haversineKm(pickupPoint.latitude, pickupPoint.longitude, stop.latitude, stop.longitude)
+        } ?: Double.MAX_VALUE
+      } else {
+        Double.MAX_VALUE
+      }
+    val pickupDistKm =
+      if (pickupProj != null) minOf(pickupProj.distanceKm, nearestStopPickup) else 0.0
+
+    val dropProj =
+      dropPoint?.let { projectPointOntoCorridor(corridorPoints, it.latitude, it.longitude) }
+    val nearestStopDrop =
+      if (dropPoint != null && ridePost.intermediateStops.isNotEmpty()) {
+        ridePost.intermediateStops.minOfOrNull { stop ->
+          haversineKm(dropPoint.latitude, dropPoint.longitude, stop.latitude, stop.longitude)
+        } ?: Double.MAX_VALUE
+      } else {
+        Double.MAX_VALUE
+      }
+    val dropDistKm =
+      if (dropProj != null) minOf(dropProj.distanceKm, nearestStopDrop) else 0.0
+
+    val pickupOff = hasPickup && pickupDistKm > corridorRadiusKm
+    val dropOff = hasDrop && dropDistKm > corridorRadiusKm
+    val detourKm = (if (hasPickup) pickupDistKm else 0.0) + (if (hasDrop) dropDistKm else 0.0)
+
+    if (pickupOff && dropOff) {
+      return BookingPathAlignment(isOffPath = true, reason = OffPathReason.BOTH_OFF_PATH, detourKm = detourKm)
+    }
+    if (pickupOff) {
+      return BookingPathAlignment(isOffPath = true, reason = OffPathReason.PICKUP_OFF_PATH, detourKm = detourKm)
+    }
+    if (dropOff) {
+      return BookingPathAlignment(isOffPath = true, reason = OffPathReason.DROP_OFF_PATH, detourKm = detourKm)
+    }
+
+    if (hasPickup && hasDrop && pickupProj != null && dropProj != null) {
+      val pickupPlace = booking.toPickupPlaceOrNull()
+      val dropPlace = booking.toDropPlaceOrNull()
+      if (pickupPlace != null && dropPlace != null) {
+        val distBetween = haversineKm(pickupPlace.latitude, pickupPlace.longitude, dropPlace.latitude, dropPlace.longitude)
+        if (distBetween >= 0.35 &&
+          !isForwardAlongCorridor(
+            pickupProj = pickupProj,
+            dropProj = dropProj,
+            riderPickup = pickupPlace,
+            riderDrop = dropPlace,
+            ridePickup = ridePost.pickupLocation,
+            rideDrop = ridePost.dropLocation,
+          )
+        ) {
+          return BookingPathAlignment(isOffPath = true, reason = OffPathReason.WRONG_DIRECTION, detourKm = detourKm)
+        }
+      }
+    }
+
+    return BookingPathAlignment(isOffPath = false, reason = OffPathReason.ON_PATH, detourKm = 0.0)
   }
 
   /**

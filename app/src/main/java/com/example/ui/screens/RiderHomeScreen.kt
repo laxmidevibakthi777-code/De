@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
@@ -59,12 +60,9 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.PlaceLocation
 import com.example.data.model.RidePost
 import com.example.data.model.SearchFieldTarget
-import com.example.data.model.VehiclePreference
 import com.example.data.model.VehicleType
-import com.example.ui.components.BookingModeSwitcher
-import com.example.ui.components.FindingDriverRadarCard
+import com.example.ui.components.BestMatchRideCard
 import com.example.ui.components.FloatingRiderTopBar
-import com.example.ui.components.InstantRideDispatchCard
 import com.example.ui.components.LocationSearchOverlay
 import com.example.ui.components.MapCenterPinConfirmationOverlay
 import com.example.ui.components.MapFloatingControls
@@ -76,10 +74,10 @@ import com.example.ui.components.SuggestedSharedFareCard
 import com.example.data.local.RecentRoute
 import com.example.ui.components.VehicleFilterChipsRow
 import com.example.domain.RideBadgeSet
+import com.example.domain.SmartMatchEngine
 import com.example.domain.SmartRideBadgeCalculator
 import com.example.ui.state.LocalizedCopy
 import com.example.ui.viewmodel.DesiRideUiState
-import com.example.ui.viewmodel.RiderBookingMode
 import com.example.util.LocationHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -134,12 +132,6 @@ fun RiderHomeScreen(
   onEditStopClick: (Int) -> Unit = {},
   onRemoveStopClick: (Int) -> Unit = {},
   onMoveStopClick: (Int, Int) -> Unit = { _, _ -> },
-  onSelectBookingMode: (RiderBookingMode) -> Unit = {},
-  onSelectDispatchVehicle: (VehiclePreference) -> Unit = {},
-  onDispatchSeatsChanged: (Int) -> Unit = {},
-  onDispatchPickupNoteChanged: (String) -> Unit = {},
-  onRequestInstantRide: () -> Unit = {},
-  onCancelInstantRequest: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -171,8 +163,25 @@ fun RiderHomeScreen(
     }
   }
 
-  val matchedRides = uiState.matchedRides
+  val matchedRides = uiState.effectiveDisplayedRides
+  val isShowingFallback = uiState.isShowingNearestFallback
   val rideBadges = remember(matchedRides) { SmartRideBadgeCalculator.computeBadges(matchedRides) }
+  val riderRefPointForMatch =
+    remember(uiState.pickupLocation, uiState.userGpsLocation) {
+      uiState.pickupLocation?.let {
+        com.example.data.model.GeoPointData(it.latitude, it.longitude)
+      } ?: uiState.userGpsLocation
+    }
+  val smartRankedRides =
+    remember(matchedRides, uiState.pickupLocation, uiState.dropLocation, riderRefPointForMatch, language) {
+      SmartMatchEngine.rankRides(
+        matchedRides = matchedRides,
+        riderPickup = uiState.pickupLocation,
+        riderDrop = uiState.dropLocation,
+        riderReferencePoint = riderRefPointForMatch,
+        language = language,
+      )
+    }
 
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
     val activeSheetPeekHeight =
@@ -300,49 +309,6 @@ fun RiderHomeScreen(
               }
             }
 
-            item(key = "booking_mode_switcher") {
-              BookingModeSwitcher(
-                selectedMode = uiState.bookingMode,
-                sharedRidesCount = uiState.routeMatchedRides.size,
-                copy = copy,
-                onSelectMode = onSelectBookingMode,
-              )
-            }
-
-            val activeInstantRequest = uiState.activeRideRequest
-            if (activeInstantRequest != null) {
-              item(key = "finding_driver_radar") {
-                FindingDriverRadarCard(
-                  request = activeInstantRequest,
-                  copy = copy,
-                  onCancel = onCancelInstantRequest,
-                )
-              }
-            } else if (uiState.bookingMode == RiderBookingMode.INSTANT) {
-              item(key = "instant_ride_dispatch_card") {
-                InstantRideDispatchCard(
-                  pickupLocation = uiState.pickupLocation,
-                  dropLocation = uiState.dropLocation,
-                  routeEstimate = uiState.routeEstimate,
-                  sameLocationError = uiState.sameLocationError,
-                  selectedVehicle = uiState.dispatchVehiclePreference,
-                  seatsRequested = uiState.dispatchSeats,
-                  pickupNote = uiState.dispatchPickupNote,
-                  isSending = uiState.isSendingRideRequest,
-                  errorMessage = uiState.rideRequestError,
-                  sharedMatchesCount = uiState.routeMatchedRides.size,
-                  language = language,
-                  copy = copy,
-                  onSelectVehicle = onSelectDispatchVehicle,
-                  onSeatsChanged = onDispatchSeatsChanged,
-                  onPickupNoteChanged = onDispatchPickupNoteChanged,
-                  onRequestRide = onRequestInstantRide,
-                  onSwitchToShared = { onSelectBookingMode(RiderBookingMode.SHARED) },
-                )
-              }
-            }
-
-            if (uiState.bookingMode == RiderBookingMode.SHARED) {
             item(key = "vehicle_filter_chips") {
               VehicleFilterChipsRow(
                 selectedFilter = uiState.vehicleTypeFilter,
@@ -483,7 +449,93 @@ fun RiderHomeScreen(
                 )
               }
             } else {
-              items(items = matchedRides, key = { it.ride.id }) { matched ->
+              if (isShowingFallback) {
+                item(key = "nearest_driver_fallback_banner") {
+                  Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = com.example.ui.theme.SeatLowAmber.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, com.example.ui.theme.SeatLowAmber.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth().testTag("nearest_driver_fallback_banner"),
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                      verticalAlignment = Alignment.Top,
+                      horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                      Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.AltRoute,
+                        contentDescription = null,
+                        tint = com.example.ui.theme.SeatLowAmber,
+                        modifier = Modifier.size(20.dp).padding(top = 2.dp),
+                      )
+                      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                          text = copy.nearestFallbackBannerTitle,
+                          style = MaterialTheme.typography.titleSmall,
+                          fontWeight = FontWeight.Bold,
+                          color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                          text = copy.nearestFallbackBannerBody,
+                          style = MaterialTheme.typography.bodySmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+
+              val bestMatch = smartRankedRides.first()
+              val otherMatches = smartRankedRides.drop(1)
+              item(key = "best_match_${bestMatch.ride.id}") {
+                val riderRefPoint =
+                  uiState.pickupLocation?.let {
+                    com.example.data.model.GeoPointData(it.latitude, it.longitude)
+                  } ?: if (uiState.hasRealGpsFix) uiState.userGpsLocation else null
+                val liveDriverPoint = bestMatch.ride.liveDriverPoint()
+                val useLiveDist = liveDriverPoint != null && riderRefPoint != null
+                val distanceLabel =
+                  if (useLiveDist) {
+                    val liveKm =
+                      com.example.domain.RideMatcherAlgorithm.haversineKm(
+                        riderRefPoint.latitude,
+                        riderRefPoint.longitude,
+                        liveDriverPoint.latitude,
+                        liveDriverPoint.longitude,
+                      )
+                    copy.liveDriverDistanceText(formatCompactDistanceKm(liveKm, language))
+                  } else {
+                    copy.standDistanceText(formatCompactDistanceKm(bestMatch.pickupDistanceKm, language))
+                  }
+                val isOwn = currentUserId.isNotBlank() && bestMatch.ride.driverUserId == currentUserId
+                BestMatchRideCard(
+                  smartMatch = bestMatch,
+                  distanceLabel = distanceLabel,
+                  bookedSeatsCount = uiState.bookedSeatsByRideId[bestMatch.ride.id] ?: 0,
+                  isOwnRide = isOwn,
+                  language = language,
+                  copy = copy,
+                  onCardClick = { onSelectRideCard(bestMatch.ride) },
+                  onBookClick = { onBookClick(bestMatch.ride) },
+                  onCallClick = { onCallClick(bestMatch.ride) },
+                )
+              }
+
+              if (otherMatches.isNotEmpty()) {
+                item(key = "more_ranked_rides_header") {
+                  Text(
+                    text = if (isShowingFallback) copy.nearestFallbackListHeader else copy.smartRankedRidesHeader,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+                  )
+                }
+              }
+
+              items(items = otherMatches, key = { it.ride.id }) { smart ->
+                val matched = smart.matchedRide
                 val riderRefPoint =
                   uiState.pickupLocation?.let {
                     com.example.data.model.GeoPointData(it.latitude, it.longitude)
@@ -504,6 +556,15 @@ fun RiderHomeScreen(
                     copy.standDistanceText(formatCompactDistanceKm(matched.pickupDistanceKm, language))
                   }
                 val isOwn = currentUserId.isNotBlank() && matched.ride.driverUserId == currentUserId
+                val combinedBadge =
+                  if (smart.isNearestFallback) {
+                    "${copy.offPathDetourBadge(smart.offPathDetourKm)} • ${smart.formattedEtaLabel(language)}"
+                  } else {
+                    val scoreTag = "${smart.score}% ${copy.smartMatchScoreSuffix} • ${smart.formattedEtaLabel(language)}"
+                    smart.matchedSegmentLabel?.let { "$scoreTag • $it" }
+                      ?: matched.formattedRouteMatchBadge(language)?.let { "$scoreTag • $it" }
+                      ?: scoreTag
+                  }
                 RideCard(
                   ride = matched.ride,
                   language = language,
@@ -514,13 +575,12 @@ fun RiderHomeScreen(
                   isOwnRide = isOwn,
                   isSelected = matched.ride.id == uiState.selectedRideId,
                   badges = rideBadges[matched.ride.id] ?: RideBadgeSet(),
-                  routeMatchBadge = matched.formattedRouteMatchBadge(language),
+                  routeMatchBadge = combinedBadge,
                   onCardClick = { onSelectRideCard(matched.ride) },
                   onBookClick = { onBookClick(matched.ride) },
                   onCallClick = { onCallClick(matched.ride) },
                 )
               }
-            }
             }
 
             item(key = "bottom_spacer") {

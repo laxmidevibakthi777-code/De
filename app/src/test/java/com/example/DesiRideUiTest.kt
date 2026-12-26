@@ -58,15 +58,18 @@ class DesiRideUiTest {
     composeTestRule.onNodeWithText("My Location").assertIsDisplayed()
     composeTestRule.onNodeWithText("Pick on Map").assertIsDisplayed()
 
-    // Expand BottomSheet, verify Instant/Shared mode switcher, switch to Shared Rides & book
+    // Expand BottomSheet, verify Quick/Instant Ride is removed and Best Match card appears
     composeTestRule
       .onNodeWithTag("rider_rides_list")
       .performTouchInput { swipeUp(startY = 250f, endY = -1200f) }
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("mode_tab_instant").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("mode_tab_shared").assertIsDisplayed().performClick()
-    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("mode_tab_instant").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("booking_mode_switcher").assertDoesNotExist()
+    composeTestRule
+      .onNodeWithTag("rider_rides_list")
+      .performScrollToNode(hasTestTag("best_match_ride_card"))
+    composeTestRule.onNodeWithTag("best_match_ride_card").assertIsDisplayed()
 
     composeTestRule
       .onNodeWithTag("rider_rides_list")

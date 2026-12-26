@@ -390,7 +390,7 @@ service cloud.firestore {
              data.toLng is number && data.toLng >= -180 && data.toLng <= 180 &&
              isValidGeohash9(data.dropGeohash) &&
              (!('landmarkNote' in data) || (data.landmarkNote is string && data.landmarkNote.size() <= 120)) &&
-             (!('stopLocations' in data) || (data.stopLocations is list && data.stopLocations.size() <= 10)) &&
+             (!('stopLocations' in data) || (data.stopLocations is list && data.stopLocations.size() <= 15)) &&
              (!('sourceRequestId' in data) || isValidRideId(data.sourceRequestId)) &&
              data.routePolylinePoints is list &&
              data.routePolylinePoints.size() >= 2 &&
@@ -405,6 +405,7 @@ service cloud.firestore {
              (!('driverLiveLat' in data) || (data.driverLiveLat is number && data.driverLiveLat >= -90 && data.driverLiveLat <= 90)) &&
              (!('driverLiveLng' in data) || (data.driverLiveLng is number && data.driverLiveLng >= -180 && data.driverLiveLng <= 180)) &&
              (!('driverLiveUpdatedAt' in data) || (data.driverLiveUpdatedAt is int && data.driverLiveUpdatedAt >= 0)) &&
+             (!('driverSpeedKmh' in data) || (data.driverSpeedKmh is number && data.driverSpeedKmh >= 0 && data.driverSpeedKmh <= 180)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -523,7 +524,7 @@ service cloud.firestore {
         isAdmin()
       );
       allow list: if isSignedIn() && (
-        existing().status == 'active' ||
+        existing().status in ['active', 'in_progress'] ||
         existing().userId == request.auth.uid ||
         isAdmin()
       );
@@ -559,7 +560,7 @@ service cloud.firestore {
                          'toName', 'toLat', 'toLng', 'dropGeohash', 'landmarkNote', 'stopLocations',
                          'routePolylinePoints', 'distanceKm', 'durationMins',
                          'departureTimestamp', 'pricePerSeat', 'totalSeats', 'availableSeats',
-                         'status', 'driverLiveLat', 'driverLiveLng', 'driverLiveUpdatedAt',
+                         'status', 'driverLiveLat', 'driverLiveLng', 'driverLiveUpdatedAt', 'driverSpeedKmh',
                          'sourceRequestId', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidRide(incoming()) &&
@@ -587,9 +588,9 @@ service cloud.firestore {
                           existing().status in ['active', 'in_progress'] &&
                           incoming().status == existing().status &&
                           incoming().availableSeats == existing().availableSeats &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['driverLiveLat', 'driverLiveLng', 'driverLiveUpdatedAt', 'updatedAt'])) ||
-                         (existing().status == 'active' &&
-                          incoming().status == 'active' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['driverLiveLat', 'driverLiveLng', 'driverLiveUpdatedAt', 'driverSpeedKmh', 'updatedAt'])) ||
+                         (existing().status in ['active', 'in_progress'] &&
+                          incoming().status == existing().status &&
                           incoming().availableSeats >= 0 &&
                           incoming().availableSeats <= existing().totalSeats &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['availableSeats', 'updatedAt']))

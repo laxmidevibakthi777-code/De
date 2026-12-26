@@ -1430,4 +1430,125 @@ test("Rapido/Uber/Ola instant dispatch: ride_requests lifecycle, atomic driver a
   );
 });
 
+test("Smart Shared Rides: in_progress open seats remain bookable, 12 auto-detected stops, and driverSpeedKmh", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db.collection("driver_kyc_applications").doc(ALICE_PHONE).set({
+      userId: ALICE_UID,
+      verifiedPhoneNumber: ALICE_PHONE,
+      driverName: "Alice Auto",
+      villageName: "Madhubani",
+      vehicleType: "AUTO",
+      vehicleNumber: "BR32AA1111",
+      licenseNumber: "BR3220260001234",
+      selfiePhotoData: "data:image/jpeg;base64,/9j/4AAQ",
+      vehiclePlatePhotoData: "data:image/jpeg;base64,/9j/4AAQ",
+      idCardPhotoData: "data:image/jpeg;base64,/9j/4AAQ",
+      status: "approved",
+      createdAt: new Date(Date.now() - 86400000),
+      updatedAt: new Date(Date.now() - 86400000),
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com" }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com" }).firestore();
+
+  const rideId = "ride_smart_open_001";
+  const now = new Date(Date.now() - 5000);
+  const autoStops = Array.from({ length: 12 }, (_, idx) => ({
+    name: `Stop Village ${idx + 1}`,
+    lat: 26.35 + idx * 0.008,
+    lng: 86.07 - idx * 0.012,
+  }));
+
+  // 1. Driver publishes ride with 12 auto-detected intermediate stops (allowed up to 15)
+  await assertSucceeds(
+    aliceDb.collection("rides").doc(rideId).set({
+      rideId,
+      userId: ALICE_UID,
+      driverPhone: ALICE_PHONE,
+      driverName: "Alice Auto",
+      driverVillage: "Madhubani",
+      isVerified: true,
+      vehicleType: "AUTO",
+      vehicleNumber: "BR32AA1111",
+      fromName: "Madhubani Station",
+      fromLat: 26.3483,
+      fromLng: 86.0712,
+      pickupGeohash: "tuwq3v4x8",
+      toName: "Benipatti",
+      toLat: 26.4470,
+      toLng: 85.9010,
+      dropGeohash: "tuwp9x2m1",
+      stopLocations: autoStops,
+      routePolylinePoints: [
+        { lat: 26.3483, lng: 86.0712 },
+        { lat: 26.4470, lng: 85.9010 },
+      ],
+      distanceKm: 24.5,
+      durationMins: 42,
+      departureTimestamp: Date.now() + 600000,
+      pricePerSeat: 35,
+      totalSeats: 6,
+      availableSeats: 6,
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // 2. Driver starts trip at 0/6 booked -> ride becomes in_progress, 6 seats stay open
+  await assertSucceeds(
+    aliceDb.collection("rides").doc(rideId).update({
+      status: "in_progress",
+      updatedAt: new Date(Date.now() - 4000),
+    })
+  );
+
+  // 3. Driver pushes real GPS + driverSpeedKmh telemetry; invalid speed rejected
+  await assertSucceeds(
+    aliceDb.collection("rides").doc(rideId).update({
+      driverLiveLat: 26.3510,
+      driverLiveLng: 86.0150,
+      driverLiveUpdatedAt: Date.now() - 3500,
+      driverSpeedKmh: 28.5,
+      updatedAt: new Date(Date.now() - 3000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("rides").doc(rideId).update({
+      driverLiveLat: 26.3510,
+      driverLiveLng: 86.0150,
+      driverLiveUpdatedAt: Date.now() - 2500,
+      driverSpeedKmh: 250,
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+
+  // 4. Rider Bob lists & books 2 open seats even while the trip is in_progress
+  await assertSucceeds(
+    bobDb.collection("rides").doc(rideId).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("rides").doc(rideId).update({
+      availableSeats: 4,
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+
+  // 5. Driver completes trip -> further rider seat updates must be denied
+  await assertSucceeds(
+    aliceDb.collection("rides").doc(rideId).update({
+      status: "completed",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("rides").doc(rideId).update({
+      availableSeats: 2,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
 

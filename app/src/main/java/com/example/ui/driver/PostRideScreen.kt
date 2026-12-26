@@ -404,7 +404,9 @@ fun PostRideScreen(
                 userGpsLocation = uiState.userGpsLocation,
                 pickupLocation = uiState.pickupLocation,
                 dropLocation = uiState.dropLocation,
-                intermediateStops = uiState.intermediateStops,
+                intermediateStops =
+                  if (uiState.intermediateStops.isNotEmpty()) uiState.intermediateStops
+                  else uiState.autoDetectedStops,
                 routeEstimate = uiState.routeEstimate,
                 matchedRides = emptyList(),
                 language = language,
@@ -456,6 +458,74 @@ fun PostRideScreen(
                       color = VerifiedBadgeFg,
                       modifier = Modifier.testTag("post_ride_stopover_fee_summary"),
                     )
+                  }
+                }
+              }
+            }
+
+            if (uiState.isDiscoveringStops || uiState.autoDetectedStops.isNotEmpty()) {
+              Column(
+                modifier =
+                  Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .testTag("post_ride_auto_stops_section"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(
+                    text =
+                      if (uiState.isDiscoveringStops) copy.autoStopsFindingLabel
+                      else copy.autoStopsSectionTitle,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  if (!uiState.isDiscoveringStops && uiState.autoDetectedStops.isNotEmpty()) {
+                    Surface(
+                      shape = RoundedCornerShape(10.dp),
+                      color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                      Text(
+                        text = copy.autoStopsCountBadge(uiState.autoDetectedStops.size),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                      )
+                    }
+                  }
+                }
+                if (uiState.isDiscoveringStops) {
+                  LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                if (uiState.autoDetectedStops.isNotEmpty()) {
+                  FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    uiState.autoDetectedStops.forEachIndexed { idx, stop ->
+                      Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                      ) {
+                        Text(
+                          text = "${idx + 1}. ${stop.displayName(language)}",
+                          style = MaterialTheme.typography.labelSmall,
+                          fontWeight = FontWeight.SemiBold,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                      }
+                    }
                   }
                 }
               }

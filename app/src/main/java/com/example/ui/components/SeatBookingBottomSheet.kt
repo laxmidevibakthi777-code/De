@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ConfirmationNumber
@@ -61,6 +62,7 @@ import com.example.data.model.AppLanguage
 import com.example.data.model.RidePost
 import com.example.domain.PickupNotePresets
 import com.example.ui.state.LocalizedCopy
+import com.example.ui.theme.SeatLowAmber
 import com.example.ui.theme.VerifiedBadgeBg
 import com.example.ui.theme.VerifiedBadgeFg
 
@@ -73,6 +75,8 @@ fun SeatBookingBottomSheet(
   isBookingInProgress: Boolean,
   soldOutError: String?,
   alreadyBookedSeats: Int = 0,
+  isOffPathBooking: Boolean = false,
+  offPathDetourKm: Double = 0.0,
   onDismiss: () -> Unit,
   onConfirm: (seatCount: Int, pickupNote: String) -> Unit,
 ) {
@@ -339,6 +343,41 @@ fun SeatBookingBottomSheet(
                   .heightIn(min = 48.dp)
                   .testTag("pickup_note_preset_${preset.id}"),
             )
+          }
+        }
+      }
+
+      if (isOffPathBooking) {
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = SeatLowAmber.copy(alpha = 0.14f),
+          border = BorderStroke(1.dp, SeatLowAmber.copy(alpha = 0.6f)),
+          modifier = Modifier.fillMaxWidth().testTag("booking_off_path_warning"),
+        ) {
+          Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Rounded.AltRoute,
+              contentDescription = null,
+              tint = SeatLowAmber,
+              modifier = Modifier.size(20.dp).padding(top = 2.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                text = copy.bookingOffPathWarningTitle,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = copy.bookingOffPathWarningBody(offPathDetourKm),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
           }
         }
       }

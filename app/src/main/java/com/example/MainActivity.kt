@@ -258,10 +258,6 @@ fun DesiRideRoot() {
                 riderPhone = boundPhone,
                 riderUserId = uid,
               )
-              mainViewModel.startObservingMyRideRequest(
-                riderUserId = uid,
-                riderPhone = boundPhone,
-              )
               FcmTokenHelper.syncCurrentFcmToken(context, boundPhone)
             }
           }
@@ -583,12 +579,6 @@ fun DesiRideApp(
     }
   }
 
-  LaunchedEffect(uiState.acceptedDispatchEventId) {
-    if (uiState.acceptedDispatchEventId > 0) {
-      snackbarHostState.showSnackbar(copy.driverAcceptedRedirectToast)
-    }
-  }
-
   val latestCopy by androidx.compose.runtime.rememberUpdatedState(copy)
 
   LaunchedEffect(driverUiState.isOfflineError, driverUiState.errorMessage) {
@@ -796,32 +786,6 @@ fun DesiRideApp(
               null
             },
             onBookClick = { ride -> mainViewModel.openBookingDialog(ride, userId) },
-            onSelectBookingMode = mainViewModel::selectBookingMode,
-            onSelectDispatchVehicle = mainViewModel::setDispatchVehiclePreference,
-            onDispatchSeatsChanged = mainViewModel::setDispatchSeats,
-            onDispatchPickupNoteChanged = mainViewModel::setDispatchPickupNote,
-            onRequestInstantRide = {
-              val phone = boundPhoneNumber?.trim().orEmpty()
-              if (phone.isBlank()) {
-                coroutineScope.launch { snackbarHostState.showSnackbar(copy.simNotVerifiedError) }
-              } else {
-                mainViewModel.sendInstantRideRequest(
-                  riderPhone = phone,
-                  riderName = boundFullName.orEmpty().ifBlank { "Desiride Passenger" },
-                  phoneVerifiedViaHint = isPhoneHintVerified,
-                  onError = { msg ->
-                    coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
-                  },
-                )
-              }
-            },
-            onCancelInstantRequest = {
-              mainViewModel.cancelActiveRideRequest(
-                onError = { msg ->
-                  coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
-                },
-              )
-            },
             onToggleSavePlace = mainViewModel::toggleFavoritePlace,
             onRemoveSavedPlace = mainViewModel::removeFavoritePlace,
             onApplyRecentRoute = mainViewModel::applyRecentRoute,
@@ -936,21 +900,10 @@ fun DesiRideApp(
                     driverName = approvedApp.driverName,
                     vehicleType = approvedApp.resolvedVehicleType(),
                     vehicleNumber = approvedApp.vehicleNumber,
-                    driverUserId = userId,
                     language = uiState.selectedLanguage,
                     copy = copy,
                     onBackClick = driverViewModel::backToGate,
                     onOpenPostRide = driverViewModel::openPostRide,
-                    onAcceptIncomingRequest = { req ->
-                      driverRideViewModel.acceptIncomingRequest(
-                        context = context,
-                        request = req,
-                        driverKyc = approvedApp,
-                      )
-                    },
-                    onSkipIncomingRequest = { req ->
-                      driverRideViewModel.skipIncomingRequest(req.requestId)
-                    },
                     onMapsNavigationLaunched = { rId, bId, phase, label ->
                       driverRideViewModel.recordMapsNavigationLaunch(
                         rideId = rId,
@@ -1138,11 +1091,14 @@ fun DesiRideApp(
 
   val activeDialogRide = uiState.bookingDialogRide
   if (activeDialogRide != null) {
+    val fallbackMatch = uiState.nearestFallbackRides.firstOrNull { it.ride.id == activeDialogRide.id }
     SeatBookingBottomSheet(
       ride = activeDialogRide,
       language = uiState.selectedLanguage,
       copy = copy,
       alreadyBookedSeats = uiState.bookedSeatsByRideId[activeDialogRide.id] ?: 0,
+      isOffPathBooking = fallbackMatch != null,
+      offPathDetourKm = fallbackMatch?.offPathDetourKm ?: 0.0,
       isBookingInProgress = uiState.isBookingInProgress,
       soldOutError = uiState.bookingSoldOutError,
       onDismiss = mainViewModel::dismissBookingDialog,

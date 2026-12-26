@@ -140,6 +140,8 @@ data class RidePost(
   val driverLiveLat: Double? = null,
   val driverLiveLng: Double? = null,
   val driverLiveUpdatedAt: Long = 0L,
+  val driverSpeedKmh: Double? = null,
+  val isInProgress: Boolean = false,
 ) {
   fun displayDriverName(language: AppLanguage): String =
     when (language) {

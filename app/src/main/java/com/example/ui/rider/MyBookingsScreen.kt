@@ -38,10 +38,12 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TripOrigin
 import com.example.util.LocationHelper
 import com.example.util.UpiPaymentHelper
+import kotlin.math.roundToInt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -1173,6 +1175,11 @@ private fun LiveTrackingStatusPanel(
           )
         }
         if (hasLiveFix) {
+          val speedLabel =
+            ride.driverSpeedKmh
+              ?.takeIf { !isStale && it >= 5.0 }
+              ?.let { " • ${it.roundToInt()} km/h" }
+              .orEmpty()
           Surface(
             shape = RoundedCornerShape(8.dp),
             color =
@@ -1182,13 +1189,39 @@ private fun LiveTrackingStatusPanel(
             Text(
               text =
                 if (isStale) copy.liveTrackingSignalStaleLabel
-                else DriverRideUtils.formatTrackingFreshness(ride.driverLiveUpdatedAt, nowMs, language),
+                else "${DriverRideUtils.formatTrackingFreshness(ride.driverLiveUpdatedAt, nowMs, language)}$speedLabel",
               style = MaterialTheme.typography.labelSmall,
               fontWeight = FontWeight.SemiBold,
               color = if (isStale) SeatLowAmber else VerifiedBadgeFg,
               modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             )
           }
+        }
+      }
+
+      val stopNames =
+        remember(ride.stopLocations) {
+          ride.stopLocations.mapNotNull { it.name.trim().takeIf(String::isNotEmpty) }
+        }
+      if (stopNames.isNotEmpty()) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+          modifier = Modifier.fillMaxWidth().testTag("rider_saved_stops_preview_${booking.bookingId}"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Route,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(14.dp),
+          )
+          Text(
+            text = stopNames.joinToString(" • "),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
         }
       }
 
@@ -1395,9 +1428,38 @@ private fun LiveDriverTrackingDialog(
                     overflow = TextOverflow.Ellipsis,
                   )
                 }
+                val dialogStopNames =
+                  remember(ride.stopLocations) {
+                    ride.stopLocations.mapNotNull { it.name.trim().takeIf(String::isNotEmpty) }
+                  }
+                if (dialogStopNames.isNotEmpty()) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Route,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                      text = dialogStopNames.joinToString(" • "),
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
               }
 
               if (livePoint != null) {
+                val dialogSpeedLabel =
+                  ride.driverSpeedKmh
+                    ?.takeIf { !isStale && it >= 5.0 }
+                    ?.let { " • ${it.roundToInt()} km/h" }
+                    .orEmpty()
                 Surface(
                   shape = RoundedCornerShape(10.dp),
                   color = if (isStale) SeatLowAmber.copy(alpha = 0.2f) else VerifiedBadgeBg,
@@ -1405,7 +1467,7 @@ private fun LiveDriverTrackingDialog(
                   Text(
                     text =
                       if (isStale) copy.liveTrackingSignalStaleLabel
-                      else "${copy.liveTrackingUpdatedPrefix} ${DriverRideUtils.formatTrackingFreshness(ride.driverLiveUpdatedAt, nowMs, language)}",
+                      else "${copy.liveTrackingUpdatedPrefix} ${DriverRideUtils.formatTrackingFreshness(ride.driverLiveUpdatedAt, nowMs, language)}$dialogSpeedLabel",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = if (isStale) SeatLowAmber else VerifiedBadgeFg,

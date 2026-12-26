@@ -564,6 +564,63 @@ interface LocalizedCopy {
   val dismissBannerButton: String
   val alongRouteStopsHint: String
 
+  // Smart Auto-Stop Discovery & Smart Match (No 5-Star Ratings)
+  val autoStopsFindingLabel: String
+  val autoStopsEmptyHint: String
+  val autoStopsSectionTitle: String
+  val smartBestMatchBadge: String
+  val smartMatchScoreSuffix: String
+  val smartBookBestMatchButton: String
+  val smartRankedRidesHeader: String
+  val smartReasonClosest: String
+  val smartReasonFastest: String
+  val smartReasonMovingNow: String
+  val smartReasonBestValue: String
+  val smartReasonExactCorridor: String
+  val smartEtaPickupPrefix: String
+  val smartTripLiveBadge: String
+  val smartStationaryLabel: String
+  val smartAlongSegmentPrefix: String
+
+  // Nearest-Driver Off-Path Fallback (Rider & Driver)
+  val nearestFallbackBannerTitle: String
+  val nearestFallbackBannerBody: String
+  val nearestFallbackBestMatchBadge: String
+  val nearestFallbackListHeader: String
+  val smartReasonNearestFallback: String
+  val bookingOffPathWarningTitle: String
+  val driverOffPathAlertTitle: String
+  val driverOffPathDetailPickup: String
+  val driverOffPathDetailDrop: String
+  val driverOffPathDetailBoth: String
+  val driverOffPathDetailDirection: String
+  val bookedDropPrefix: String
+
+  fun offPathDetourBadge(detourKm: Double): String {
+    val formatted = "%.1f".format(detourKm.coerceAtLeast(0.1))
+    return if (language == AppLanguage.HINDI) {
+      "रास्ते से अलग • +$formatted कि.मी."
+    } else {
+      "Off-path • +$formatted km"
+    }
+  }
+
+  fun bookingOffPathWarningBody(detourKm: Double): String {
+    val formatted = "%.1f".format(detourKm.coerceAtLeast(0.1))
+    return if (language == AppLanguage.HINDI) {
+      "इस ड्राइवर का मुख्य रास्ता आपके पिकअप/ड्रॉप से नहीं गुजरता (~$formatted कि.मी. अलग)। ड्राइवर को सूचना भेजी जाएगी ताकि वह स्वीकार या अस्वीकार कर सके।"
+    } else {
+      "This driver's main route doesn't pass directly by your pickup or drop (~$formatted km off-path). The driver will be notified clearly so they can accept or decline."
+    }
+  }
+
+  fun autoStopsCountBadge(count: Int): String =
+    if (language == AppLanguage.HINDI) {
+      "$count स्टॉप अपने-आप सहेजे गए"
+    } else {
+      "$count stops saved automatically"
+    }
+
   fun alreadyBookedSummary(bookedSeats: Int, remainingSeats: Int): String =
     if (language == AppLanguage.HINDI) {
       "आपने पहले $bookedSeats सीट बुक की है • $remainingSeats और खाली हैं"
@@ -573,21 +630,21 @@ interface LocalizedCopy {
 
   fun driverOpenSeatsBanner(bookedSeats: Int, totalSeats: Int, availableSeats: Int): String =
     if (language == AppLanguage.HINDI) {
-      "$bookedSeats/$totalSeats सीटें बुक • $availableSeats सीटें अभी भी यात्रियों के लिए खुली हैं। और यात्रियों का इंतज़ार करें या यात्रा शुरू करें।"
+      "$bookedSeats/$totalSeats सीटें बुक • $availableSeats सीटें अभी खुली हैं। यात्रा शुरू होने के बाद भी रास्ते के यात्री सीट बुक कर सकते हैं।"
     } else {
-      "$bookedSeats/$totalSeats booked • $availableSeats seats still open for riders. Wait for more riders or tap Start Trip."
+      "$bookedSeats/$totalSeats booked • $availableSeats seats still open. Riders along your route can still book after Start Trip."
     }
 
   fun startTripConfirmBody(availableSeats: Int): String =
     if (language == AppLanguage.HINDI) {
       if (availableSeats > 0) {
-        "यात्रा शुरू करने पर बाकी $availableSeats खाली सीटों पर नई बुकिंग बंद हो जाएगी। क्या अभी निकलना है?"
+        "यात्रा शुरू करने पर आपकी सवारी लाइव हो जाएगी। बाकी $availableSeats खाली सीटें रास्ते के यात्रियों के लिए खुली रहेंगी। क्या अभी निकलना है?"
       } else {
         "क्या आप यात्रा शुरू करने के लिए तैयार हैं?"
       }
     } else {
       if (availableSeats > 0) {
-        "Starting the trip locks the remaining $availableSeats open seat(s) from new rider bookings. Ready to depart?"
+        "Starting sets your ride live on the map. The remaining $availableSeats open seat(s) stay open for riders along your route. Ready to depart?"
       } else {
         "Ready to start the trip now?"
       }
@@ -1160,6 +1217,35 @@ private object HindiCopy : LocalizedCopy {
   override val welcomeBackDropAction = "यात्रा पूरी करें"
   override val dismissBannerButton = "बंद करें"
   override val alongRouteStopsHint = "छोटे स्टॉप और बीच के इलाके भी शामिल हैं"
+  override val autoStopsFindingLabel = "रास्ते के गांव और स्टॉप खोज रहे हैं..."
+  override val autoStopsEmptyHint = "पिकअप और ड्रॉप चुनें — बीच के स्टॉप अपने-आप सहेजे जाएँगे।"
+  override val autoStopsSectionTitle = "रास्ते के ऑटो-डिटेक्ट स्टॉप"
+  override val smartBestMatchBadge = "सबसे बेहतर ड्राइवर"
+  override val smartMatchScoreSuffix = "मैच"
+  override val smartBookBestMatchButton = "बेस्ट सवारी बुक करें"
+  override val smartRankedRidesHeader = "अन्य शेयर्ड सवारियाँ (रैंक अनुसार)"
+  override val smartReasonClosest = "सबसे नज़दीक"
+  override val smartReasonFastest = "सबसे तेज़ ETA"
+  override val smartReasonMovingNow = "चल रही है"
+  override val smartReasonBestValue = "किफ़ायती"
+  override val smartReasonExactCorridor = "सही रूट"
+  override val smartEtaPickupPrefix = "पहुँचने में"
+  override val smartTripLiveBadge = "लाइव • सीट खुली"
+  override val smartStationaryLabel = "स्टैंड पर"
+  override val smartAlongSegmentPrefix = "रूट हिस्सा:"
+  override val nearestFallbackBannerTitle = "इस रास्ते पर सीधी सवारी नहीं मिली"
+  override val nearestFallbackBannerBody =
+    "खाली सीट वाले सबसे नज़दीकी ड्राइवर दिखाए जा रहे हैं। ड्राइवर को साफ़ सूचना मिलेगी कि आपकी बुकिंग उनके रास्ते से अलग है।"
+  override val nearestFallbackBestMatchBadge = "नज़दीकी ड्राइवर • रास्ते से अलग"
+  override val nearestFallbackListHeader = "अन्य नज़दीकी उपलब्ध सवारियाँ"
+  override val smartReasonNearestFallback = "रास्ते से अलग"
+  override val bookingOffPathWarningTitle = "ड्राइवर को सूचना: रास्ते से अलग"
+  override val driverOffPathAlertTitle = "आपके रास्ते से अलग"
+  override val driverOffPathDetailPickup = "यात्री का पिकअप आपके रास्ते से बाहर है।"
+  override val driverOffPathDetailDrop = "यात्री का ड्रॉप आपके रास्ते से बाहर है।"
+  override val driverOffPathDetailBoth = "पिकअप और ड्रॉप दोनों आपके रास्ते से बाहर हैं।"
+  override val driverOffPathDetailDirection = "यात्री दूसरी दिशा में जाना चाहता है।"
+  override val bookedDropPrefix = "ड्रॉप:"
 }
 
 private object EnglishCopy : LocalizedCopy {
@@ -1663,6 +1749,35 @@ private object EnglishCopy : LocalizedCopy {
   override val welcomeBackDropAction = "Complete Trip"
   override val dismissBannerButton = "Dismiss"
   override val alongRouteStopsHint = "Matches small stops & regions along the route"
+  override val autoStopsFindingLabel = "Finding stops along your route..."
+  override val autoStopsEmptyHint = "Select Pickup & Drop to auto-detect and save stops along the road."
+  override val autoStopsSectionTitle = "Auto-Detected Route Stops"
+  override val smartBestMatchBadge = "Best Match (Auto-Picked)"
+  override val smartMatchScoreSuffix = "Match"
+  override val smartBookBestMatchButton = "Book Best Match"
+  override val smartRankedRidesHeader = "More Ranked Shared Rides"
+  override val smartReasonClosest = "Closest"
+  override val smartReasonFastest = "Fastest ETA"
+  override val smartReasonMovingNow = "Moving Now"
+  override val smartReasonBestValue = "Best Value"
+  override val smartReasonExactCorridor = "Exact Route"
+  override val smartEtaPickupPrefix = "Pickup ETA"
+  override val smartTripLiveBadge = "Live • Open Seats"
+  override val smartStationaryLabel = "At stand"
+  override val smartAlongSegmentPrefix = "Segment:"
+  override val nearestFallbackBannerTitle = "No exact route match right now"
+  override val nearestFallbackBannerBody =
+    "Showing nearest driver(s) with open seats. Your driver will be clearly notified that this trip is off their route."
+  override val nearestFallbackBestMatchBadge = "Nearest Driver • Off-Path"
+  override val nearestFallbackListHeader = "More Nearest Available Rides"
+  override val smartReasonNearestFallback = "Off-Path Nearest"
+  override val bookingOffPathWarningTitle = "Driver will be notified: Off-Path"
+  override val driverOffPathAlertTitle = "Not on your route"
+  override val driverOffPathDetailPickup = "Rider pickup is outside your main route."
+  override val driverOffPathDetailDrop = "Rider drop is outside your main route."
+  override val driverOffPathDetailBoth = "Both pickup and drop are outside your main route."
+  override val driverOffPathDetailDirection = "Rider is travelling in a different direction."
+  override val bookedDropPrefix = "Drop:"
 }
 
 fun localizedCopy(language: AppLanguage): LocalizedCopy =

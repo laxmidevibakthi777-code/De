@@ -145,6 +145,25 @@ data class DesiRideUiState(
         routeMatchedRides.filter { it.ride.vehicleType == vehicleTypeFilter }
       }
 
+  val nearestFallbackRides: List<MatchedRide>
+    get() {
+      if (pickupLocation == null && dropLocation == null) return emptyList()
+      if (matchedRides.isNotEmpty()) return emptyList()
+      return RideMatcherAlgorithm.findNearestFallbackRides(
+        rides = allRides,
+        pickupFilter = pickupLocation,
+        dropFilter = dropLocation,
+        userReferencePoint = userGpsLocation,
+        vehicleTypeFilter = vehicleTypeFilter,
+      )
+    }
+
+  val isShowingNearestFallback: Boolean
+    get() = matchedRides.isEmpty() && nearestFallbackRides.isNotEmpty()
+
+  val effectiveDisplayedRides: List<MatchedRide>
+    get() = if (matchedRides.isNotEmpty()) matchedRides else nearestFallbackRides
+
   val vehicleCounts: Map<VehicleType, Int>
     get() = VehicleType.entries.associateWith { type ->
       routeMatchedRides.count { it.ride.vehicleType == type }

@@ -264,7 +264,28 @@ class MainViewModelTest {
   fun `swapLocations re-observes rides around swapped pickup and addEmergencyContact requires digits`() =
     runTest(testDispatcher) {
       val gateway = TestRideGateway(TestRideFixtures.rides())
-      val viewModel = MainViewModel(rideGateway = gateway)
+      val offlineRouter =
+        object : RoutingGateway {
+          override suspend fun fetchDrivingRoute(
+            pickup: PlaceLocation,
+            drop: PlaceLocation,
+          ): RouteEstimate =
+            RouteEstimate(
+              polylinePoints =
+                listOf(
+                  GeoPointData(pickup.latitude, pickup.longitude),
+                  GeoPointData(drop.latitude, drop.longitude),
+                ),
+              distanceKm = 12.0,
+              durationMinutes = 25,
+              isOfflineFallback = true,
+            )
+        }
+      val viewModel =
+        MainViewModel(
+          routingGateway = offlineRouter,
+          rideGateway = gateway,
+        )
 
       viewModel.setPickupLocation(PanIndiaPlacesDirectory.connaughtPlaceDelhi)
       viewModel.setDropLocation(PanIndiaPlacesDirectory.anandViharDelhi)

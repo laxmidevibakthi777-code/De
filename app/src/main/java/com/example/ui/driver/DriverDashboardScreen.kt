@@ -34,6 +34,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AddCircle
@@ -98,9 +99,11 @@ import com.example.data.model.GeoPointData
 import com.example.data.model.RideBookingDoc
 import com.example.data.model.RideDoc
 import com.example.data.model.RideLifecycleStatus
-import com.example.data.model.RideRequestDoc
 import com.example.data.model.VehicleType
+import com.example.domain.BookingPathAlignment
 import com.example.domain.LiveArrivalTracker
+import com.example.domain.OffPathReason
+import com.example.domain.RideMatcherAlgorithm
 import com.example.ui.components.IndianNumberPlateBadge
 import com.example.ui.components.OsmdroidMapView
 import com.example.ui.state.LocalizedCopy
@@ -110,6 +113,7 @@ import com.example.ui.theme.VerifiedBadgeFg
 import com.example.ui.viewmodel.DriverRideUiState
 import com.example.ui.viewmodel.MapsReturnPhase
 import com.example.util.MapsNavigationHelper
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -134,9 +138,6 @@ fun DriverDashboardScreen(
   onSaveDriverUpiId: ((String) -> Unit)? = null,
   onToggleLiveLocationSharing: (() -> Unit)? = null,
   onNavigationUnavailable: (() -> Unit)? = null,
-  driverUserId: String = "",
-  onAcceptIncomingRequest: (RideRequestDoc) -> Unit = {},
-  onSkipIncomingRequest: (RideRequestDoc) -> Unit = {},
   onMapsNavigationLaunched: (rideId: String, bookingId: String?, phase: MapsReturnPhase, label: String) -> Unit = { _, _, _, _ -> },
   onDismissMapsReturnBanner: () -> Unit = {},
   modifier: Modifier = Modifier,
@@ -177,7 +178,7 @@ fun DriverDashboardScreen(
         Column(modifier = Modifier.weight(1f)) {
           Text(
             text = copy.driverDashboardTitle,
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -197,19 +198,6 @@ fun DriverDashboardScreen(
         }
       } else {
         val activeRide = uiState.activeRide
-        val matchedRequests =
-          remember(
-            uiState.incomingRequests,
-            uiState.skippedRequestIds,
-            activeRide,
-            uiState.userGpsLocation,
-            uiState.hasRealGpsFix,
-            driverUserId,
-            vehicleType,
-          ) {
-            uiState.matchedIncomingRequests(driverUserId = driverUserId, vehicleType = vehicleType)
-          }
-        val showRequestsRadar = activeRide == null || activeRide.availableSeats > 0
 
         LazyColumn(
           modifier = Modifier.weight(1f).fillMaxWidth().testTag("driver_dashboard_list"),
@@ -246,35 +234,6 @@ fun DriverDashboardScreen(
             item(key = "empty_active_ride") {
               NoActiveRideCard(copy = copy, onPostRide = onOpenPostRide)
             }
-            if (matchedRequests.isNotEmpty()) {
-              item(key = "nearby_requests_header_idle") {
-                NearbyRequestsHeader(
-                  count = matchedRequests.size,
-                  isCorridorMode = false,
-                  copy = copy,
-                )
-              }
-              items(items = matchedRequests, key = { "req_${it.request.requestId}" }) { match ->
-                IncomingRideRequestCard(
-                  match = match,
-                  language = language,
-                  copy = copy,
-                  isAccepting = uiState.acceptingRequestId == match.request.requestId,
-                  onAccept = onAcceptIncomingRequest,
-                  onSkip = onSkipIncomingRequest,
-                  onOpenMaps = { req ->
-                    launchMapsNavigation(
-                      context = context,
-                      lat = req.fromLat,
-                      lng = req.fromLng,
-                      label = req.fromName,
-                      vehicleType = vehicleType,
-                      onUnavailable = onNavigationUnavailable,
-                    )
-                  },
-                )
-              }
-            }
           } else {
             item(key = "active_ride_summary") {
               val onboardCount =
@@ -306,36 +265,6 @@ fun DriverDashboardScreen(
                   qrDialogSubtitle = "${activeRide.fromName} → ${activeRide.toName}"
                 },
               )
-            }
-
-            if (showRequestsRadar && matchedRequests.isNotEmpty()) {
-              item(key = "nearby_requests_header_corridor") {
-                NearbyRequestsHeader(
-                  count = matchedRequests.size,
-                  isCorridorMode = true,
-                  copy = copy,
-                )
-              }
-              items(items = matchedRequests, key = { "req_corridor_${it.request.requestId}" }) { match ->
-                IncomingRideRequestCard(
-                  match = match,
-                  language = language,
-                  copy = copy,
-                  isAccepting = uiState.acceptingRequestId == match.request.requestId,
-                  onAccept = onAcceptIncomingRequest,
-                  onSkip = onSkipIncomingRequest,
-                  onOpenMaps = { req ->
-                    launchMapsNavigation(
-                      context = context,
-                      lat = req.fromLat,
-                      lng = req.fromLng,
-                      label = req.fromName,
-                      vehicleType = vehicleType,
-                      onUnavailable = onNavigationUnavailable,
-                    )
-                  },
-                )
-              }
             }
 
             item(key = "manifest_header") {
@@ -397,8 +326,13 @@ fun DriverDashboardScreen(
                   ?: if (uiState.hasRealGpsFix) uiState.userGpsLocation
                   else GeoPointData(activeRide.fromLat, activeRide.fromLng)
               items(items = uiState.bookings, key = { it.bookingId }) { booking ->
+                val pathAlignment =
+                  remember(activeRide.rideId, activeRide.stopLocations, activeRide.routePolylinePoints, booking.bookingId, booking.pickupLat, booking.pickupLng, booking.dropLat, booking.dropLng) {
+                    RideMatcherAlgorithm.assessBookingPathAlignment(activeRide, booking)
+                  }
                 PassengerManifestCard(
                   booking = booking,
+                  pathAlignment = pathAlignment,
                   driverRefPoint = driverRefPoint,
                   vehicleType = vehicleType,
                   language = language,
@@ -522,9 +456,10 @@ fun DriverDashboardScreen(
                         ButtonDefaults.outlinedButtonColors(
                           contentColor = MaterialTheme.colorScheme.error,
                         ),
+                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                       modifier =
                         Modifier
-                          .weight(0.85f)
+                          .weight(1f)
                           .heightIn(min = 52.dp)
                           .testTag("cancel_ride_button"),
                     ) {
@@ -543,9 +478,10 @@ fun DriverDashboardScreen(
                       onClick = { showStartTripDialog = true },
                       enabled = !uiState.isUpdatingLifecycle,
                       shape = RoundedCornerShape(14.dp),
+                      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                       modifier =
                         Modifier
-                          .weight(1.25f)
+                          .weight(1.15f)
                           .heightIn(min = 52.dp)
                           .testTag("start_trip_button"),
                     ) {
@@ -1020,6 +956,82 @@ private fun ActiveRideHeroCard(
         )
       }
 
+      if (ride.stopLocations.isNotEmpty()) {
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth().testTag("driver_saved_stops_strip"),
+        ) {
+          Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Route,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(15.dp),
+                )
+                Text(
+                  text = copy.autoStopsSectionTitle,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+              ) {
+                Text(
+                  text = copy.autoStopsCountBadge(ride.stopLocations.size),
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+              }
+            }
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              ride.stopLocations.forEachIndexed { idx, stop ->
+                if (stop.name.isNotBlank()) {
+                  Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                  ) {
+                    Text(
+                      text = "${idx + 1}. ${stop.name}",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurface,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1200,13 +1212,18 @@ private fun ActiveRideHeroCard(
                 if (isLiveSharingEnabled) VerifiedBadgeFg
                 else MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val liveSpeedSuffix =
+              ride.driverSpeedKmh
+                ?.takeIf { isLiveSharingEnabled && it >= 5.0 }
+                ?.let { " • ${it.roundToInt()} km/h" }
+                .orEmpty()
             Text(
               text =
                 if (isLiveSharingEnabled) {
                   if (lastBroadcastTimestampMs > 0L) {
-                    "${copy.liveTrackingUpdatedPrefix} ${DriverRideUtils.formatTrackingFreshness(lastBroadcastTimestampMs, System.currentTimeMillis(), language)}"
+                    "${copy.liveTrackingUpdatedPrefix} ${DriverRideUtils.formatTrackingFreshness(lastBroadcastTimestampMs, System.currentTimeMillis(), language)}$liveSpeedSuffix"
                   } else {
-                    copy.driverLiveGpsToggleOnDesc
+                    "${copy.driverLiveGpsToggleOnDesc}$liveSpeedSuffix"
                   }
                 } else {
                   copy.driverLiveGpsToggleOffDesc
@@ -1256,6 +1273,7 @@ private fun ActiveRideHeroCard(
 @Composable
 private fun PassengerManifestCard(
   booking: RideBookingDoc,
+  pathAlignment: BookingPathAlignment = BookingPathAlignment(isOffPath = false, reason = OffPathReason.ON_PATH, detourKm = 0.0),
   driverRefPoint: GeoPointData? = null,
   vehicleType: VehicleType = VehicleType.AUTO,
   language: AppLanguage = AppLanguage.HINDI,
@@ -1318,7 +1336,12 @@ private fun PassengerManifestCard(
   Card(
     shape = RoundedCornerShape(16.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
+    border =
+      BorderStroke(
+        if (pathAlignment.isOffPath) 2.dp else 1.5.dp,
+        if (pathAlignment.isOffPath) SeatLowAmber.copy(alpha = 0.8f)
+        else MaterialTheme.colorScheme.outlineVariant,
+      ),
     modifier = Modifier.fillMaxWidth().testTag("passenger_card_${booking.bookingId}"),
   ) {
     Column(
@@ -1353,6 +1376,51 @@ private fun PassengerManifestCard(
         }
       }
 
+      if (pathAlignment.isOffPath) {
+        val offPathReasonText =
+          when (pathAlignment.reason) {
+            OffPathReason.PICKUP_OFF_PATH -> copy.driverOffPathDetailPickup
+            OffPathReason.DROP_OFF_PATH -> copy.driverOffPathDetailDrop
+            OffPathReason.BOTH_OFF_PATH -> copy.driverOffPathDetailBoth
+            OffPathReason.WRONG_DIRECTION -> copy.driverOffPathDetailDirection
+            OffPathReason.ON_PATH -> ""
+          }
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = SeatLowAmber.copy(alpha = 0.16f),
+          border = BorderStroke(1.dp, SeatLowAmber.copy(alpha = 0.65f)),
+          modifier = Modifier.fillMaxWidth().testTag("driver_off_path_badge_${booking.bookingId}"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Rounded.AltRoute,
+              contentDescription = null,
+              tint = SeatLowAmber,
+              modifier = Modifier.size(18.dp).padding(top = 1.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                text = "${copy.driverOffPathAlertTitle} • ${copy.offPathDetourBadge(pathAlignment.detourKm)}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              if (offPathReasonText.isNotBlank()) {
+                Text(
+                  text = offPathReasonText,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+        }
+      }
+
       if (booking.pickupLabel.isNotBlank()) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
@@ -1373,6 +1441,30 @@ private fun PassengerManifestCard(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.testTag("driver_passenger_pickup_label_${booking.bookingId}"),
+          )
+        }
+      }
+
+      if (booking.dropLabel.isNotBlank()) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.TripOrigin,
+            contentDescription = null,
+            tint = if (pathAlignment.isOffPath) SeatLowAmber else MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.size(15.dp),
+          )
+          Text(
+            text = "${copy.bookedDropPrefix} ${booking.dropLabel}",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("driver_passenger_drop_label_${booking.bookingId}"),
           )
         }
       }

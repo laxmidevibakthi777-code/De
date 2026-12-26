@@ -147,6 +147,7 @@ data class RideDoc(
   val driverLiveLat: Double? = null,
   val driverLiveLng: Double? = null,
   val driverLiveUpdatedAt: Long = 0L,
+  val driverSpeedKmh: Double? = null,
   val bookedPassengerUids: List<String> = emptyList(),
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -246,6 +247,8 @@ data class RideDoc(
       driverLiveLat = driverLiveLat,
       driverLiveLng = driverLiveLng,
       driverLiveUpdatedAt = driverLiveUpdatedAt,
+      driverSpeedKmh = driverSpeedKmh,
+      isInProgress = resolvedStatus() == RideLifecycleStatus.IN_PROGRESS,
     )
   }
 }

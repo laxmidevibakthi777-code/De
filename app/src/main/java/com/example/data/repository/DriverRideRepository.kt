@@ -60,6 +60,14 @@ interface DriverRideGateway {
     longitude: Double,
     updatedAtMillis: Long,
   ): Result<Unit> = Result.success(Unit)
+
+  suspend fun updateDriverLiveLocationWithSpeed(
+    rideId: String,
+    latitude: Double,
+    longitude: Double,
+    updatedAtMillis: Long,
+    speedKmh: Double?,
+  ): Result<Unit> = updateDriverLiveLocation(rideId, latitude, longitude, updatedAtMillis)
 }
 
 class DriverRideRepository(
@@ -213,7 +221,7 @@ class DriverRideRepository(
               it.longitude in -180.0..180.0 &&
               !(it.latitude == 0.0 && it.longitude == 0.0)
           }
-          .take(10)
+          .take(15)
           .map {
             com.example.data.model.RideStopLocation(
               name = it.name.trim().take(120),
@@ -620,6 +628,21 @@ class DriverRideRepository(
     latitude: Double,
     longitude: Double,
     updatedAtMillis: Long,
+  ): Result<Unit> =
+    updateDriverLiveLocationWithSpeed(
+      rideId = rideId,
+      latitude = latitude,
+      longitude = longitude,
+      updatedAtMillis = updatedAtMillis,
+      speedKmh = null,
+    )
+
+  override suspend fun updateDriverLiveLocationWithSpeed(
+    rideId: String,
+    latitude: Double,
+    longitude: Double,
+    updatedAtMillis: Long,
+    speedKmh: Double?,
   ): Result<Unit> {
     val cleanRideId = rideId.trim()
     val path = "$COLLECTION_RIDES/$cleanRideId"
@@ -630,32 +653,29 @@ class DriverRideRepository(
         "Live GPS coordinates out of range"
       }
       val safeTimestamp = updatedAtMillis.coerceAtLeast(1L)
+      val safeSpeed = speedKmh?.takeIf { it.isFinite() && it in 0.0..180.0 }
       val rideRef = db.collection(COLLECTION_RIDES).document(cleanRideId)
       if (com.example.data.remote.BackendCutoverConfig.USE_PRIVATE_TELEMETRY_SUBDOC) {
-        rideRef
-          .collection("live")
-          .document("telemetry")
-          .set(
-            mapOf(
-              "driverUserId" to requireUserId(),
-              "driverLiveLat" to latitude,
-              "driverLiveLng" to longitude,
-              "driverLiveUpdatedAt" to safeTimestamp,
-              "updatedAt" to FieldValue.serverTimestamp(),
-            )
-          )
-          .await()
+        val payload =
+          buildMap<String, Any> {
+            put("driverUserId", requireUserId())
+            put("driverLiveLat", latitude)
+            put("driverLiveLng", longitude)
+            put("driverLiveUpdatedAt", safeTimestamp)
+            if (safeSpeed != null) put("driverSpeedKmh", safeSpeed)
+            put("updatedAt", FieldValue.serverTimestamp())
+          }
+        rideRef.collection("live").document("telemetry").set(payload).await()
       } else {
-        rideRef
-          .update(
-            mapOf(
-              "driverLiveLat" to latitude,
-              "driverLiveLng" to longitude,
-              "driverLiveUpdatedAt" to safeTimestamp,
-              "updatedAt" to FieldValue.serverTimestamp(),
-            )
-          )
-          .await()
+        val payload =
+          buildMap<String, Any> {
+            put("driverLiveLat", latitude)
+            put("driverLiveLng", longitude)
+            put("driverLiveUpdatedAt", safeTimestamp)
+            if (safeSpeed != null) put("driverSpeedKmh", safeSpeed)
+            put("updatedAt", FieldValue.serverTimestamp())
+          }
+        rideRef.update(payload).await()
       }
       Result.success(Unit)
     } catch (e: CancellationException) {
