@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,7 +36,6 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Commute
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -106,6 +104,7 @@ private const val TAG = "Auth"
 enum class AuthFailureKind {
   USER_CANCELLED,
   CONFIG_OR_SHA1_ERROR,
+  MISSING_WEB_CLIENT_ID,
   NETWORK_ERROR,
   CONSENT_OR_PROVIDER_ERROR,
   NO_GOOGLE_ACCOUNT,
@@ -329,7 +328,7 @@ fun onGoogleSignInClicked(
       ?: run {
         onAuthError(
           AuthDiagnosticError(
-            kind = AuthFailureKind.CONFIG_OR_SHA1_ERROR,
+            kind = AuthFailureKind.MISSING_WEB_CLIENT_ID,
             message = "Google Sign-In configuration missing: default_web_client_id not found",
           )
         )
@@ -526,7 +525,7 @@ fun AuthScreen(
     if (clientId == null) {
       diagnosticError =
         AuthDiagnosticError(
-          kind = AuthFailureKind.CONFIG_OR_SHA1_ERROR,
+          kind = AuthFailureKind.MISSING_WEB_CLIENT_ID,
           message = "Google Sign-In configuration missing: default_web_client_id not found",
         )
       return
@@ -869,32 +868,6 @@ fun AuthScreen(
                 text = copy.authClassicGoogleButton,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
-              )
-            }
-          }
-
-          Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth().testTag("zero_cost_verification_note"),
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.PhoneAndroid,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
-              )
-              Text(
-                text = copy.zeroCostVerificationNote,
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
           }

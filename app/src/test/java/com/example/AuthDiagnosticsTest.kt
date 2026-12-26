@@ -126,4 +126,12 @@ class AuthDiagnosticsTest {
     assertTrue(hiValues.all { it.isNotBlank() })
     assertFalse(enCopy.authClassicGoogleButton == hiCopy.authClassicGoogleButton)
   }
+
+  @Test
+  fun resolveDefaultWebClientId_readsGoogleServicesWebClientFromResources() {
+    val context = org.robolectric.RuntimeEnvironment.getApplication()
+    val clientId = com.example.ui.auth.resolveDefaultWebClientId(context)
+    assertTrue(!clientId.isNullOrBlank())
+    assertTrue(clientId!!.endsWith(".apps.googleusercontent.com"))
+  }
 }

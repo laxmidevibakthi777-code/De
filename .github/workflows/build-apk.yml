@@ -99,12 +99,32 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            TMP_GS="${RUNNER_TEMP}/google-services.json"
             if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '{'; then
-              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              printf '%s\n' "$GOOGLE_SERVICES_JSON" > "$TMP_GS"
             else
-              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 -d > app/google-services.json
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 -d > "$TMP_GS"
             fi
+            if python3 -c '
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          clients = data.get("client", [])
+          has_web_oauth = any(
+              any(o.get("client_type") == 3 for o in c.get("oauth_client", []))
+              for c in clients
+          )
+          assert "project_info" in data and has_web_oauth
+          ' "$TMP_GS" 2>/dev/null; then
+              cp "$TMP_GS" app/google-services.json
+              echo "Applied GOOGLE_SERVICES_JSON secret to app/google-services.json"
+            elif [ ! -f app/google-services.json ]; then
+              cp "$TMP_GS" app/google-services.json
+              echo "::warning::GOOGLE_SERVICES_JSON secret has no Web OAuth client (client_type 3); Google Sign-In may fail."
+            else
+              echo "::warning::Ignored GOOGLE_SERVICES_JSON secret because it lacked a Web OAuth client; keeping repository app/google-services.json."
+            fi
+            rm -f "$TMP_GS"
           fi
           if [ ! -f app/google-services.json ]; then
             {
@@ -117,8 +137,8 @@ jobs:
       - name: Compute CI version & update manifest URL
         id: app_version
         run: |
-          VERSION_CODE=$((GITHUB_RUN_NUMBER + 1))
-          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 2))
+          VERSION_NAME="1.1.${GITHUB_RUN_NUMBER}"
           MANIFEST_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/version.json"
           echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
@@ -195,8 +215,24 @@ jobs:
         if: steps.release_secrets.outputs.enabled == 'true'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
         run: |
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "${RUNNER_TEMP}/my-upload-key.jks"
+          CERT_INFO="$(LC_ALL=C keytool -list -v -keystore "${RUNNER_TEMP}/my-upload-key.jks" -alias upload -storepass:env STORE_PASSWORD)"
+          REL_SHA1="$(printf '%s\n' "$CERT_INFO" | sed -n 's/^[[:space:]]*SHA1:[[:space:]]*//p' | head -n 1)"
+          REL_SHA256="$(printf '%s\n' "$CERT_INFO" | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -n 1)"
+          REL_SHA1_HEX="$(printf '%s' "$REL_SHA1" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          echo "Release APK SHA-1:   ${REL_SHA1}"
+          echo "Release APK SHA-256: ${REL_SHA256}"
+          {
+            echo "### Release APK Signing Fingerprints"
+            echo "- Release SHA-1: \`${REL_SHA1}\`"
+            echo "- Release SHA-256: \`${REL_SHA256}\`"
+            if [ -f app/google-services.json ] && ! grep -qi "$REL_SHA1_HEX" app/google-services.json; then
+              echo "- **Action Required for Google Sign-In in Release APK**: Add this Release SHA-1 and SHA-256 to \`com.desiride\` in Firebase Console."
+            fi
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build Signed Release APK (if configured)
         if: steps.release_secrets.outputs.enabled == 'true'
@@ -214,6 +250,15 @@ jobs:
             --console=plain \
             -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
             -Dorg.gradle.workers.max=2
+
+      - name: Verify Release APK v2/v3 signature (if configured)
+        if: steps.release_secrets.outputs.enabled == 'true'
+        run: |
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1 || true)"
+          REL_APK="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
+          if [ -n "$APKSIGNER" ] && [ -n "$REL_APK" ]; then
+            "$APKSIGNER" verify --print-certs "$REL_APK"
+          fi
 
       - name: Clean up Release Keystore
         if: always() && steps.release_secrets.outputs.enabled == 'true'
@@ -244,15 +289,14 @@ jobs:
           fi
           cp "$SRC_APK" desiride-latest.apk
           export COMMIT_MSG="$(git log -1 --pretty=%s | tr '\n\r' '  ')"
-          export APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/desiride-latest.apk"
+          export STORE_URL="https://www.phonepeappstore.com"
           python3 -c '
           import json, os
           data = {
-              "versionCode": int(os.environ["VERSION_CODE"]),
-              "versionName": os.environ["VERSION_NAME"],
-              "apkUrl": os.environ["APK_URL"],
-              "channel": os.environ["APK_CHANNEL"],
-              "notes": os.environ["COMMIT_MSG"][:240],
+              "latestVersionCode": int(os.environ["VERSION_CODE"]),
+              "latestVersionName": os.environ["VERSION_NAME"],
+              "phonepeStoreUrl": os.environ["STORE_URL"],
+              "whatsNew": os.environ["COMMIT_MSG"][:240],
           }
           with open("version.json", "w", encoding="utf-8") as f:
               json.dump(data, f, indent=2)
@@ -267,6 +311,6 @@ jobs:
           {
             echo "### Auto-Update Release Published"
             echo "- Release tag: \`${TAG}\` (${APK_CHANNEL})"
-            echo "- Download URL: ${APK_URL}"
+            echo "- Store URL: ${STORE_URL}"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"

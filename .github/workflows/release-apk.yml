@@ -63,16 +63,35 @@ jobs:
           fi
           chmod +x gradlew
 
-      - name: Restore google-services.json (from secret if absent)
+      - name: Restore google-services.json (from secret if valid)
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            TMP_GS="${RUNNER_TEMP}/google-services.json"
             if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '{'; then
-              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              printf '%s\n' "$GOOGLE_SERVICES_JSON" > "$TMP_GS"
             else
-              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 -d > app/google-services.json
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 -d > "$TMP_GS"
             fi
+            if python3 -c '
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          clients = data.get("client", [])
+          has_web_oauth = any(
+              any(o.get("client_type") == 3 for o in c.get("oauth_client", []))
+              for c in clients
+          )
+          assert "project_info" in data and has_web_oauth
+          ' "$TMP_GS" 2>/dev/null; then
+              cp "$TMP_GS" app/google-services.json
+              echo "Applied GOOGLE_SERVICES_JSON secret to app/google-services.json"
+            elif [ ! -f app/google-services.json ]; then
+              cp "$TMP_GS" app/google-services.json
+            else
+              echo "::warning::Ignored GOOGLE_SERVICES_JSON secret without Web OAuth client; keeping repository app/google-services.json."
+            fi
+            rm -f "$TMP_GS"
           fi
 
       - name: Validate release signing secrets
@@ -111,6 +130,7 @@ jobs:
           CERT_INFO="$(LC_ALL=C keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$KEY_ALIAS" -storepass:env STORE_PASSWORD)"
           SHA1="$(printf '%s\n' "$CERT_INFO" | sed -n 's/^[[:space:]]*SHA1:[[:space:]]*//p' | head -n 1)"
           SHA256="$(printf '%s\n' "$CERT_INFO" | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -n 1)"
+          SHA1_HEX="$(printf '%s' "$SHA1" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           echo "SHA-1:   ${SHA1}"
           echo "SHA-256: ${SHA256}"
           {
@@ -121,6 +141,10 @@ jobs:
             echo ""
             echo "**SHA-256:**"
             echo "\`${SHA256}\`"
+            if [ -f app/google-services.json ] && ! grep -qi "$SHA1_HEX" app/google-services.json; then
+              echo ""
+              echo "> **Note:** Add this SHA-1 and SHA-256 to \`com.desiride\` in Firebase Console so Google Sign-In works in the Release APK."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build Signed Release APK & AAB
@@ -142,6 +166,13 @@ jobs:
             --console=plain \
             -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" \
             -Dorg.gradle.workers.max=2
+
+      - name: Verify Release APK v2/v3 signature
+        run: |
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1 || true)"
+          if [ -n "$APKSIGNER" ] && [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk
+          fi
 
       - name: Clean up decoded keystore
         if: always()
