@@ -107,10 +107,10 @@ class PanIndiaGeoServicesTest {
     assertEquals(28, estimate.durationMinutes)
     assertEquals(3, estimate.polylinePoints.size)
     // E-Rickshaw / Auto = 5 + 2.5*12 = 35, Bike = 4*12 = 48, Bolero = 3*12 = 36
-    assertEquals(35, estimate.fareFor(VehicleType.E_RICKSHAW))
+    assertEquals(35, estimate.fareFor(VehicleType.AUTO))
     assertEquals(35, estimate.fareFor(VehicleType.AUTO))
     assertEquals(48, estimate.fareFor(VehicleType.BIKE))
-    assertEquals(36, estimate.fareFor(VehicleType.BOLERO))
+    assertEquals(35, estimate.fareFor(VehicleType.AUTO))
   }
 
   @Test
@@ -150,7 +150,7 @@ class PanIndiaGeoServicesTest {
           driverName = "Verified Further",
           driverVillage = "Station",
           isVerified = true,
-          vehicleType = VehicleType.E_RICKSHAW,
+          vehicleType = VehicleType.AUTO,
           vehicleNumber = "BR-32 ER 1111",
           pickupLocation = pickup.copy(latitude = pickup.latitude + 0.008),
           dropLocation = PanIndiaPlacesDirectory.benipatti,
@@ -182,7 +182,7 @@ class PanIndiaGeoServicesTest {
           driverName = "Verified Closest Lower",
           driverVillage = "Station",
           isVerified = true,
-          vehicleType = VehicleType.E_RICKSHAW,
+          vehicleType = VehicleType.AUTO,
           vehicleNumber = "BR-32 ER 3333",
           pickupLocation = pickup,
           dropLocation = PanIndiaPlacesDirectory.benipatti,
@@ -456,4 +456,172 @@ class PanIndiaGeoServicesTest {
     assertEquals("Patna Junction", decoded[1].name)
     assertEquals(25.6031, decoded[1].latitude, 0.0001)
   }
+
+  @Test
+  fun `LocationHelper weightedClusterAverage reduces jitter and ignores outliers and uncalibrated fixes`() {
+    val highAcc =
+      com.example.util.ScoredLocationCandidate(
+        point = GeoPointData(26.35370, 86.07170),
+        accuracyMeters = 5f,
+        ageMillis = 1_000L,
+        providerTag = "gps",
+        isGpsProvider = true,
+      )
+    val mediumAcc =
+      com.example.util.ScoredLocationCandidate(
+        point = GeoPointData(26.35380, 86.07180),
+        accuracyMeters = 20f,
+        ageMillis = 1_200L,
+        providerTag = "fused_live",
+        isGpsProvider = true,
+      )
+    val farOutlier =
+      com.example.util.ScoredLocationCandidate(
+        point = GeoPointData(26.36000, 86.08000),
+        accuracyMeters = 150f,
+        ageMillis = 1_000L,
+        providerTag = "network",
+        isGpsProvider = false,
+      )
+    val uncalibrated =
+      com.example.util.ScoredLocationCandidate(
+        point = GeoPointData(26.35390, 86.07190),
+        accuracyMeters = 0f,
+        ageMillis = 500L,
+        providerTag = "passive",
+        isGpsProvider = false,
+      )
+
+    val avg = LocationHelper.weightedClusterAverage(listOf(highAcc, mediumAcc, farOutlier, uncalibrated))
+    assertNotNull(avg)
+    // Weight ratio is (1/25) vs (1/400) = 16:1, so centroid must sit very close to highAcc
+    assertEquals(26.353706, avg!!.point.latitude, 0.00001)
+    assertEquals(86.071706, avg.point.longitude, 0.00001)
+    assertTrue(avg.accuracyMeters in 3.5f..5.0f)
+  }
+
+  @Test
+  fun `LocationHelper isCrispLock rejects stale and uncalibrated fixes`() {
+    val uncalibrated =
+      com.example.util.ScoredLocationCandidate(
+        point = GeoPointData(26.3537, 86.0717),
+        accuracyMeters = 0f,
+        ageMillis = 500L,
+        providerTag = "gps",
+        isGpsProvider = true,
+      )
+    val stale = uncalibrated.copy(accuracyMeters = 8f, ageMillis = 12_000L)
+    val crisp = uncalibrated.copy(accuracyMeters = 9f, ageMillis = 1_500L)
+
+    assertFalse(LocationHelper.isCrispLock(uncalibrated, 15f))
+    assertFalse(LocationHelper.isCrispLock(stale, 15f))
+    assertTrue(LocationHelper.isCrispLock(crisp, 15f))
+  }
+
+  @Test
+  fun `GeocodingService skips Plus Codes and bare house numbers and prefers Android place name over OSM`() {
+    val extracted =
+      GeocodingService.extractPlaceFromAddressFields(
+        featureName = "933C+GPJ",
+        thoroughfare = "Station Road",
+        subLocality = "Sadar Bazaar",
+        locality = "Madhubani",
+        subAdminArea = "Madhubani",
+        adminArea = "Bihar",
+        countryCode = "IN",
+        requestLat = 26.3537,
+        requestLon = 86.0717,
+        addressId = "ggeo_test",
+      )
+    assertNotNull(extracted)
+    assertEquals("Station Road", extracted!!.name)
+    assertEquals("Madhubani, Bihar", extracted.cityDistrictBadge())
+
+    val houseOnly =
+      GeocodingService.extractPlaceFromAddressFields(
+        featureName = "12/4",
+        thoroughfare = null,
+        subLocality = "Rahika",
+        locality = "Madhubani",
+        subAdminArea = "",
+        adminArea = "",
+        countryCode = "IN",
+        requestLat = 26.3792,
+        requestLon = 86.0124,
+        addressId = "ggeo_house",
+      )
+    assertNotNull(houseOnly)
+    assertEquals("Rahika", houseOnly!!.name)
+
+    val osmFill =
+      PlaceLocation(
+        id = "osm_99",
+        name = "Unknown Way",
+        locality = "Rahika",
+        district = "Madhubani",
+        state = "Bihar",
+        latitude = 26.3792,
+        longitude = 86.0124,
+      )
+    val merged = GeocodingService.mergeAndroidWithOsm(houseOnly, osmFill)
+    assertEquals("Rahika", merged?.name)
+    assertEquals("Madhubani", merged?.district)
+    assertEquals("Bihar", merged?.state)
+  }
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  @Test
+  fun `MainViewModel requestMapRecenter replaces stale auto-filled pickup without overwriting manual choice`() =
+    runTest {
+      val dispatcher = StandardTestDispatcher(testScheduler)
+      Dispatchers.setMain(dispatcher)
+      try {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var currentFix = LocationFetchResult.Success(GeoPointData(26.3500, 86.0700), accuracyMeters = 190f)
+        val fakeGeocoder =
+          object : GeocodingGateway {
+            override suspend fun searchIndiaPlaces(query: String, biasLat: Double, biasLon: Double): List<PlaceLocation> =
+              emptyList()
+
+            override suspend fun reverseGeocode(latitude: Double, longitude: Double): PlaceLocation =
+              if (latitude > 26.352) {
+                PanIndiaPlacesDirectory.madhubaniRailwayStation.copy(latitude = latitude, longitude = longitude)
+              } else {
+                PanIndiaPlacesDirectory.townHallChowk.copy(latitude = latitude, longitude = longitude)
+              }
+          }
+
+        val vm =
+          MainViewModel(
+            geocodingGateway = fakeGeocoder,
+            locationFetcher = { currentFix },
+            freshLocationFetcher = { _, _ -> currentFix },
+          )
+        // Cold launch gets rough 190m fix
+        vm.refreshGpsLocation(context, recenterMap = true)
+        advanceUntilIdle()
+        assertEquals("Town Hall Chowk", vm.uiState.value.pickupLocation?.name)
+        assertTrue(vm.uiState.value.pickupAutoFilledFromGps)
+
+        // User taps My Location -> crisp 7m fix updates auto-filled pickup!
+        currentFix = LocationFetchResult.Success(GeoPointData(26.3537, 86.0717), accuracyMeters = 7f)
+        vm.requestMapRecenter(context)
+        advanceUntilIdle()
+        assertEquals("Madhubani Railway Station", vm.uiState.value.pickupLocation?.name)
+        assertEquals(7f, vm.uiState.value.userGpsAccuracyMeters)
+
+        // User manually picks Benipatti -> tapping My Location must NOT overwrite it
+        vm.openSearchSheet(SearchFieldTarget.PICKUP)
+        vm.selectSearchPlace(PanIndiaPlacesDirectory.benipatti)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.pickupAutoFilledFromGps)
+
+        currentFix = LocationFetchResult.Success(GeoPointData(26.3489, 86.0751), accuracyMeters = 5f)
+        vm.requestMapRecenter(context)
+        advanceUntilIdle()
+        assertEquals("Benipatti Bus Stand", vm.uiState.value.pickupLocation?.name)
+      } finally {
+        Dispatchers.resetMain()
+      }
+    }
 }

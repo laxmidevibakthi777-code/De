@@ -628,7 +628,7 @@ class RideRepository(
     const val COLLECTION_USERS = "users"
     const val SUBCOLLECTION_BOOKINGS = "bookings"
     const val DEFAULT_RADIUS_METERS = 25_000.0
-    private val VALID_VEHICLE_TYPES = setOf("E_RICKSHAW", "AUTO", "BIKE", "BOLERO")
+    private val VALID_VEHICLE_TYPES = setOf("AUTO", "BIKE")
 
     fun normalizeIndianPhoneE164(raw: String): String {
       val digits = raw.filter { it.isDigit() }

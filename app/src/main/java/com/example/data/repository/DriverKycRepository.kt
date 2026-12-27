@@ -28,7 +28,7 @@ data class DriverKycApplicationDoc(
   val verifiedPhoneNumber: String = "",
   val driverName: String = "",
   val villageName: String = "",
-  val vehicleType: String = VehicleType.E_RICKSHAW.name,
+  val vehicleType: String = VehicleType.AUTO.name,
   val vehicleNumber: String = "",
   val licenseNumber: String = "",
   val selfiePhotoData: String = "",
@@ -41,7 +41,7 @@ data class DriverKycApplicationDoc(
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
   fun resolvedVehicleType(): VehicleType =
-    VehicleType.entries.firstOrNull { it.name == vehicleType } ?: VehicleType.E_RICKSHAW
+    VehicleType.entries.firstOrNull { it.name == vehicleType } ?: VehicleType.AUTO
 }
 
 data class DriverKycSubmission(

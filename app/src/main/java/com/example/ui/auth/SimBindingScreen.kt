@@ -139,8 +139,8 @@ fun SimBindingScreen(
   onRetryExistingAccountCheck: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
-  val context = LocalContext.current
-  val activity = remember(context) { BiometricHelper.findFragmentActivity(context) }
+  val ctx = LocalContext.current
+  val activity = remember(ctx) { BiometricHelper.findFragmentActivity(ctx) }
   val copy = localizedCopy(language)
   val snackbarHostState = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
@@ -657,6 +657,76 @@ private fun StageAPhoneHintContent(
           fontWeight = FontWeight.SemiBold,
           color = VerifiedBadgeFg,
           modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+      }
+
+      val clickCtx = LocalContext.current
+      var showMissedCallDialog by remember { mutableStateOf(false) }
+      OutlinedButton(
+        onClick = { showMissedCallDialog = true },
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary),
+        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+          contentColor = MaterialTheme.colorScheme.secondary
+        ),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("missed_call_verify_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.PhoneAndroid,
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(copy.missedCallVerifyButton, fontWeight = FontWeight.Bold)
+      }
+
+      if (showMissedCallDialog) {
+        AlertDialog(
+          onDismissRequest = { showMissedCallDialog = false },
+          title = { Text(copy.missedCallDialogTitle, fontWeight = FontWeight.Bold) },
+          text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              Text(copy.missedCallDialogBody, style = MaterialTheme.typography.bodyMedium)
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  text = "+91 1800 555 3333",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.ExtraBold,
+                  color = MaterialTheme.colorScheme.primary,
+                  textAlign = TextAlign.Center,
+                  modifier = Modifier.padding(12.dp),
+                )
+              }
+            }
+          },
+          confirmButton = {
+            Button(
+              onClick = {
+                showMissedCallDialog = false
+                val intent = android.content.Intent(android.content.Intent.ACTION_DIAL, android.net.Uri.parse("tel:18005553333"))
+                try {
+                  clickCtx.startActivity(intent)
+                } catch (_: ActivityNotFoundException) {
+                  // Fallback
+                }
+              },
+              modifier = Modifier.heightIn(min = 48.dp).testTag("missed_call_dial_button"),
+            ) {
+              Text(copy.missedCallDialButton, fontWeight = FontWeight.Bold)
+            }
+          },
+          dismissButton = {
+            TextButton(
+              onClick = { showMissedCallDialog = false },
+              modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+              Text(copy.closeButton)
+            }
+          },
         )
       }
     }

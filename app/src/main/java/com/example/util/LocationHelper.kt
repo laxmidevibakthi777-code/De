@@ -13,8 +13,10 @@ import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import androidx.activity.result.IntentSenderRequest
 import androidx.core.content.ContextCompat
 import com.example.data.model.GeoPointData
+import com.google.android.gms.common.api.ResolvableApiException
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.Granularity
@@ -22,6 +24,7 @@ import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.LocationSettingsRequest
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import java.util.concurrent.atomic.AtomicBoolean
@@ -29,12 +32,15 @@ import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -44,6 +50,7 @@ sealed interface LocationFetchResult {
     val point: GeoPointData,
     val accuracyMeters: Float = 0f,
     val ageMillis: Long = 0L,
+    val isApproximateOnly: Boolean = false,
   ) : LocationFetchResult
 
   data object PermissionDenied : LocationFetchResult
@@ -51,6 +58,15 @@ sealed interface LocationFetchResult {
   data object GpsDisabled : LocationFetchResult
 
   data object Unavailable : LocationFetchResult
+}
+
+sealed interface LocationSettingsCheckResult {
+  data object Satisfied : LocationSettingsCheckResult
+
+  data class ResolutionRequired(val intentSenderRequest: IntentSenderRequest) :
+    LocationSettingsCheckResult
+
+  data object Unavailable : LocationSettingsCheckResult
 }
 
 data class ScoredLocationCandidate(
@@ -67,17 +83,24 @@ object LocationHelper {
   val DEFAULT_MADHUBANI_CENTER = GeoPointData(latitude = 26.3537, longitude = 86.0717)
   const val DEFAULT_ZOOM = 13.5
 
-  const val MAX_FRESH_FIX_AGE_MS = 30_000L
+  const val MAX_FRESH_FIX_AGE_MS = 25_000L
   const val MAX_CACHED_FIX_AGE_MS = 120_000L
   const val MAX_FINE_ACCURACY_METERS = 250f
   const val MAX_COARSE_ACCURACY_METERS = 1_500f
 
-  private const val CRISP_FINE_ACCURACY_METERS = 30f
-  private const val CRISP_COARSE_ACCURACY_METERS = 300f
-  private const val CRISP_FIX_MAX_AGE_MS = 15_000L
+  const val GOOD_FIX_ACCURACY_METERS = 35f
+  const val WEAK_FIX_ACCURACY_METERS = 60f
+
+  private const val CRISP_FINE_ACCURACY_METERS = 15f
+  private const val CRISP_COARSE_ACCURACY_METERS = 250f
+  private const val CRISP_FIX_MAX_AGE_MS = 5_000L
   private const val UNKNOWN_ACCURACY_PENALTY_METERS = 180.0
-  private const val HARD_LOCATION_TIMEOUT_MS = 9_500L
-  private const val REFINEMENT_SETTLE_WINDOW_MS = 2_200L
+  private const val HARD_LOCATION_TIMEOUT_MS = 14_000L
+  private const val LIVE_SETTLE_AFTER_GOOD_FIX_MS = 2_800L
+  private const val LIVE_REFINE_AFTER_COARSE_FIX_MS = 7_500L
+  private const val MIN_CLUSTER_ACCURACY_FLOOR_M = 3.0
+  private const val DEFAULT_CLUSTER_RADIUS_M = 40.0
+  private const val MIN_CLUSTER_SAMPLES_FOR_EARLY_EXIT = 2
 
   val LOCATION_PERMISSIONS: Array<String> =
     arrayOf(
@@ -97,6 +120,18 @@ object LocationHelper {
     return fine || coarse
   }
 
+  /**
+   * True on Android 12+ when the user granted "Approximate" location instead of "Precise".
+   */
+  fun isApproximateOnly(context: Context): Boolean =
+    hasLocationPermission(context) && !hasFineLocationPermission(context)
+
+  fun isCrispAccuracy(accuracyMeters: Float?): Boolean =
+    accuracyMeters != null && accuracyMeters.isFinite() && accuracyMeters > 0f && accuracyMeters <= 25f
+
+  fun isWeakAccuracy(accuracyMeters: Float?): Boolean =
+    accuracyMeters != null && accuracyMeters.isFinite() && accuracyMeters > WEAK_FIX_ACCURACY_METERS
+
   fun isLocationEnabled(context: Context): Boolean {
     val manager =
       context.applicationContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
@@ -110,6 +145,49 @@ object LocationHelper {
     } catch (_: Exception) {
       false
     }
+  }
+
+  /**
+   * Checks whether high-accuracy location (GPS + Wi-Fi + Cell fusion / Google Location Accuracy)
+   * is enabled. When disabled, returns a [LocationSettingsCheckResult.ResolutionRequired] whose
+   * [IntentSenderRequest] launches the official one-tap "Turn on Location Accuracy" dialog.
+   */
+  suspend fun checkHighAccuracySettings(context: Context): LocationSettingsCheckResult {
+    if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+      return LocationSettingsCheckResult.Unavailable
+    }
+    val appContext = context.applicationContext
+    return withTimeoutOrNull(3_000L) {
+      suspendCancellableCoroutine { continuation ->
+        try {
+          val highAccuracyReq =
+            LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1_000L).build()
+          val settingsRequest =
+            LocationSettingsRequest.Builder()
+              .addLocationRequest(highAccuracyReq)
+              .setAlwaysShow(true)
+              .build()
+          LocationServices.getSettingsClient(appContext)
+            .checkLocationSettings(settingsRequest)
+            .addOnSuccessListener {
+              if (continuation.isActive) {
+                continuation.resume(LocationSettingsCheckResult.Satisfied)
+              }
+            }
+            .addOnFailureListener { ex ->
+              if (!continuation.isActive) return@addOnFailureListener
+              if (ex is ResolvableApiException) {
+                val senderRequest = IntentSenderRequest.Builder(ex.resolution.intentSender).build()
+                continuation.resume(LocationSettingsCheckResult.ResolutionRequired(senderRequest))
+              } else {
+                continuation.resume(LocationSettingsCheckResult.Unavailable)
+              }
+            }
+        } catch (_: Exception) {
+          if (continuation.isActive) continuation.resume(LocationSettingsCheckResult.Unavailable)
+        }
+      }
+    } ?: LocationSettingsCheckResult.Unavailable
   }
 
   fun openLocationSettings(context: Context) {
@@ -216,6 +294,69 @@ object LocationHelper {
     return if (candidateScore < currentScore) candidate else currentBest
   }
 
+  /**
+   * Inverse-variance weighted centroid (`w = 1 / accuracy^2`) of fresh, measured fixes clustered
+   * within [maxClusterRadiusMeters] of the highest-scoring anchor. Eliminates GNSS jitter on
+   * stationary phones while ignoring outliers and uncalibrated fixes.
+   */
+  fun weightedClusterAverage(
+    candidates: List<ScoredLocationCandidate>,
+    maxClusterRadiusMeters: Double = DEFAULT_CLUSTER_RADIUS_M,
+  ): ScoredLocationCandidate? {
+    val valid =
+      candidates.filter {
+        isValidCoordinate(it.point.latitude, it.point.longitude) &&
+          it.accuracyMeters.isFinite() &&
+          it.accuracyMeters > 0f &&
+          it.ageMillis in 0L..MAX_FRESH_FIX_AGE_MS
+      }
+    if (valid.isEmpty()) return null
+    val anchor =
+      valid.minByOrNull {
+        computeLocationScore(it.accuracyMeters, it.ageMillis, it.isGpsProvider)
+      } ?: return null
+
+    val cluster =
+      valid.filter { cand ->
+        haversineKm(
+          anchor.point.latitude,
+          anchor.point.longitude,
+          cand.point.latitude,
+          cand.point.longitude,
+        ) * 1000.0 <= maxClusterRadiusMeters
+      }
+    if (cluster.size < 2) return anchor
+
+    var sumWeight = 0.0
+    var weightedLat = 0.0
+    var weightedLon = 0.0
+    var minAccuracy = Float.MAX_VALUE
+    var freshestAge = Long.MAX_VALUE
+
+    for (cand in cluster) {
+      val clampedAcc = max(cand.accuracyMeters.toDouble(), MIN_CLUSTER_ACCURACY_FLOOR_M)
+      val weight = 1.0 / (clampedAcc * clampedAcc)
+      sumWeight += weight
+      weightedLat += cand.point.latitude * weight
+      weightedLon += cand.point.longitude * weight
+      if (cand.accuracyMeters < minAccuracy) minAccuracy = cand.accuracyMeters
+      if (cand.ageMillis < freshestAge) freshestAge = cand.ageMillis
+    }
+    if (sumWeight <= 0.0) return anchor
+
+    val fusedLat = weightedLat / sumWeight
+    val fusedLon = weightedLon / sumWeight
+    if (!isValidCoordinate(fusedLat, fusedLon)) return anchor
+
+    val combinedAcc = (1.0 / sqrt(sumWeight)).toFloat().coerceAtLeast(minAccuracy * 0.8f)
+    return anchor.copy(
+      point = GeoPointData(latitude = fusedLat, longitude = fusedLon),
+      accuracyMeters = combinedAcc,
+      ageMillis = freshestAge,
+      providerTag = "${anchor.providerTag}_avg",
+    )
+  }
+
   private fun ageMillisOf(location: Location): Long {
     val elapsedMs =
       if (location.elapsedRealtimeNanos > 0L) {
@@ -237,31 +378,43 @@ object LocationHelper {
     val ageMs = ageMillisOf(location)
     if (!isUsableLocation(ageMs, location.accuracy, maxAgeMs, maxAccuracyMeters)) return null
     val resolvedProvider = location.provider?.ifBlank { providerTag } ?: providerTag
-    val isGps = resolvedProvider.equals(LocationManager.GPS_PROVIDER, ignoreCase = true)
+    val isHighConfidence =
+      resolvedProvider.equals(LocationManager.GPS_PROVIDER, ignoreCase = true) ||
+        (location.accuracy.isFinite() &&
+          location.accuracy in 0.1f..25f &&
+          (resolvedProvider.contains("fused", ignoreCase = true) ||
+            resolvedProvider.equals(providerTag, ignoreCase = true)))
     return ScoredLocationCandidate(
       point = GeoPointData(location.latitude, location.longitude),
       accuracyMeters = location.accuracy,
       ageMillis = ageMs,
       providerTag = resolvedProvider,
-      isGpsProvider = isGps,
+      isGpsProvider = isHighConfidence,
     )
   }
 
-  private fun isCrispLock(
+  fun isCrispLock(
     candidate: ScoredLocationCandidate,
     desiredAccuracyMeters: Float,
+    maxAgeMs: Long = CRISP_FIX_MAX_AGE_MS,
   ): Boolean =
-    candidate.accuracyMeters > 0f &&
+    candidate.accuracyMeters.isFinite() &&
+      candidate.accuracyMeters > 0f &&
       candidate.accuracyMeters <= desiredAccuracyMeters &&
-      candidate.ageMillis <= CRISP_FIX_MAX_AGE_MS
+      candidate.ageMillis <= maxAgeMs
 
   @SuppressLint("MissingPermission")
-  suspend fun fetchCurrentLocationResult(context: Context): LocationFetchResult {
+  private suspend fun collectLocationInternal(
+    context: Context,
+    forceFresh: Boolean,
+    onIntermediate: ((LocationFetchResult.Success) -> Unit)?,
+  ): LocationFetchResult {
     val appContext = context.applicationContext
     if (!hasLocationPermission(appContext)) return LocationFetchResult.PermissionDenied
     if (!isLocationEnabled(appContext)) return LocationFetchResult.GpsDisabled
 
     val hasFine = hasFineLocationPermission(appContext)
+    val approxOnly = !hasFine
     val priority =
       if (hasFine) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY
     val maxAccuracy = if (hasFine) MAX_FINE_ACCURACY_METERS else MAX_COARSE_ACCURACY_METERS
@@ -271,9 +424,12 @@ object LocationHelper {
     val locationManager =
       appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
 
-    var bestCandidate: ScoredLocationCandidate? = null
+    var warmCandidate: ScoredLocationCandidate? = null
+    var liveBest: ScoredLocationCandidate? = null
+    val liveSamples = mutableListOf<ScoredLocationCandidate>()
 
-    // Phase 1: Instant synchronous warm check of native LocationManager cached fixes
+    // Phase 1: Warm check of native LocationManager cached fixes (used as baseline/fallback ONLY
+    // unless very crisp and !forceFresh). NEVER triggers the live settle timer!
     if (locationManager != null) {
       val warmProviders = buildList {
         if (hasFine) add(LocationManager.GPS_PROVIDER)
@@ -292,13 +448,13 @@ object LocationHelper {
           toCandidateIfValid(
             location = lastLoc,
             providerTag = provider,
-            maxAgeMs = MAX_CACHED_FIX_AGE_MS,
+            maxAgeMs = if (forceFresh) MAX_FRESH_FIX_AGE_MS else MAX_CACHED_FIX_AGE_MS,
             maxAccuracyMeters = maxAccuracy,
           )
         if (candidate != null) {
-          bestCandidate =
+          warmCandidate =
             chooseBetterCandidate(
-              currentBest = bestCandidate,
+              currentBest = warmCandidate,
               candidate = candidate,
               maxAgeMs = MAX_CACHED_FIX_AGE_MS,
               maxAccuracyMeters = maxAccuracy,
@@ -307,30 +463,55 @@ object LocationHelper {
       }
     }
 
-    // Check Fused cached lastLocation briefly as part of warm baseline
-    val fusedWarm = fetchFusedLastLocation(client, maxAccuracy)
+    val fusedWarm =
+      fetchFusedLastLocation(
+        client = client,
+        maxAgeMs = if (forceFresh) MAX_FRESH_FIX_AGE_MS else MAX_CACHED_FIX_AGE_MS,
+        maxAccuracyMeters = maxAccuracy,
+      )
     if (fusedWarm != null) {
-      bestCandidate =
+      warmCandidate =
         chooseBetterCandidate(
-          currentBest = bestCandidate,
+          currentBest = warmCandidate,
           candidate = fusedWarm,
           maxAgeMs = MAX_CACHED_FIX_AGE_MS,
           maxAccuracyMeters = maxAccuracy,
         )
     }
 
-    // Immediate short-circuit ONLY if warm fix is very crisp (< 15s old & measured <= 30m)
-    bestCandidate?.let { crisp ->
-      if (isCrispLock(crisp, crispAccuracy)) {
-        return LocationFetchResult.Success(
-          point = crisp.point,
-          accuracyMeters = crisp.accuracyMeters,
-          ageMillis = crisp.ageMillis,
-        )
+    // Immediate short-circuit ONLY when !forceFresh and warm fix is genuinely crisp (<5s & <=15m)
+    if (!forceFresh) {
+      warmCandidate?.let { crisp ->
+        if (isCrispLock(crisp, crispAccuracy)) {
+          return LocationFetchResult.Success(
+            point = crisp.point,
+            accuracyMeters = crisp.accuracyMeters,
+            ageMillis = crisp.ageMillis,
+            isApproximateOnly = approxOnly,
+          )
+        }
       }
     }
 
-    // Phase 2: Race active Fused + native LocationManager providers concurrently with adaptive settle
+    // Emit warm fix right away in progressive Flow mode so the map snaps off default seed quickly
+    // while live GNSS continues locking in the background.
+    var lastEmittedAcc = Float.MAX_VALUE
+    var lastEmittedPoint: GeoPointData? = null
+    if (onIntermediate != null && warmCandidate != null) {
+      val warm = warmCandidate
+      onIntermediate(
+        LocationFetchResult.Success(
+          point = warm.point,
+          accuracyMeters = warm.accuracyMeters,
+          ageMillis = warm.ageMillis,
+          isApproximateOnly = approxOnly,
+        )
+      )
+      lastEmittedAcc = if (warm.accuracyMeters > 0f) warm.accuracyMeters else Float.MAX_VALUE
+      lastEmittedPoint = warm.point
+    }
+
+    // Phase 2: Race active Fused + native LocationManager providers concurrently
     val candidatesChannel = Channel<ScoredLocationCandidate>(Channel.UNLIMITED)
     val fusedTokenSource = CancellationTokenSource()
     var fusedCallback: LocationCallback? = null
@@ -357,18 +538,21 @@ object LocationHelper {
       candidatesChannel.close()
     }
 
+    val startedAtElapsedMs = SystemClock.elapsedRealtime()
     try {
       withTimeoutOrNull(HARD_LOCATION_TIMEOUT_MS) {
         coroutineScope {
-          // Worker A: Fused getCurrentLocation
+          // Worker A: Fused getCurrentLocation (requests fresh high-accuracy GNSS)
           launch {
             try {
               val request =
                 CurrentLocationRequest.Builder()
                   .setPriority(priority)
-                  .setGranularity(Granularity.GRANULARITY_PERMISSION_LEVEL)
-                  .setMaxUpdateAgeMillis(10_000L)
-                  .setDurationMillis(7_500L)
+                  .setGranularity(
+                    if (hasFine) Granularity.GRANULARITY_FINE else Granularity.GRANULARITY_COARSE
+                  )
+                  .setMaxUpdateAgeMillis(if (forceFresh) 0L else 3_000L)
+                  .setDurationMillis(11_000L)
                   .build()
               client
                 .getCurrentLocation(request, fusedTokenSource.token)
@@ -392,9 +576,10 @@ object LocationHelper {
           fusedCallback = callback
           try {
             val updateReq =
-              LocationRequest.Builder(priority, 750L)
-                .setMinUpdateIntervalMillis(350L)
-                .setWaitForAccurateLocation(priority == Priority.PRIORITY_HIGH_ACCURACY)
+              LocationRequest.Builder(priority, 500L)
+                .setMinUpdateIntervalMillis(250L)
+                .setMaxUpdateAgeMillis(if (forceFresh) 0L else 3_000L)
+                .setWaitForAccurateLocation(hasFine)
                 .build()
             client.requestLocationUpdates(updateReq, callback, Looper.getMainLooper())
           } catch (_: Exception) {}
@@ -434,7 +619,7 @@ object LocationHelper {
               try {
                 locationManager.requestLocationUpdates(
                   provider,
-                  500L,
+                  400L,
                   0f,
                   listener,
                   Looper.getMainLooper(),
@@ -443,38 +628,95 @@ object LocationHelper {
             }
           }
 
-          // Adaptive settle loop: return immediately on crisp lock, otherwise wait up to 2.2s after
-          // first live candidate so better satellite/Fused fixes can beat an initial cell fix.
+          // Adaptive settle loop: NEVER started by warm cached fix!
+          // Waits for actual live GNSS fixes to settle & cluster so accuracy beats initial cell fix.
           var firstLiveFixElapsedMs: Long? = null
-          if (bestCandidate != null) {
-            firstLiveFixElapsedMs = SystemClock.elapsedRealtime()
-          }
+          var firstGoodFixElapsedMs: Long? = null
 
           while (true) {
-            val waitMs =
-              firstLiveFixElapsedMs?.let { firstAt ->
-                val remaining = REFINEMENT_SETTLE_WINDOW_MS - (SystemClock.elapsedRealtime() - firstAt)
-                remaining.coerceAtLeast(1L)
-              } ?: HARD_LOCATION_TIMEOUT_MS
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val hardRemaining = HARD_LOCATION_TIMEOUT_MS - (nowElapsed - startedAtElapsedMs)
+            if (hardRemaining <= 0L) break
+
+            val settleRemaining =
+              when {
+                firstGoodFixElapsedMs != null ->
+                  LIVE_SETTLE_AFTER_GOOD_FIX_MS - (nowElapsed - firstGoodFixElapsedMs!!)
+                firstLiveFixElapsedMs != null ->
+                  LIVE_REFINE_AFTER_COARSE_FIX_MS - (nowElapsed - firstLiveFixElapsedMs!!)
+                else -> hardRemaining
+              }
+            if (settleRemaining <= 0L) break
+            val waitMs = minOf(hardRemaining, settleRemaining).coerceAtLeast(1L)
 
             val next =
               withTimeoutOrNull(waitMs) {
                 candidatesChannel.receiveCatching().getOrNull()
               } ?: break
 
+            val arrivalElapsed = SystemClock.elapsedRealtime()
             if (firstLiveFixElapsedMs == null) {
-              firstLiveFixElapsedMs = SystemClock.elapsedRealtime()
+              firstLiveFixElapsedMs = arrivalElapsed
             }
-            bestCandidate =
+            liveSamples.add(next)
+
+            val updatedBest =
               chooseBetterCandidate(
-                currentBest = bestCandidate,
+                currentBest = liveBest,
                 candidate = next,
-                maxAgeMs = MAX_CACHED_FIX_AGE_MS,
+                maxAgeMs = MAX_FRESH_FIX_AGE_MS,
                 maxAccuracyMeters = maxAccuracy,
               )
-            val current = bestCandidate
+            val bestImproved = updatedBest !== liveBest
+            liveBest = updatedBest
+
+            val current = liveBest
+            if (current != null &&
+              current.accuracyMeters > 0f &&
+              current.accuracyMeters <= GOOD_FIX_ACCURACY_METERS &&
+              firstGoodFixElapsedMs == null
+            ) {
+              firstGoodFixElapsedMs = arrivalElapsed
+            }
+
+            if (onIntermediate != null && current != null && bestImproved) {
+              val curAcc = if (current.accuracyMeters > 0f) current.accuracyMeters else Float.MAX_VALUE
+              val movedMeters =
+                lastEmittedPoint?.let {
+                  haversineKm(it.latitude, it.longitude, current.point.latitude, current.point.longitude) * 1000.0
+                } ?: Double.MAX_VALUE
+              if (curAcc + 3f < lastEmittedAcc || movedMeters >= 15.0) {
+                val averagedNow = weightedClusterAverage(liveSamples) ?: current
+                onIntermediate(
+                  LocationFetchResult.Success(
+                    point = averagedNow.point,
+                    accuracyMeters = averagedNow.accuracyMeters,
+                    ageMillis = averagedNow.ageMillis,
+                    isApproximateOnly = approxOnly,
+                  )
+                )
+                lastEmittedAcc = curAcc
+                lastEmittedPoint = averagedNow.point
+              }
+            }
+
+            // Early exit once we have a genuinely crisp live lock AND at least 2 agreeing samples
+            // (or ultra-crisp <= 10m fix) so jitter is averaged out without feeling slow.
             if (current != null && isCrispLock(current, crispAccuracy)) {
-              break
+              val clusterCount =
+                liveSamples.count { s ->
+                  s.accuracyMeters > 0f &&
+                    s.accuracyMeters <= GOOD_FIX_ACCURACY_METERS &&
+                    haversineKm(
+                      current.point.latitude,
+                      current.point.longitude,
+                      s.point.latitude,
+                      s.point.longitude,
+                    ) * 1000.0 <= DEFAULT_CLUSTER_RADIUS_M
+                }
+              if (clusterCount >= MIN_CLUSTER_SAMPLES_FOR_EARLY_EXIT || current.accuracyMeters <= 10f) {
+                break
+              }
             }
           }
         }
@@ -483,17 +725,50 @@ object LocationHelper {
       cleanupAllProviders()
     }
 
-    val resolved = bestCandidate ?: return LocationFetchResult.Unavailable
+    val resolved =
+      weightedClusterAverage(liveSamples)
+        ?: liveBest
+        ?: warmCandidate
+        ?: return LocationFetchResult.Unavailable
+
     return LocationFetchResult.Success(
       point = resolved.point,
       accuracyMeters = resolved.accuracyMeters,
       ageMillis = resolved.ageMillis,
+      isApproximateOnly = approxOnly,
     )
+  }
+
+  suspend fun fetchCurrentLocationResult(
+    context: Context,
+    forceFresh: Boolean = false,
+  ): LocationFetchResult =
+    collectLocationInternal(context = context, forceFresh = forceFresh, onIntermediate = null)
+
+  /**
+   * Streams progressive location updates: emits an immediate warm/initial fix if available,
+   * then upgraded GNSS fixes as satellites lock on, and finally the inverse-variance averaged
+   * high-accuracy result.
+   */
+  fun fetchCurrentLocationFlow(
+    context: Context,
+    forceFresh: Boolean = false,
+  ): Flow<LocationFetchResult> = callbackFlow {
+    val finalResult =
+      collectLocationInternal(
+        context = context,
+        forceFresh = forceFresh,
+        onIntermediate = { intermediate -> trySend(intermediate) },
+      )
+    trySend(finalResult)
+    close()
+    awaitClose {}
   }
 
   @SuppressLint("MissingPermission")
   private suspend fun fetchFusedLastLocation(
     client: FusedLocationProviderClient,
+    maxAgeMs: Long,
     maxAccuracyMeters: Float,
   ): ScoredLocationCandidate? {
     val lastLoc =
@@ -515,7 +790,7 @@ object LocationHelper {
     return toCandidateIfValid(
       location = lastLoc,
       providerTag = "fused_last",
-      maxAgeMs = MAX_CACHED_FIX_AGE_MS,
+      maxAgeMs = maxAgeMs,
       maxAccuracyMeters = maxAccuracyMeters,
     )
   }

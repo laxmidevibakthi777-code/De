@@ -61,10 +61,8 @@ object LiveArrivalTracker {
 
   fun averageSpeedKmh(vehicleType: VehicleType): Double =
     when (vehicleType) {
-      VehicleType.E_RICKSHAW -> 20.0
       VehicleType.AUTO -> 26.0
       VehicleType.BIKE -> 30.0
-      VehicleType.BOLERO -> 34.0
     }
 
   fun estimateArrival(

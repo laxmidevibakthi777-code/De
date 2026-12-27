@@ -97,6 +97,7 @@ data class DesiRideUiState(
   val gpsErrorEventId: Int = 0,
   val detectedCityDistrict: String = "",
   val hasLocationPermission: Boolean = false,
+  val isApproximateLocationOnly: Boolean = false,
   val mapRecenterEventId: Int = 0,
   val pickupLocation: PlaceLocation? = null,
   val dropLocation: PlaceLocation? = null,
@@ -225,6 +226,8 @@ class MainViewModel(
   private val locationFetcher: suspend (Context) -> LocationFetchResult = {
     LocationHelper.fetchCurrentLocationResult(it)
   },
+  private val freshLocationFetcher: (suspend (Context, Boolean) -> LocationFetchResult)? = null,
+  private val progressiveLocationFlow: ((Context, Boolean) -> kotlinx.coroutines.flow.Flow<LocationFetchResult>)? = null,
   private val onlineChecker: (Context) -> Boolean = { NetworkHelper.isOnline(it) },
   private val clockMs: () -> Long = { System.currentTimeMillis() },
   private val autoReassignEnabled: Boolean = true,
@@ -281,6 +284,7 @@ class MainViewModel(
   private var searchJob: Job? = null
   private var routeJob: Job? = null
   private var reverseGeocodeJob: Job? = null
+  private var gpsRefreshJob: Job? = null
   private var liveRidesJob: Job? = null
   private var myBookingsJob: Job? = null
   private var bookingTimerJob: Job? = null
@@ -344,79 +348,198 @@ class MainViewModel(
     context: Context,
     recenterMap: Boolean = true,
     showErrorOnFailure: Boolean = false,
+    forceFresh: Boolean = false,
   ) {
-    viewModelScope.launch {
-      _uiState.update { it.copy(isFetchingGps = true) }
-      when (val result = locationFetcher(context)) {
-        is LocationFetchResult.Success -> {
-          val point = result.point
-          _uiState.update { state ->
-            state.copy(
-              userGpsLocation = point,
-              userGpsAccuracyMeters = result.accuracyMeters,
-              hasRealGpsFix = true,
-              hasLocationPermission = true,
-              isFetchingGps = false,
-              gpsErrorType = null,
-              mapRecenterEventId =
-                if (recenterMap) state.mapRecenterEventId + 1 else state.mapRecenterEventId,
-            )
-          }
-          val resolved = geocodingGateway.reverseGeocode(point.latitude, point.longitude)
-          var shouldObserveFromGps = false
-          _uiState.update { state ->
-            val shouldAutoFill = state.pickupLocation == null && !state.userClearedPickup
-            shouldObserveFromGps = shouldAutoFill || state.pickupLocation == null
-            state.copy(
-              detectedCityDistrict = resolved.cityDistrictBadge(),
-              pickupLocation =
-                if (shouldAutoFill) resolved.copy(isCurrentGps = true) else state.pickupLocation,
-              pickupAutoFilledFromGps =
-                if (shouldAutoFill) true else state.pickupAutoFilledFromGps,
-            )
-          }
-          if (shouldObserveFromGps) {
-            recomputeRouteIfReady()
-            startObservingLiveRides(point.latitude, point.longitude)
-          }
-        }
+    gpsRefreshJob?.cancel()
+    gpsRefreshJob =
+      viewModelScope.launch {
+        _uiState.update { it.copy(isFetchingGps = true) }
+        val flowProvider = progressiveLocationFlow
+        if (flowProvider != null) {
+          var receivedSuccess = false
+          var latestSuccess: LocationFetchResult.Success? = null
+          var lastGeocodedPoint: GeoPointData? = null
+          flowProvider(context, forceFresh).collect { result ->
+            when (result) {
+              is LocationFetchResult.Success -> {
+                receivedSuccess = true
+                latestSuccess = result
+                val point = result.point
+                _uiState.update { state ->
+                  state.copy(
+                    userGpsLocation = point,
+                    userGpsAccuracyMeters = result.accuracyMeters,
+                    hasRealGpsFix = true,
+                    hasLocationPermission = true,
+                    isApproximateLocationOnly = result.isApproximateOnly,
+                    gpsErrorType = null,
+                    mapRecenterEventId =
+                      if (recenterMap && (lastGeocodedPoint == null || !state.hasRealGpsFix)) {
+                        state.mapRecenterEventId + 1
+                      } else {
+                        state.mapRecenterEventId
+                      },
+                  )
+                }
+                val movedFarEnough =
+                  lastGeocodedPoint == null ||
+                    RideMatcherAlgorithm.haversineKm(
+                      lastGeocodedPoint!!.latitude,
+                      lastGeocodedPoint!!.longitude,
+                      point.latitude,
+                      point.longitude,
+                    ) * 1000.0 >= 25.0
+                if (movedFarEnough) {
+                  lastGeocodedPoint = point
+                  applyResolvedGpsPickup(
+                    point = point,
+                    allowReplaceAutoFill = recenterMap || forceFresh || _uiState.value.pickupAutoFilledFromGps,
+                    recenterMap = recenterMap,
+                  )
+                }
+              }
 
-        LocationFetchResult.PermissionDenied -> {
-          _uiState.update { state ->
-            state.copy(
-              hasLocationPermission = false,
-              isFetchingGps = false,
-              gpsErrorType = if (showErrorOnFailure) GpsErrorType.PERMISSION_DENIED else state.gpsErrorType,
-              gpsErrorEventId =
-                if (showErrorOnFailure) state.gpsErrorEventId + 1 else state.gpsErrorEventId,
-            )
+              else -> {
+                if (!receivedSuccess) {
+                  handleGpsFailure(result, showErrorOnFailure)
+                }
+              }
+            }
           }
-        }
-
-        LocationFetchResult.GpsDisabled -> {
-          _uiState.update { state ->
-            state.copy(
-              hasLocationPermission = true,
-              isFetchingGps = false,
-              gpsErrorType = if (showErrorOnFailure) GpsErrorType.GPS_DISABLED else state.gpsErrorType,
-              gpsErrorEventId =
-                if (showErrorOnFailure) state.gpsErrorEventId + 1 else state.gpsErrorEventId,
-            )
+          latestSuccess?.let { finalFix ->
+            _uiState.update { state ->
+              state.copy(
+                userGpsLocation = finalFix.point,
+                userGpsAccuracyMeters = finalFix.accuracyMeters,
+                hasRealGpsFix = true,
+                hasLocationPermission = true,
+                isApproximateLocationOnly = finalFix.isApproximateOnly,
+                isFetchingGps = false,
+                gpsErrorType = null,
+                mapRecenterEventId =
+                  if (recenterMap) state.mapRecenterEventId + 1 else state.mapRecenterEventId,
+              )
+            }
+            val alreadyGeocoded =
+              lastGeocodedPoint != null &&
+                RideMatcherAlgorithm.haversineKm(
+                  lastGeocodedPoint!!.latitude,
+                  lastGeocodedPoint!!.longitude,
+                  finalFix.point.latitude,
+                  finalFix.point.longitude,
+                ) * 1000.0 < 15.0
+            if (!alreadyGeocoded) {
+              applyResolvedGpsPickup(
+                point = finalFix.point,
+                allowReplaceAutoFill = recenterMap || forceFresh || _uiState.value.pickupAutoFilledFromGps,
+                recenterMap = recenterMap,
+              )
+            }
+          } ?: run {
+            _uiState.update { it.copy(isFetchingGps = false) }
           }
-        }
+        } else {
+          val fetcher = freshLocationFetcher
+          val result =
+            if (fetcher != null) fetcher(context, forceFresh) else locationFetcher(context)
+          when (result) {
+            is LocationFetchResult.Success -> {
+              val point = result.point
+              _uiState.update { state ->
+                state.copy(
+                  userGpsLocation = point,
+                  userGpsAccuracyMeters = result.accuracyMeters,
+                  hasRealGpsFix = true,
+                  hasLocationPermission = true,
+                  isApproximateLocationOnly = result.isApproximateOnly,
+                  isFetchingGps = false,
+                  gpsErrorType = null,
+                  mapRecenterEventId =
+                    if (recenterMap) state.mapRecenterEventId + 1 else state.mapRecenterEventId,
+                )
+              }
+              applyResolvedGpsPickup(
+                point = point,
+                allowReplaceAutoFill = recenterMap || forceFresh,
+                recenterMap = recenterMap,
+              )
+            }
 
-        LocationFetchResult.Unavailable -> {
-          _uiState.update { state ->
-            state.copy(
-              hasLocationPermission = true,
-              isFetchingGps = false,
-              gpsErrorType = if (showErrorOnFailure) GpsErrorType.UNAVAILABLE else state.gpsErrorType,
-              gpsErrorEventId =
-                if (showErrorOnFailure) state.gpsErrorEventId + 1 else state.gpsErrorEventId,
-            )
+            else -> handleGpsFailure(result, showErrorOnFailure)
           }
         }
       }
+  }
+
+  private suspend fun applyResolvedGpsPickup(
+    point: GeoPointData,
+    allowReplaceAutoFill: Boolean,
+    recenterMap: Boolean,
+  ) {
+    val resolved = geocodingGateway.reverseGeocode(point.latitude, point.longitude)
+    var shouldObserveFromGps = false
+    _uiState.update { state ->
+      val shouldAutoFill =
+        !state.userClearedPickup &&
+          (state.pickupLocation == null || (allowReplaceAutoFill && state.pickupAutoFilledFromGps))
+      shouldObserveFromGps = shouldAutoFill || state.pickupLocation == null || recenterMap
+      state.copy(
+        detectedCityDistrict = resolved.cityDistrictBadge(),
+        pickupLocation =
+          if (shouldAutoFill) resolved.copy(isCurrentGps = true) else state.pickupLocation,
+        pickupAutoFilledFromGps =
+          if (shouldAutoFill) true else state.pickupAutoFilledFromGps,
+      )
+    }
+    if (shouldObserveFromGps) {
+      recomputeRouteIfReady()
+      startObservingLiveRides(point.latitude, point.longitude)
+    }
+  }
+
+  private fun handleGpsFailure(
+    result: LocationFetchResult,
+    showErrorOnFailure: Boolean,
+  ) {
+    when (result) {
+      LocationFetchResult.PermissionDenied -> {
+        _uiState.update { state ->
+          state.copy(
+            hasLocationPermission = false,
+            isApproximateLocationOnly = false,
+            isFetchingGps = false,
+            gpsErrorType = if (showErrorOnFailure) GpsErrorType.PERMISSION_DENIED else state.gpsErrorType,
+            gpsErrorEventId =
+              if (showErrorOnFailure) state.gpsErrorEventId + 1 else state.gpsErrorEventId,
+          )
+        }
+      }
+
+      LocationFetchResult.GpsDisabled -> {
+        _uiState.update { state ->
+          state.copy(
+            hasLocationPermission = true,
+            isFetchingGps = false,
+            gpsErrorType = if (showErrorOnFailure) GpsErrorType.GPS_DISABLED else state.gpsErrorType,
+            gpsErrorEventId =
+              if (showErrorOnFailure) state.gpsErrorEventId + 1 else state.gpsErrorEventId,
+          )
+        }
+      }
+
+      LocationFetchResult.Unavailable -> {
+        _uiState.update { state ->
+          state.copy(
+            hasLocationPermission = true,
+            isFetchingGps = false,
+            gpsErrorType = if (showErrorOnFailure) GpsErrorType.UNAVAILABLE else state.gpsErrorType,
+            gpsErrorEventId =
+              if (showErrorOnFailure) state.gpsErrorEventId + 1 else state.gpsErrorEventId,
+          )
+        }
+      }
+
+      is LocationFetchResult.Success -> Unit
     }
   }
 
@@ -642,7 +765,12 @@ class MainViewModel(
   }
 
   fun requestMapRecenter(context: Context) {
-    refreshGpsLocation(context, recenterMap = true, showErrorOnFailure = true)
+    refreshGpsLocation(
+      context = context,
+      recenterMap = true,
+      showErrorOnFailure = true,
+      forceFresh = true,
+    )
   }
 
   fun openSearchSheet(target: SearchFieldTarget) {
@@ -822,7 +950,10 @@ class MainViewModel(
     val target = _uiState.value.searchSheetTarget ?: return
     viewModelScope.launch {
       _uiState.update { it.copy(isSearchingPlaces = true, isFetchingGps = true) }
-      when (val result = locationFetcher(context)) {
+      val fetcher = freshLocationFetcher
+      val result =
+        if (fetcher != null) fetcher(context, true) else locationFetcher(context)
+      when (result) {
         is LocationFetchResult.Success -> {
           val point = result.point
           val resolved =
@@ -833,6 +964,7 @@ class MainViewModel(
               userGpsAccuracyMeters = result.accuracyMeters,
               hasRealGpsFix = true,
               hasLocationPermission = true,
+              isApproximateLocationOnly = result.isApproximateOnly,
               isFetchingGps = false,
               gpsErrorType = null,
               detectedCityDistrict = resolved.cityDistrictBadge(),
@@ -2089,6 +2221,12 @@ class MainViewModel(
             rideRequestGateway = RideRequestRepository(appContext, pinStore),
             dispatchPinStore = pinStore,
             notificationPreferencesStore = DataStoreNotificationPreferencesStore(appContext),
+            freshLocationFetcher = { ctx, forceFresh ->
+              LocationHelper.fetchCurrentLocationResult(ctx, forceFresh = forceFresh)
+            },
+            progressiveLocationFlow = { ctx, forceFresh ->
+              LocationHelper.fetchCurrentLocationFlow(ctx, forceFresh = forceFresh)
+            },
           ) as T
         }
       }

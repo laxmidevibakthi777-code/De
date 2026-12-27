@@ -88,10 +88,8 @@ object SmartMatchEngine {
 
   fun defaultCruisingSpeedKmh(vehicleType: VehicleType): Double =
     when (vehicleType) {
-      VehicleType.BOLERO -> 38.0
       VehicleType.BIKE -> 32.0
       VehicleType.AUTO -> 24.0
-      VehicleType.E_RICKSHAW -> 18.0
     }
 
   fun rankRides(

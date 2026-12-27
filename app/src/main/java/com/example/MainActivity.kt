@@ -50,6 +50,7 @@ import com.example.data.local.DataStoreNotificationPreferencesStore
 import com.example.data.local.NotificationPrefs
 import com.example.data.model.AppLanguage
 import com.example.data.remote.FirestoreProvider
+import com.example.data.remote.GeocodingService
 import com.example.data.repository.AccountBlockStatus
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.DriverKycRepository
@@ -105,6 +106,7 @@ import kotlinx.coroutines.tasks.await
 class MainActivity : FragmentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    GeocodingService.setApplicationContext(applicationContext)
     val isFirebaseReady = FirestoreProvider.isFirebaseInitialized(applicationContext)
     if (isFirebaseReady) {
       AppCheckInitializer.initializeSafely(applicationContext)

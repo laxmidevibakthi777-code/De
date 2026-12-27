@@ -110,7 +110,7 @@ class SmartSharedRidesAndAutoStopsTest {
         driverName = "Delayed Stand",
         driverVillage = "Benipatti",
         isVerified = false,
-        vehicleType = VehicleType.E_RICKSHAW,
+        vehicleType = VehicleType.AUTO,
         vehicleNumber = "BR32BB2222",
         pickupLocation = PlaceLocation("p_alt", "Alt Stand", "स्टैंड", latitude = 26.3650, longitude = 86.0500),
         dropLocation = benipatti,

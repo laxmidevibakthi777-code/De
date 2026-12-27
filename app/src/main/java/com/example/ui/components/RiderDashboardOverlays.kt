@@ -56,6 +56,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -95,6 +96,8 @@ fun FloatingRiderTopBar(
   modifier: Modifier = Modifier,
   hasRealGpsFix: Boolean = false,
   gpsAccuracyMeters: Float? = null,
+  isFetchingGps: Boolean = false,
+  onAccuracyChipClick: (() -> Unit)? = null,
 ) {
   val selfieBitmap =
     remember(boundSelfieBase64) {
@@ -217,6 +220,60 @@ fun FloatingRiderTopBar(
                 )
               }
             }
+
+            if (hasRealGpsFix && gpsAccuracyMeters != null && gpsAccuracyMeters > 0f) {
+              val isCrisp = gpsAccuracyMeters <= 25f
+              val isWeak = gpsAccuracyMeters > 60f
+              val chipBg =
+                when {
+                  isCrisp -> VerifiedBadgeBg
+                  isWeak -> MaterialTheme.colorScheme.errorContainer
+                  else -> MaterialTheme.colorScheme.secondaryContainer
+                }
+              val chipFg =
+                when {
+                  isCrisp -> VerifiedBadgeFg
+                  isWeak -> MaterialTheme.colorScheme.onErrorContainer
+                  else -> MaterialTheme.colorScheme.onSecondaryContainer
+                }
+              val meters = gpsAccuracyMeters.toInt().coerceAtLeast(1)
+              val chipModifier =
+                if (onAccuracyChipClick != null && isWeak) {
+                  Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(role = Role.Button, onClick = onAccuracyChipClick)
+                    .testTag("gps_accuracy_chip")
+                } else {
+                  Modifier.testTag("gps_accuracy_chip")
+                }
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = chipBg,
+                modifier = chipModifier,
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                  if (isFetchingGps) {
+                    CircularProgressIndicator(
+                      strokeWidth = 1.5.dp,
+                      color = chipFg,
+                      modifier = Modifier.size(9.dp),
+                    )
+                  }
+                  Text(
+                    text = copy.gpsAccuracyChip(meters),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = chipFg,
+                    maxLines = 1,
+                  )
+                }
+              }
+            }
           }
         }
       }
@@ -309,7 +366,7 @@ fun MapFloatingControls(
           )
         }
         Text(
-          text = if (isFetchingGps) copy.gpsLocatingLabel else copy.myLocationButton,
+          text = if (isFetchingGps) copy.gpsRefiningLabel else copy.myLocationButton,
           style = MaterialTheme.typography.labelMedium,
           fontWeight = FontWeight.Bold,
         )
@@ -903,7 +960,7 @@ fun SuggestedSharedFareCard(
             color = MaterialTheme.colorScheme.secondary,
           ) {
             Text(
-              text = "₹${routeEstimate.fareFor(VehicleType.E_RICKSHAW)}–₹${routeEstimate.fareFor(VehicleType.BIKE)}",
+              text = "₹${routeEstimate.fareFor(VehicleType.AUTO)}–₹${routeEstimate.fareFor(VehicleType.BIKE)}",
               style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.ExtraBold,
               color = MaterialTheme.colorScheme.onSecondary,

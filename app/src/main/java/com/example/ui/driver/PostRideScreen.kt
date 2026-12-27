@@ -1,5 +1,6 @@
 package com.example.ui.driver
 
+import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -70,9 +71,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.example.util.LocationSettingsCheckResult
+import kotlinx.coroutines.launch
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -139,10 +143,42 @@ fun PostRideScreen(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val coroutineScope = rememberCoroutineScope()
   var showDatePicker by remember { mutableStateOf(false) }
   var showTimePicker by remember { mutableStateOf(false) }
   var pendingDateMillis by remember { mutableStateOf<Long?>(null) }
   var pendingUseCurrentGps by remember { mutableStateOf(false) }
+
+  val locationSettingsLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+      val shouldApplyToSearch = pendingUseCurrentGps
+      pendingUseCurrentGps = false
+      if (result.resultCode == Activity.RESULT_OK || LocationHelper.isLocationEnabled(context)) {
+        if (shouldApplyToSearch) {
+          onUseCurrentGpsForSearch()
+        } else {
+          onMyLocationClick()
+        }
+      }
+    }
+
+  fun fetchWithHighAccuracyPrompt(applyToSearch: Boolean) {
+    if (applyToSearch) {
+      onUseCurrentGpsForSearch()
+    } else {
+      onMyLocationClick()
+    }
+    if (!LocationHelper.hasFineLocationPermission(context)) return
+    coroutineScope.launch {
+      val check = LocationHelper.checkHighAccuracySettings(context)
+      if (check is LocationSettingsCheckResult.ResolutionRequired) {
+        pendingUseCurrentGps = applyToSearch
+        runCatching { locationSettingsLauncher.launch(check.intentSenderRequest) }
+      }
+    }
+  }
 
   val locationPermissionLauncher =
     rememberLauncherForActivityResult(
@@ -152,11 +188,7 @@ fun PostRideScreen(
       val shouldApplyToSearch = pendingUseCurrentGps
       pendingUseCurrentGps = false
       if (anyGranted) {
-        if (shouldApplyToSearch) {
-          onUseCurrentGpsForSearch()
-        } else {
-          onMyLocationClick()
-        }
+        fetchWithHighAccuracyPrompt(applyToSearch = shouldApplyToSearch)
       }
     }
 
@@ -856,7 +888,7 @@ fun PostRideScreen(
         onSelectPlace = onSelectSearchPlace,
         onUseCurrentGps = {
           if (LocationHelper.hasLocationPermission(context)) {
-            onUseCurrentGpsForSearch()
+            fetchWithHighAccuracyPrompt(applyToSearch = true)
           } else {
             pendingUseCurrentGps = true
             locationPermissionLauncher.launch(LocationHelper.LOCATION_PERMISSIONS)
@@ -880,7 +912,7 @@ fun PostRideScreen(
         onMapCenterChanged = onMapCenterChanged,
         onMyLocationClick = {
           if (LocationHelper.hasLocationPermission(context)) {
-            onMyLocationClick()
+            fetchWithHighAccuracyPrompt(applyToSearch = false)
           } else {
             pendingUseCurrentGps = false
             locationPermissionLauncher.launch(LocationHelper.LOCATION_PERMISSIONS)

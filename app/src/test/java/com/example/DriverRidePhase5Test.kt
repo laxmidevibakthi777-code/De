@@ -215,11 +215,10 @@ class DriverRidePhase5Test {
     assertEquals(9, dropHash.length)
     assertTrue(pickupHash.matches(Regex("^[0-9b-hjkmnp-z]{9}$")))
 
-    assertEquals(20, DriverRideUtils.suggestedPerSeatFare(VehicleType.E_RICKSHAW, 8.0))
+    assertEquals(20, DriverRideUtils.suggestedPerSeatFare(VehicleType.AUTO, 8.0))
     assertEquals(32, DriverRideUtils.suggestedPerSeatFare(VehicleType.BIKE, 8.0))
-    assertEquals(24, DriverRideUtils.suggestedPerSeatFare(VehicleType.BOLERO, 8.0))
     assertEquals(2, DriverRideUtils.maxSeatsForVehicle(VehicleType.BIKE))
-    assertEquals(10, DriverRideUtils.maxSeatsForVehicle(VehicleType.BOLERO))
+    assertEquals(6, DriverRideUtils.maxSeatsForVehicle(VehicleType.AUTO))
   }
 
   @Test
@@ -239,7 +238,7 @@ class DriverRidePhase5Test {
         verifiedPhoneNumber = "+919835012345",
         driverName = "Ramesh Thakur",
         villageName = "Rahika",
-        vehicleType = VehicleType.BOLERO.name,
+        vehicleType = VehicleType.AUTO.name,
         vehicleNumber = "BR-32 PA 4108",
         status = "approved",
       )
@@ -248,14 +247,14 @@ class DriverRidePhase5Test {
     composeTestRule.setContent {
       DesiRideTheme {
         LaunchedEffect(Unit) {
-          viewModel.startObserving("uid_driver", VehicleType.BOLERO)
+          viewModel.startObserving("uid_driver", VehicleType.AUTO)
         }
         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
         val copy = localizedCopy(AppLanguage.ENGLISH)
         PostRideScreen(
           uiState = uiState,
           driverName = approvedDriver.driverName,
-          vehicleType = VehicleType.BOLERO,
+          vehicleType = VehicleType.AUTO,
           vehicleNumber = approvedDriver.vehicleNumber,
           language = AppLanguage.ENGLISH,
           copy = copy,
@@ -263,19 +262,19 @@ class DriverRidePhase5Test {
           onOpenSearch = viewModel::openSearch,
           onCloseSearch = viewModel::closeSearch,
           onSearchQueryChanged = viewModel::onSearchQueryChanged,
-          onSelectSearchPlace = { viewModel.selectPlace(it, VehicleType.BOLERO) },
+          onSelectSearchPlace = { viewModel.selectPlace(it, VehicleType.AUTO) },
           onUseCurrentGpsForSearch = {},
           onEnterMapPickMode = viewModel::enterMapPickMode,
           onMapCenterChanged = viewModel::onMapCenterChanged,
-          onConfirmMapPick = { viewModel.confirmMapPick(VehicleType.BOLERO) },
+          onConfirmMapPick = { viewModel.confirmMapPick(VehicleType.AUTO) },
           onCancelMapPick = viewModel::cancelMapPick,
           onLandmarkChanged = viewModel::onLandmarkChanged,
           onFareInputChanged = viewModel::onFareInputChanged,
           onApplyQuickFare = viewModel::applyQuickFare,
-          onApplySuggestedFare = { viewModel.applySuggestedFare(VehicleType.BOLERO) },
+          onApplySuggestedFare = { viewModel.applySuggestedFare(VehicleType.AUTO) },
           onSelectDeparturePreset = viewModel::selectDeparturePreset,
           onSetCustomDepartureTimestamp = viewModel::setCustomDepartureTimestamp,
-          onStepSeats = { viewModel.stepSeats(it, VehicleType.BOLERO) },
+          onStepSeats = { viewModel.stepSeats(it, VehicleType.AUTO) },
           onPublishRide = {
             viewModel.publishRide(context, approvedDriver) { publishedCallbackCalled = true }
           },
@@ -296,7 +295,7 @@ class DriverRidePhase5Test {
     composeTestRule.waitUntil(timeoutMillis = 3_000L) {
       viewModel.uiState.value.searchResults.isNotEmpty()
     }
-    viewModel.selectPlace(PanIndiaPlacesDirectory.rahika, VehicleType.BOLERO)
+    viewModel.selectPlace(PanIndiaPlacesDirectory.rahika, VehicleType.AUTO)
     composeTestRule.waitUntil(timeoutMillis = 3_000L) {
       viewModel.uiState.value.routeEstimate != null
     }
@@ -310,7 +309,7 @@ class DriverRidePhase5Test {
     assertTrue(publishedCallbackCalled)
     assertNotNull(fakeGateway.lastPublishedDraft)
     assertEquals(50, fakeGateway.lastPublishedDraft?.pricePerSeat)
-    assertEquals(8, fakeGateway.lastPublishedDraft?.totalSeats)
+    assertEquals(4, fakeGateway.lastPublishedDraft?.totalSeats)
     assertEquals(9, fakeGateway.activeRideFlow.value?.pickupGeohash?.length)
     assertEquals(9, fakeGateway.activeRideFlow.value?.dropGeohash?.length)
   }

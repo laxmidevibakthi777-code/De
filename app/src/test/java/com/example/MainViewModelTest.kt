@@ -151,7 +151,7 @@ class MainViewModelTest {
       assertEquals(state.allRides.size, state.matchedRides.size)
       assertTrue(
         state.allRides.map { it.vehicleType }.toSet() ==
-          setOf(VehicleType.E_RICKSHAW, VehicleType.BOLERO, VehicleType.AUTO, VehicleType.BIKE)
+          setOf(VehicleType.AUTO, VehicleType.AUTO, VehicleType.AUTO, VehicleType.BIKE)
       )
     }
 
@@ -291,8 +291,8 @@ class MainViewModelTest {
       viewModel.startObservingLiveRides(26.3537, 86.0717)
       advanceUntilIdle()
 
-      viewModel.selectVehicleFilter(VehicleType.E_RICKSHAW)
-      assertTrue(viewModel.uiState.value.matchedRides.all { it.ride.vehicleType == VehicleType.E_RICKSHAW })
+      viewModel.selectVehicleFilter(VehicleType.AUTO)
+      assertTrue(viewModel.uiState.value.matchedRides.all { it.ride.vehicleType == VehicleType.AUTO })
 
       viewModel.selectVehicleFilter(null)
       val firstRide = viewModel.uiState.value.allRides.first { it.id == "ride_mdbn_01" }

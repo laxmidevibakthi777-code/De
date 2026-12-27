@@ -205,7 +205,7 @@ class DriverFlowUiTest {
         verifiedPhoneNumber = "+919835099887",
         driverName = "Suresh Mahto",
         villageName = "Pandaul",
-        vehicleType = VehicleType.E_RICKSHAW.name,
+        vehicleType = VehicleType.AUTO.name,
         vehicleNumber = "BR-32 ER 2210",
         licenseNumber = "BR3299887766",
         selfiePhotoData = sampleB64,

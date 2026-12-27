@@ -99,10 +99,8 @@ enum class RideRequestStatus(val value: String) {
 
 enum class VehiclePreference(val firestoreValue: String) {
   ANY("ANY"),
-  E_RICKSHAW(VehicleType.E_RICKSHAW.name),
   AUTO(VehicleType.AUTO.name),
-  BIKE(VehicleType.BIKE.name),
-  BOLERO(VehicleType.BOLERO.name);
+  BIKE(VehicleType.BIKE.name);
 
   fun toVehicleTypeOrNull(): VehicleType? =
     VehicleType.entries.firstOrNull { it.name == firestoreValue }
@@ -123,7 +121,7 @@ data class RideDoc(
   val driverPhotoUrl: String = "",
   val driverVillage: String = "",
   @get:PropertyName("isVerified") @PropertyName("isVerified") val isVerified: Boolean = true,
-  val vehicleType: String = VehicleType.E_RICKSHAW.name,
+  val vehicleType: String = VehicleType.AUTO.name,
   val vehicleNumber: String = "",
   val fromName: String = "",
   val fromLat: Double = 0.0,
@@ -154,7 +152,7 @@ data class RideDoc(
   @get:Exclude val intermediateStops: List<PlaceLocation> = emptyList(),
 ) {
   fun resolvedVehicleType(): VehicleType =
-    VehicleType.entries.firstOrNull { it.name == vehicleType } ?: VehicleType.E_RICKSHAW
+    VehicleType.entries.firstOrNull { it.name == vehicleType } ?: VehicleType.AUTO
 
   fun resolvedStatus(): RideLifecycleStatus = RideLifecycleStatus.fromValue(status)
 
@@ -346,7 +344,7 @@ data class UserBookingDoc(
   val driverPhone: String = "",
   val driverName: String = "",
   val vehicleNumber: String = "",
-  val vehicleType: String = VehicleType.E_RICKSHAW.name,
+  val vehicleType: String = VehicleType.AUTO.name,
   val fromName: String = "",
   val toName: String = "",
   val pickupNote: String = "",
@@ -373,7 +371,7 @@ data class UserBookingDoc(
   fun effectiveAcceptDeadlineMs(): Long = acceptDeadlineMs.takeIf { it > 0L } ?: 0L
 
   fun resolvedVehicleType(): VehicleType =
-    VehicleType.entries.firstOrNull { it.name == vehicleType } ?: VehicleType.E_RICKSHAW
+    VehicleType.entries.firstOrNull { it.name == vehicleType } ?: VehicleType.AUTO
 
   fun hasPickupPin(): Boolean {
     val lat = pickupLat ?: return false
@@ -543,17 +541,13 @@ object DriverRideUtils {
   fun maxSeatsForVehicle(vehicleType: VehicleType): Int =
     when (vehicleType) {
       VehicleType.BIKE -> 2
-      VehicleType.E_RICKSHAW -> 6
       VehicleType.AUTO -> 6
-      VehicleType.BOLERO -> 10
     }
 
   fun defaultSeatsForVehicle(vehicleType: VehicleType): Int =
     when (vehicleType) {
       VehicleType.BIKE -> 1
-      VehicleType.E_RICKSHAW -> 4
       VehicleType.AUTO -> 3
-      VehicleType.BOLERO -> 7
     }
 
   fun suggestedPerSeatFare(
@@ -565,10 +559,8 @@ object DriverRideUtils {
     val stopFee = stopCount.coerceAtLeast(0) * VehicleType.STOPOVER_FEE_RUPEES
     val raw =
       when (vehicleType) {
-        VehicleType.E_RICKSHAW,
         VehicleType.AUTO -> 2.5 * safeKm
         VehicleType.BIKE -> 4.0 * safeKm
-        VehicleType.BOLERO -> 3.0 * safeKm
       }
     return (ceil(raw).toInt() + stopFee).coerceAtLeast(10)
   }
@@ -626,10 +618,8 @@ object DriverRideUtils {
     if (distanceKm <= 0.15) return 1
     val avgSpeedKmPerHour =
       when (vehicleType) {
-        VehicleType.E_RICKSHAW -> 20.0
         VehicleType.AUTO -> 26.0
         VehicleType.BIKE -> 32.0
-        VehicleType.BOLERO -> 36.0
       }
     return ceil((distanceKm / avgSpeedKmPerHour) * 60.0).toInt().coerceIn(1, 999)
   }

@@ -188,7 +188,7 @@ class RiderEnhancementsTest {
         driverLng = 86.0790,
         riderLat = 26.3590,
         riderLng = 86.0795,
-        vehicleType = VehicleType.E_RICKSHAW,
+        vehicleType = VehicleType.AUTO,
       )
     assertTrue(nearby.isArrivingSoon)
     assertTrue(nearby.distanceMeters < LiveArrivalTracker.ARRIVING_SOON_RADIUS_METERS)
@@ -234,7 +234,7 @@ class RiderEnhancementsTest {
         driverLng = 86.07902,
         riderLat = 26.36500,
         riderLng = 86.07902,
-        vehicleType = VehicleType.E_RICKSHAW,
+        vehicleType = VehicleType.AUTO,
       )
 
     val english = TripShareFormatter.formatTripSummary(booking, trackedRide, AppLanguage.ENGLISH, eta)

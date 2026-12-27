@@ -89,6 +89,10 @@ interface LocalizedCopy {
   val simSlotNoSimLabel: String
   val demoSimButtonLabel: String
   val demoSimActiveLabel: String
+  val missedCallVerifyButton: String
+  val missedCallDialogTitle: String
+  val missedCallDialogBody: String
+  val missedCallDialButton: String
   val phoneInputTitle: String
   val verifySimActionButton: String
   val zeroOtpTrustNote: String
@@ -333,11 +337,16 @@ interface LocalizedCopy {
   val statusCancelledLabel: String
   val bookingConfirmedNotifTitle: String
   val gpsLocatingLabel: String
+  val gpsRefiningLabel: String
   val defaultCityWaitingLabel: String
   val gpsPermissionDeniedError: String
   val gpsDisabledError: String
   val gpsUnavailableError: String
   val enableGpsAction: String
+  val gpsApproximateBannerTitle: String
+  val gpsApproximateBannerAction: String
+  val gpsWeakAccuracyHint: String
+  fun gpsAccuracyChip(meters: Int): String
   val stepOneOfTwoLabel: String
   val stepTwoOfTwoLabel: String
   val orEnterManuallyLabel: String
@@ -876,6 +885,10 @@ private object HindiCopy : LocalizedCopy {
   override val simSlotNoSimLabel = "नीचे 10 अंक टाइप करें।"
   override val demoSimButtonLabel = "फ़ोन से नंबर चुनें"
   override val demoSimActiveLabel = "चयनित"
+  override val missedCallVerifyButton = "मिस कॉल से वेरीफाई करें"
+  override val missedCallDialogTitle = "मिस कॉल वेरिफिकेशन"
+  override val missedCallDialogBody = "इस नंबर पर मिस कॉल दें — हमारा सिस्टम 3 सेकंड में आपका नंबर वेरीफाई कर लेगा:"
+  override val missedCallDialButton = "मिस कॉल दें (डायल करें)"
   override val phoneInputTitle = "10 अंकों का नंबर"
   override val verifySimActionButton = "आगे बढ़ें"
   override val zeroOtpTrustNote = ""
@@ -1067,11 +1080,16 @@ private object HindiCopy : LocalizedCopy {
   override val statusCancelledLabel = "रद्द"
   override val bookingConfirmedNotifTitle = "सीट पक्की!"
   override val gpsLocatingLabel = "GPS..."
+  override val gpsRefiningLabel = "सटीक GPS…"
   override val defaultCityWaitingLabel = "लोकेशन चुनें"
   override val gpsPermissionDeniedError = "लोकेशन अनुमति दें।"
   override val gpsDisabledError = "GPS चालू करें।"
   override val gpsUnavailableError = "GPS नहीं मिला।"
   override val enableGpsAction = "GPS चालू करें"
+  override val gpsApproximateBannerTitle = "अनुमानित लोकेशन चालू है"
+  override val gpsApproximateBannerAction = "सटीक करें"
+  override val gpsWeakAccuracyHint = "कमज़ोर सिग्नल • टैप कर सुधारें"
+  override fun gpsAccuracyChip(meters: Int): String = "±${meters} मी."
   override val stepOneOfTwoLabel = "1 / 2 • नंबर"
   override val stepTwoOfTwoLabel = "2 / 2 • प्रोफ़ाइल"
   override val orEnterManuallyLabel = "या टाइप करें"
@@ -1430,6 +1448,10 @@ private object EnglishCopy : LocalizedCopy {
   override val simSlotNoSimLabel = "Type your 10-digit number below."
   override val demoSimButtonLabel = "Pick Number"
   override val demoSimActiveLabel = "Selected"
+  override val missedCallVerifyButton = "Verify via Missed Call (Flash Call)"
+  override val missedCallDialogTitle = "Missed Call (Flash Call) Verification"
+  override val missedCallDialogBody = "Give a free missed call to our number. The system will auto-verify your caller ID instantly:"
+  override val missedCallDialButton = "Give Missed Call (Dial)"
   override val phoneInputTitle = "10-Digit Number"
   override val verifySimActionButton = "Continue"
   override val zeroOtpTrustNote = ""
@@ -1621,11 +1643,16 @@ private object EnglishCopy : LocalizedCopy {
   override val statusCancelledLabel = "Cancelled"
   override val bookingConfirmedNotifTitle = "Seat Booked"
   override val gpsLocatingLabel = "GPS..."
+  override val gpsRefiningLabel = "Refining GPS…"
   override val defaultCityWaitingLabel = "Location"
   override val gpsPermissionDeniedError = "Allow location access."
   override val gpsDisabledError = "Turn on GPS."
   override val gpsUnavailableError = "GPS unavailable."
   override val enableGpsAction = "Turn on GPS"
+  override val gpsApproximateBannerTitle = "Approximate location is on"
+  override val gpsApproximateBannerAction = "Turn on Precise"
+  override val gpsWeakAccuracyHint = "Weak signal • Tap to refine"
+  override fun gpsAccuracyChip(meters: Int): String = "±${meters} m"
   override val stepOneOfTwoLabel = "1 / 2 • Number"
   override val stepTwoOfTwoLabel = "2 / 2 • Profile"
   override val orEnterManuallyLabel = "Or type"

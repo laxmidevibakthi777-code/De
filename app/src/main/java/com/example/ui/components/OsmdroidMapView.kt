@@ -446,7 +446,7 @@ fun OsmdroidMapView(
         val liveVehicleDrawable =
           createVehicleBadgeDrawable(
             context = context,
-            vehicleType = trackedDriverVehicleType ?: VehicleType.E_RICKSHAW,
+            vehicleType = trackedDriverVehicleType ?: VehicleType.AUTO,
             isSelected = true,
           )
         map.overlays.add(
@@ -546,18 +546,14 @@ private fun createVehicleBadgeDrawable(
       "#E65100".toColorInt()
     } else {
       when (vehicleType) {
-        VehicleType.E_RICKSHAW -> "#2E7D32".toColorInt()
         VehicleType.AUTO -> "#F9A825".toColorInt()
         VehicleType.BIKE -> "#0277BD".toColorInt()
-        VehicleType.BOLERO -> "#6A1B9A".toColorInt()
       }
     }
   val code =
     when (vehicleType) {
-      VehicleType.E_RICKSHAW -> "E"
       VehicleType.AUTO -> "A"
       VehicleType.BIKE -> "B"
-      VehicleType.BOLERO -> "C"
     }
 
   val strokePaint =

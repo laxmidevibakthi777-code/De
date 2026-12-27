@@ -120,8 +120,8 @@ class MultiStopRoutingTest {
   @Test
   fun fareCalculation_addsIncrementalStopoverFeePerStop() {
     val distanceKm = 20.0
-    val baseRiderFare = VehicleType.E_RICKSHAW.estimateFareRupees(distanceKm, stopCount = 0)
-    val threeStopRiderFare = VehicleType.E_RICKSHAW.estimateFareRupees(distanceKm, stopCount = 3)
+    val baseRiderFare = VehicleType.AUTO.estimateFareRupees(distanceKm, stopCount = 0)
+    val threeStopRiderFare = VehicleType.AUTO.estimateFareRupees(distanceKm, stopCount = 3)
     assertEquals(baseRiderFare + 3 * VehicleType.STOPOVER_FEE_RUPEES, threeStopRiderFare)
 
     val baseDriverFare = DriverRideUtils.suggestedPerSeatFare(VehicleType.AUTO, distanceKm, stopCount = 0)
@@ -136,7 +136,7 @@ class MultiStopRoutingTest {
         stopCount = 3,
       )
     assertEquals(15, estimate.stopoverFeeRupees())
-    assertEquals(threeStopRiderFare, estimate.fareFor(VehicleType.E_RICKSHAW))
+    assertEquals(threeStopRiderFare, estimate.fareFor(VehicleType.AUTO))
   }
 
   @Test
@@ -209,16 +209,16 @@ class MultiStopRoutingTest {
         )
 
       vm.openSearch(SearchFieldTarget.PICKUP)
-      vm.selectPlace(pickup, VehicleType.E_RICKSHAW)
+      vm.selectPlace(pickup, VehicleType.AUTO)
       vm.openSearch(SearchFieldTarget.DROP)
-      vm.selectPlace(drop, VehicleType.E_RICKSHAW)
+      vm.selectPlace(drop, VehicleType.AUTO)
       advanceUntilIdle()
 
       val directFare = vm.uiState.value.parsedPricePerSeat
       assertTrue(directFare >= 10)
 
       vm.openAddStopSearch()
-      vm.selectPlace(stopA, VehicleType.E_RICKSHAW)
+      vm.selectPlace(stopA, VehicleType.AUTO)
       advanceUntilIdle()
 
       val oneStopFare = vm.uiState.value.parsedPricePerSeat
@@ -228,16 +228,16 @@ class MultiStopRoutingTest {
       // Manual fare override should stay intact when adding another stop
       vm.onFareInputChanged("199")
       vm.openAddStopSearch()
-      vm.selectPlace(stopB, VehicleType.E_RICKSHAW)
+      vm.selectPlace(stopB, VehicleType.AUTO)
       advanceUntilIdle()
       assertEquals(199, vm.uiState.value.parsedPricePerSeat)
       assertEquals(2, vm.uiState.value.routeEstimate?.stopCount)
 
       // Applying suggested fare re-syncs to updated stopover calculation
-      vm.applySuggestedFare(VehicleType.E_RICKSHAW)
+      vm.applySuggestedFare(VehicleType.AUTO)
       val expectedSuggested =
         DriverRideUtils.suggestedPerSeatFare(
-          VehicleType.E_RICKSHAW,
+          VehicleType.AUTO,
           vm.uiState.value.routeEstimate!!.distanceKm,
           stopCount = 2,
         )

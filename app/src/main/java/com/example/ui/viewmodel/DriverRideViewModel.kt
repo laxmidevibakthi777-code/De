@@ -192,6 +192,7 @@ class DriverRideViewModel(
   private val locationFetcher: suspend (Context) -> LocationFetchResult = {
     LocationHelper.fetchCurrentLocationResult(it)
   },
+  private val freshLocationFetcher: (suspend (Context, Boolean) -> LocationFetchResult)? = null,
   private val liveBroadcastPollIntervalMs: Long = 8_000L,
   private val clockMs: () -> Long = { System.currentTimeMillis() },
   private val autoExpireEnabled: Boolean = true,
@@ -213,6 +214,7 @@ class DriverRideViewModel(
   private var broadcastAppContext: Context? = null
   private var isAppForegrounded: Boolean = true
   private var lastPushedPoint: GeoPointData? = null
+  private var lastPushedAccuracyMeters: Float = Float.MAX_VALUE
   private var lastPushedTimestampMs: Long = 0L
   private var observedDriverUid: String? = null
   private var observedBookingsRideId: String? = null
@@ -434,6 +436,7 @@ class DriverRideViewModel(
     liveBroadcastJob?.cancel()
     broadcastingRideId = active.rideId
     lastPushedPoint = null
+    lastPushedAccuracyMeters = Float.MAX_VALUE
     lastPushedTimestampMs = 0L
 
     liveBroadcastJob =
@@ -461,37 +464,43 @@ class DriverRideViewModel(
               when (val locResult = locationFetcher(ctx)) {
                 is LocationFetchResult.Success -> {
                   val pt = locResult.point
-                  val nowMs = clockMs().coerceAtLeast(1L)
-                  _uiState.update {
-                    it.copy(
-                      userGpsLocation = pt,
-                      userGpsAccuracyMeters = locResult.accuracyMeters,
-                      hasRealGpsFix = true,
-                    )
-                  }
+                  val incomingAcc = locResult.accuracyMeters
                   val prev = lastPushedPoint
-                  val movedMeters =
-                    if (prev == null) {
-                      Double.MAX_VALUE
-                    } else {
-                      DriverRideUtils.haversineKm(
-                        prev.latitude,
-                        prev.longitude,
-                        pt.latitude,
-                        pt.longitude,
-                      ) * 1000.0
+                  val ignoreNoisyJump =
+                    prev != null &&
+                      lastPushedAccuracyMeters in 0.1f..40f &&
+                      incomingAcc > 120f
+                  if (!ignoreNoisyJump) {
+                    val nowMs = clockMs().coerceAtLeast(1L)
+                    _uiState.update {
+                      it.copy(
+                        userGpsLocation = pt,
+                        userGpsAccuracyMeters = incomingAcc,
+                        hasRealGpsFix = true,
+                      )
                     }
-                  val elapsedMs = nowMs - lastPushedTimestampMs
-                  if (prev == null || movedMeters >= 20.0 || elapsedMs >= 20_000L) {
-                    val computedSpeedKmh =
-                      if (prev != null && elapsedMs > 1_000L && movedMeters >= 5.0) {
-                        ((movedMeters / 1000.0) / (elapsedMs / 3_600_000.0)).coerceIn(0.0, 120.0)
-                      } else if (prev != null && elapsedMs >= 20_000L && movedMeters < 5.0) {
-                        0.0
+                    val movedMeters =
+                      if (prev == null) {
+                        Double.MAX_VALUE
                       } else {
-                        null
+                        DriverRideUtils.haversineKm(
+                          prev.latitude,
+                          prev.longitude,
+                          pt.latitude,
+                          pt.longitude,
+                        ) * 1000.0
                       }
-                    val pushResult =
+                    val elapsedMs = nowMs - lastPushedTimestampMs
+                    if (prev == null || movedMeters >= 20.0 || elapsedMs >= 20_000L) {
+                      val computedSpeedKmh =
+                        if (prev != null && elapsedMs > 1_000L && movedMeters >= 5.0) {
+                          ((movedMeters / 1000.0) / (elapsedMs / 3_600_000.0)).coerceIn(0.0, 120.0)
+                        } else if (prev != null && elapsedMs >= 20_000L && movedMeters < 5.0) {
+                          0.0
+                        } else {
+                          null
+                        }
+                      val pushResult =
                       repo.updateDriverLiveLocationWithSpeed(
                         rideId = targetRideId,
                         latitude = pt.latitude,
@@ -501,6 +510,7 @@ class DriverRideViewModel(
                       )
                     if (pushResult.isSuccess) {
                       lastPushedPoint = pt
+                      if (incomingAcc > 0f) lastPushedAccuracyMeters = incomingAcc
                       lastPushedTimestampMs = nowMs
                       _uiState.update { s ->
                         val updatedRide =
@@ -523,6 +533,7 @@ class DriverRideViewModel(
                         )
                       }
                     }
+                  }
                   }
                 }
                 else -> Unit
@@ -634,7 +645,11 @@ class DriverRideViewModel(
   ) {
     viewModelScope.launch {
       _uiState.update { it.copy(isFetchingGps = true) }
-      when (val result = locationFetcher(context)) {
+      val fetcher = freshLocationFetcher
+      val result =
+        if (fetcher != null) fetcher(context, recenterMap || showErrorOnFailure)
+        else locationFetcher(context)
+      when (result) {
         is LocationFetchResult.Success -> {
           val point = result.point
           _uiState.update { state ->
@@ -860,7 +875,10 @@ class DriverRideViewModel(
     val target = _uiState.value.searchTarget ?: return
     viewModelScope.launch {
       _uiState.update { it.copy(isSearchingPlaces = true, isFetchingGps = true) }
-      when (val result = locationFetcher(context)) {
+      val fetcher = freshLocationFetcher
+      val result =
+        if (fetcher != null) fetcher(context, true) else locationFetcher(context)
+      when (result) {
         is LocationFetchResult.Success -> {
           val point = result.point
           val resolved = geocodingService.reverseGeocode(point.latitude, point.longitude)
@@ -1740,6 +1758,9 @@ class DriverRideViewModel(
           return DriverRideViewModel(
             repository = DriverRideRepository(appContext),
             rideRequestGateway = RideRequestRepository(appContext, PendingDispatchPinStore(appContext)),
+            freshLocationFetcher = { ctx, forceFresh ->
+              LocationHelper.fetchCurrentLocationResult(ctx, forceFresh = forceFresh)
+            },
           ) as T
         }
       }

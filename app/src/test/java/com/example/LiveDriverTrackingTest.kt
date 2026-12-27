@@ -356,8 +356,8 @@ class LiveDriverTrackingTest {
 
   @Test
   fun `DriverRideUtils ETA and freshness helpers produce sensible results`() {
-    val eta = DriverRideUtils.estimateEtaMinutes(distanceKm = 5.0, vehicleType = VehicleType.E_RICKSHAW)
-    assertEquals(15, eta)
+    val eta = DriverRideUtils.estimateEtaMinutes(distanceKm = 5.0, vehicleType = VehicleType.AUTO)
+    assertEquals(12, eta)
     val now = 1_750_000_100_000L
     assertEquals("Just now", DriverRideUtils.formatTrackingFreshness(now - 4_000L, now, AppLanguage.ENGLISH))
     assertEquals("45s ago", DriverRideUtils.formatTrackingFreshness(now - 45_000L, now, AppLanguage.ENGLISH))

@@ -1,10 +1,15 @@
 package com.example.data.remote
 
+import android.content.Context
+import android.location.Address
+import android.location.Geocoder
+import android.os.Build
 import com.example.data.model.PlaceLocation
 import com.example.util.LocationHelper
 import com.example.util.SafeUriHelper
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.pow
@@ -12,7 +17,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -36,8 +43,17 @@ object GeocodingService : GeocodingGateway {
   private const val PHOTON_REVERSE_URL = "https://photon.komoot.io/reverse"
   private const val NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
   private const val MAX_REVERSE_GEOCODE_DISTANCE_KM = 15.0
-  private const val REVERSE_CACHE_GRID_DEG = 0.0005 // ~55m spatial bucket
-  private const val REVERSE_CACHE_MAX_SIZE = 64
+  private const val MAX_PHOTON_REVERSE_DISTANCE_KM = 2.5
+  private const val MAX_ANDROID_GEOCODER_DISTANCE_KM = 2.5
+  private const val REVERSE_CACHE_GRID_DEG = 0.0002 // ~22m spatial bucket
+  private const val REVERSE_CACHE_MAX_SIZE = 96
+
+  @Volatile
+  private var appContext: Context? = null
+
+  fun setApplicationContext(context: Context) {
+    appContext = context.applicationContext
+  }
 
   private val reverseCache =
     object : LinkedHashMap<String, PlaceLocation>(REVERSE_CACHE_MAX_SIZE, 0.75f, true) {
@@ -138,17 +154,32 @@ object GeocodingService : GeocodingGateway {
         return@withContext cached.copy(latitude = latitude, longitude = longitude)
       }
 
-      // 1. Try Photon reverse geocoding (up to 5 nearby candidates sorted by distance)
-      val photonResult =
+      // 1. Primary (FREE, zero API key): Android built-in Geocoder backed by Google Play Services
+      val androidResult =
+        appContext?.let { ctx ->
+          androidGeocoderLookup(ctx, latitude, longitude)
+        }
+      if (androidResult != null &&
+        androidResult.name.isNotBlank() &&
+        androidResult.district.isNotBlank() &&
+        androidResult.state.isNotBlank()
+      ) {
+        synchronized(reverseCache) { reverseCache[key] = androidResult }
+        return@withContext androidResult
+      }
+
+      // 2. OpenStreetMap Nominatim (stronger village/road/district hierarchy across rural India)
+      val nominatimResult =
         try {
           val url =
-            PHOTON_REVERSE_URL.toHttpUrl()
+            NOMINATIM_REVERSE_URL.toHttpUrl()
               .newBuilder()
+              .addQueryParameter("format", "jsonv2")
               .addQueryParameter("lat", latitude.toString())
               .addQueryParameter("lon", longitude.toString())
-              .addQueryParameter("limit", "5")
-              .addQueryParameter("lang", "en")
-              .addQueryParameter("distance_sort", "true")
+              .addQueryParameter("zoom", "18")
+              .addQueryParameter("addressdetails", "1")
+              .addQueryParameter("accept-language", "en")
               .build()
 
           val request =
@@ -162,34 +193,30 @@ object GeocodingService : GeocodingGateway {
               null
             } else {
               val body = SafeUriHelper.readBoundedString(response.body)
-              selectClosestPhotonMatch(
-                places = parsePhotonFeatureCollection(body),
-                requestLat = latitude,
-                requestLon = longitude,
-                maxDistanceKm = MAX_REVERSE_GEOCODE_DISTANCE_KM,
-              )
+              parseNominatimReverseJson(body, latitude, longitude)
             }
           }
         } catch (_: Exception) {
           null
         }
 
-      val needsEnrichment =
-        photonResult == null || photonResult.district.isBlank() || photonResult.state.isBlank()
-
-      // 2. OpenStreetMap Nominatim (stronger village/road/district hierarchy across rural India)
-      val nominatimResult =
-        if (needsEnrichment) {
+      // 3. Photon reverse geocoding (strict 2.5 km radius to avoid snapping to distant towns)
+      val photonResult =
+        if (androidResult == null &&
+          (nominatimResult == null ||
+            nominatimResult.name.isBlank() ||
+            nominatimResult.district.isBlank() ||
+            nominatimResult.state.isBlank())
+        ) {
           try {
             val url =
-              NOMINATIM_REVERSE_URL.toHttpUrl()
+              PHOTON_REVERSE_URL.toHttpUrl()
                 .newBuilder()
-                .addQueryParameter("format", "jsonv2")
                 .addQueryParameter("lat", latitude.toString())
                 .addQueryParameter("lon", longitude.toString())
-                .addQueryParameter("zoom", "18")
-                .addQueryParameter("addressdetails", "1")
-                .addQueryParameter("accept-language", "en")
+                .addQueryParameter("limit", "5")
+                .addQueryParameter("lang", "en")
+                .addQueryParameter("distance_sort", "true")
                 .build()
 
             val request =
@@ -203,7 +230,12 @@ object GeocodingService : GeocodingGateway {
                 null
               } else {
                 val body = SafeUriHelper.readBoundedString(response.body)
-                parseNominatimReverseJson(body, latitude, longitude)
+                selectClosestPhotonMatch(
+                  places = parsePhotonFeatureCollection(body),
+                  requestLat = latitude,
+                  requestLon = longitude,
+                  maxDistanceKm = MAX_PHOTON_REVERSE_DISTANCE_KM,
+                )
               }
             }
           } catch (_: Exception) {
@@ -213,15 +245,15 @@ object GeocodingService : GeocodingGateway {
           null
         }
 
-      val resolvedOnline =
-        mergeReverseMatches(photonResult, nominatimResult)
+      val osmMerged = mergeReverseMatches(photonResult, nominatimResult)
+      val resolvedOnline = mergeAndroidWithOsm(androidResult, osmMerged)
 
       if (resolvedOnline != null) {
         synchronized(reverseCache) { reverseCache[key] = resolvedOnline }
         return@withContext resolvedOnline
       }
 
-      // 3. Offline / fallback: match nearest hub only if within 3.5 km, else formatted coordinates
+      // 4. Offline / fallback: match nearest hub only if within 3.5 km, else formatted coordinates
       val nearestHub =
         PanIndiaPlacesDirectory.allHubs.minByOrNull {
           haversineKm(latitude, longitude, it.latitude, it.longitude)
@@ -250,6 +282,159 @@ object GeocodingService : GeocodingGateway {
         longitude = longitude,
       )
     }
+
+  private val plusCodeRegex = Regex("^[A-Z0-9]{2,8}\\+[A-Z0-9]{2,4}$", RegexOption.IGNORE_CASE)
+  private val bareNumberRegex = Regex("^[0-9\\-/\\sA-Za-z]{1,6}$")
+
+  internal fun extractPlaceFromAddressFields(
+    featureName: String?,
+    thoroughfare: String?,
+    subLocality: String?,
+    locality: String?,
+    subAdminArea: String?,
+    adminArea: String?,
+    countryCode: String?,
+    requestLat: Double,
+    requestLon: Double,
+    addressId: String,
+  ): PlaceLocation? {
+    val cc = countryCode?.trim().orEmpty()
+    if (cc.isNotBlank() && !cc.equals("IN", ignoreCase = true)) return null
+
+    fun clean(raw: String?): String = raw?.trim().orEmpty()
+    fun isMeaningfulFeature(raw: String): Boolean {
+      if (raw.length < 3) return false
+      if (plusCodeRegex.matches(raw.substringBefore(' '))) return false
+      if (raw.all { it.isDigit() || it == '-' || it == '/' || it == ' ' }) return false
+      if (bareNumberRegex.matches(raw) && raw.any { it.isDigit() }) return false
+      return true
+    }
+
+    val feat = clean(featureName).takeIf { isMeaningfulFeature(it) }.orEmpty()
+    val road = clean(thoroughfare).takeIf { isMeaningfulFeature(it) }.orEmpty()
+    val subLoc = clean(subLocality).takeIf { isMeaningfulFeature(it) }.orEmpty()
+    val city = clean(locality)
+    val district = clean(subAdminArea).ifBlank { city }
+    val state = clean(adminArea)
+
+    val primaryName =
+      feat
+        .ifBlank { road }
+        .ifBlank { subLoc }
+        .ifBlank { city }
+        .ifBlank { district }
+    if (primaryName.isBlank()) return null
+
+    val resolvedLocality =
+      subLoc
+        .ifBlank { road }
+        .ifBlank { city }
+
+    return PlaceLocation(
+      id = addressId,
+      name = primaryName,
+      nameHindi = primaryName,
+      locality = resolvedLocality,
+      district = district,
+      state = state,
+      latitude = requestLat,
+      longitude = requestLon,
+    )
+  }
+
+  private suspend fun androidGeocoderLookup(
+    context: Context,
+    latitude: Double,
+    longitude: Double,
+  ): PlaceLocation? {
+    if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) return null
+    val present =
+      try {
+        Geocoder.isPresent()
+      } catch (_: Exception) {
+        false
+      }
+    if (!present) return null
+
+    val geocoder =
+      try {
+        Geocoder(context, Locale("en", "IN"))
+      } catch (_: Exception) {
+        return null
+      }
+
+    val addresses: List<Address> =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        withTimeoutOrNull(4_000L) {
+          suspendCancellableCoroutine { continuation ->
+            try {
+              geocoder.getFromLocation(
+                latitude,
+                longitude,
+                3,
+                object : Geocoder.GeocodeListener {
+                  override fun onGeocode(results: MutableList<Address>) {
+                    if (continuation.isActive) continuation.resume(results)
+                  }
+
+                  override fun onError(errorMessage: String?) {
+                    if (continuation.isActive) continuation.resume(emptyList())
+                  }
+                },
+              )
+            } catch (_: Exception) {
+              if (continuation.isActive) continuation.resume(emptyList())
+            }
+          }
+        }.orEmpty()
+      } else {
+        try {
+          @Suppress("DEPRECATION")
+          geocoder.getFromLocation(latitude, longitude, 3).orEmpty()
+        } catch (_: Exception) {
+          emptyList()
+        }
+      }
+
+    val closest =
+      addresses
+        .filter { addr ->
+          if (!addr.hasLatitude() || !addr.hasLongitude()) true
+          else haversineKm(latitude, longitude, addr.latitude, addr.longitude) <= MAX_ANDROID_GEOCODER_DISTANCE_KM
+        }
+        .minByOrNull { addr ->
+          if (!addr.hasLatitude() || !addr.hasLongitude()) 0.5
+          else haversineKm(latitude, longitude, addr.latitude, addr.longitude)
+        } ?: return null
+
+    return extractPlaceFromAddressFields(
+      featureName = closest.featureName,
+      thoroughfare = closest.thoroughfare,
+      subLocality = closest.subLocality,
+      locality = closest.locality,
+      subAdminArea = closest.subAdminArea,
+      adminArea = closest.adminArea,
+      countryCode = closest.countryCode,
+      requestLat = latitude,
+      requestLon = longitude,
+      addressId = "ggeo_${latitude}_${longitude}",
+    )
+  }
+
+  fun mergeAndroidWithOsm(
+    androidPlace: PlaceLocation?,
+    osmPlace: PlaceLocation?,
+  ): PlaceLocation? {
+    if (androidPlace == null) return osmPlace
+    if (osmPlace == null) return androidPlace
+    return androidPlace.copy(
+      name = androidPlace.name.ifBlank { osmPlace.name },
+      nameHindi = androidPlace.nameHindi.ifBlank { osmPlace.nameHindi },
+      locality = androidPlace.locality.ifBlank { osmPlace.locality },
+      district = androidPlace.district.ifBlank { osmPlace.district },
+      state = androidPlace.state.ifBlank { osmPlace.state },
+    )
+  }
 
   fun mergeReverseMatches(
     photon: PlaceLocation?,

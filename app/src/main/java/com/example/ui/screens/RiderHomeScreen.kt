@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Place
@@ -52,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +64,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.example.util.LocationSettingsCheckResult
+import kotlinx.coroutines.launch
 import com.example.data.model.AppLanguage
 import com.example.data.model.PlaceLocation
 import com.example.data.model.RidePost
@@ -141,9 +148,48 @@ fun RiderHomeScreen(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val coroutineScope = rememberCoroutineScope()
   val scaffoldState = rememberBottomSheetScaffoldState()
   var showProfileDialog by remember { mutableStateOf(false) }
   var pendingUseCurrentGps by remember { mutableStateOf(false) }
+  var isApproximateOnly by remember { mutableStateOf(LocationHelper.isApproximateOnly(context)) }
+  var promptedHighAccuracyOnce by remember { mutableStateOf(false) }
+
+  val locationSettingsLauncher =
+    rememberLauncherForActivityResult(
+      contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+      val shouldApplyToSearch = pendingUseCurrentGps
+      pendingUseCurrentGps = false
+      if (result.resultCode == Activity.RESULT_OK || LocationHelper.isLocationEnabled(context)) {
+        if (shouldApplyToSearch) {
+          onUseCurrentGpsForSearch()
+        } else {
+          onRecenterMap()
+        }
+      }
+    }
+
+  fun fetchWithHighAccuracyPrompt(applyToSearch: Boolean, userInitiated: Boolean) {
+    isApproximateOnly = LocationHelper.isApproximateOnly(context)
+    if (applyToSearch) {
+      onUseCurrentGpsForSearch()
+    } else if (userInitiated) {
+      onRecenterMap()
+    } else {
+      onRefreshGpsLocation(true)
+    }
+    if (!LocationHelper.hasFineLocationPermission(context)) return
+    if (!userInitiated && promptedHighAccuracyOnce) return
+    promptedHighAccuracyOnce = true
+    coroutineScope.launch {
+      val check = LocationHelper.checkHighAccuracySettings(context)
+      if (check is LocationSettingsCheckResult.ResolutionRequired) {
+        pendingUseCurrentGps = applyToSearch
+        runCatching { locationSettingsLauncher.launch(check.intentSenderRequest) }
+      }
+    }
+  }
 
   val locationPermissionLauncher =
     rememberLauncherForActivityResult(
@@ -152,18 +198,26 @@ fun RiderHomeScreen(
       val anyGranted = grantedMap.values.any { it } || LocationHelper.hasLocationPermission(context)
       val shouldApplyToSearch = pendingUseCurrentGps
       pendingUseCurrentGps = false
+      isApproximateOnly = LocationHelper.isApproximateOnly(context)
       if (anyGranted) {
-        if (shouldApplyToSearch) {
-          onUseCurrentGpsForSearch()
-        } else {
-          onRefreshGpsLocation(true)
-        }
+        fetchWithHighAccuracyPrompt(applyToSearch = shouldApplyToSearch, userInitiated = true)
       }
     }
 
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+    val wasApprox = isApproximateOnly
+    val nowApprox = LocationHelper.isApproximateOnly(context)
+    isApproximateOnly = nowApprox
+    if (LocationHelper.hasLocationPermission(context) &&
+      ((wasApprox && !nowApprox) || !uiState.hasRealGpsFix)
+    ) {
+      fetchWithHighAccuracyPrompt(applyToSearch = false, userInitiated = false)
+    }
+  }
+
   LaunchedEffect(Unit) {
     if (LocationHelper.hasLocationPermission(context)) {
-      onRefreshGpsLocation(true)
+      fetchWithHighAccuracyPrompt(applyToSearch = false, userInitiated = false)
     } else if (!Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
       locationPermissionLauncher.launch(LocationHelper.LOCATION_PERMISSIONS)
     }
@@ -688,23 +742,81 @@ fun RiderHomeScreen(
             else -> copy.defaultCityWaitingLabel
           }
 
-        // Floating Rapido-style Top Bar (Selfie, Greeting, SIM Verified shield, City/District, हिंदी/EN toggle)
-        FloatingRiderTopBar(
-          language = language,
-          copy = copy,
-          detectedCityDistrict = cityBadgeText,
-          boundPhoneNumber = boundPhoneNumber,
-          boundFullName = boundFullName,
-          boundSelfieBase64 = boundSelfieBase64,
-          onToggleLanguage = onToggleLanguage,
-          onOpenProfile =
-            if (!boundPhoneNumber.isNullOrBlank() && onLogoutRebindSim != null) {
-              { showProfileDialog = true }
-            } else null,
-          hasRealGpsFix = uiState.hasRealGpsFix,
-          gpsAccuracyMeters = uiState.userGpsAccuracyMeters,
-          modifier = Modifier.align(Alignment.TopCenter),
-        )
+        // Floating Rapido-style Top Bar + optional Approximate-only warning banner
+        Column(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+          FloatingRiderTopBar(
+            language = language,
+            copy = copy,
+            detectedCityDistrict = cityBadgeText,
+            boundPhoneNumber = boundPhoneNumber,
+            boundFullName = boundFullName,
+            boundSelfieBase64 = boundSelfieBase64,
+            onToggleLanguage = onToggleLanguage,
+            onOpenProfile =
+              if (!boundPhoneNumber.isNullOrBlank() && onLogoutRebindSim != null) {
+                { showProfileDialog = true }
+              } else null,
+            hasRealGpsFix = uiState.hasRealGpsFix,
+            gpsAccuracyMeters = uiState.userGpsAccuracyMeters,
+            isFetchingGps = uiState.isFetchingGps,
+            onAccuracyChipClick = {
+              if (LocationHelper.hasLocationPermission(context)) {
+                fetchWithHighAccuracyPrompt(applyToSearch = false, userInitiated = true)
+              } else {
+                pendingUseCurrentGps = false
+                locationPermissionLauncher.launch(LocationHelper.LOCATION_PERMISSIONS)
+              }
+            },
+          )
+
+          if (isApproximateOnly || uiState.isApproximateLocationOnly) {
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = MaterialTheme.colorScheme.errorContainer,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+              shadowElevation = 4.dp,
+              modifier =
+                Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 12.dp, vertical = 2.dp)
+                  .testTag("approximate_location_banner"),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.GpsFixed,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onErrorContainer,
+                  modifier = Modifier.size(18.dp),
+                )
+                Text(
+                  text = copy.gpsApproximateBannerTitle,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.onErrorContainer,
+                  modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                  onClick = {
+                    pendingUseCurrentGps = false
+                    locationPermissionLauncher.launch(LocationHelper.LOCATION_PERMISSIONS)
+                  },
+                  modifier = Modifier.heightIn(min = 48.dp).testTag("turn_on_precise_button"),
+                ) {
+                  Text(
+                    text = copy.gpsApproximateBannerAction,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error,
+                  )
+                }
+              }
+            }
+          }
+        }
 
         val activeMapPickTarget = uiState.mapPickTarget
         if (activeMapPickTarget != null) {
@@ -724,7 +836,7 @@ fun RiderHomeScreen(
             isFetchingGps = uiState.isFetchingGps,
             onMyLocationClick = {
               if (LocationHelper.hasLocationPermission(context)) {
-                onRecenterMap()
+                fetchWithHighAccuracyPrompt(applyToSearch = false, userInitiated = true)
               } else {
                 pendingUseCurrentGps = false
                 locationPermissionLauncher.launch(LocationHelper.LOCATION_PERMISSIONS)
@@ -754,7 +866,7 @@ fun RiderHomeScreen(
         onSelectPlace = onSelectSearchPlace,
         onUseCurrentGps = {
           if (LocationHelper.hasLocationPermission(context)) {
-            onUseCurrentGpsForSearch()
+            fetchWithHighAccuracyPrompt(applyToSearch = true, userInitiated = true)
           } else {
             pendingUseCurrentGps = true
             locationPermissionLauncher.launch(LocationHelper.LOCATION_PERMISSIONS)

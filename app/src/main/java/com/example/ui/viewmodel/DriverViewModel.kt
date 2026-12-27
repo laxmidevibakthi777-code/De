@@ -57,7 +57,7 @@ data class DriverUiState(
   // KYC form inputs
   val driverName: String = "",
   val villageName: String = "",
-  val vehicleType: VehicleType = VehicleType.E_RICKSHAW,
+  val vehicleType: VehicleType = VehicleType.AUTO,
   val vehicleNumber: String = "",
   val licenseNumber: String = "",
   val selfiePhotoBase64: String = "",

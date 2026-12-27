@@ -1,8 +1,6 @@
 package com.example.data.model
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.ElectricRickshaw
 import androidx.compose.material.icons.rounded.LocalTaxi
 import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -59,12 +57,6 @@ enum class VehicleType(
   val bilingualLabel: String,
   val icon: ImageVector,
 ) {
-  E_RICKSHAW(
-    englishLabel = "E-Rickshaw",
-    hindiLabel = "टोटो",
-    bilingualLabel = "E-Rickshaw / टोटो",
-    icon = Icons.Rounded.ElectricRickshaw,
-  ),
   AUTO(
     englishLabel = "Auto",
     hindiLabel = "ऑटो",
@@ -76,12 +68,6 @@ enum class VehicleType(
     hindiLabel = "बाइक",
     bilingualLabel = "Bike / बाइक",
     icon = Icons.Rounded.TwoWheeler,
-  ),
-  BOLERO(
-    englishLabel = "Car / Bolero",
-    hindiLabel = "बोलेरो / कार",
-    bilingualLabel = "Car / बोलेरो",
-    icon = Icons.Rounded.DirectionsCar,
   );
 
   fun label(language: AppLanguage): String =
@@ -101,10 +87,8 @@ enum class VehicleType(
     val stopFee = stopCount.coerceAtLeast(0) * STOPOVER_FEE_RUPEES
     val raw =
       when (this) {
-        E_RICKSHAW -> 5.0 + 2.5 * safeKm
         AUTO -> 5.0 + 2.5 * safeKm
         BIKE -> 4.0 * safeKm
-        BOLERO -> 3.0 * safeKm
       }
     return (kotlin.math.ceil(raw).toInt() + stopFee).coerceAtLeast(10)
   }
