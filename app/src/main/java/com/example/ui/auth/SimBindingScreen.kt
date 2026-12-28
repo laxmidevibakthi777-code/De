@@ -142,6 +142,7 @@ fun SimBindingScreen(
   onStartMissedCallClick: () -> Unit = {},
   onCheckMissedCallStatusClick: () -> Unit = {},
   onDismissMissedCallClick: () -> Unit = {},
+  onResetPhoneVerification: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val ctx = LocalContext.current
@@ -292,6 +293,7 @@ fun SimBindingScreen(
               onSwitchGoogleAccount = onSwitchGoogleAccount,
               onRetryExistingAccountCheck = onRetryExistingAccountCheck,
               onStartMissedCallClick = onStartMissedCallClick,
+              onResetPhoneVerification = onResetPhoneVerification,
             )
           }
         }
@@ -444,6 +446,7 @@ private fun StageAPhoneHintContent(
   onPickFromDeviceClick: () -> Unit,
   onPhoneNumberChanged: (String) -> Unit,
   onConfirmPhoneClick: () -> Unit,
+  onResetPhoneVerification: () -> Unit = {},
   onSwitchGoogleAccount: (() -> Unit)? = null,
   onRetryExistingAccountCheck: (() -> Unit)? = null,
   onStartMissedCallClick: () -> Unit = {},
@@ -577,7 +580,7 @@ private fun StageAPhoneHintContent(
               }
             }
             TextButton(
-              onClick = onPickFromDeviceClick,
+              onClick = onResetPhoneVerification,
               modifier = Modifier.heightIn(min = 48.dp).testTag("pick_phone_hint_button"),
             ) {
               Text(
@@ -627,98 +630,98 @@ private fun StageAPhoneHintContent(
             fontWeight = FontWeight.Bold,
           )
         }
-      }
 
-      AnimatedVisibility(visible = uiState.phoneHintUnavailableNotice && !uiState.isCurrentNumberVerified) {
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = MaterialTheme.colorScheme.surfaceVariant,
-          modifier = Modifier.fillMaxWidth().testTag("phone_hint_unavailable_note"),
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        AnimatedVisibility(visible = uiState.phoneHintUnavailableNotice) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.fillMaxWidth().testTag("phone_hint_unavailable_note"),
           ) {
-            Icon(
-              imageVector = Icons.Rounded.Info,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.size(18.dp),
-            )
-            Text(
-              text = copy.simSlotNoSimLabel,
-              style = MaterialTheme.typography.bodySmall,
-              fontWeight = FontWeight.SemiBold,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+              )
+              Text(
+                text = copy.simSlotNoSimLabel,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
           }
         }
-      }
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
-        Text(
-          text = copy.orEnterManuallyLabel,
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = FontWeight.SemiBold,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
-      }
-
-      PhoneInputSection(
-        phoneNumber = uiState.phoneNumberInput,
-        validationResult = uiState.phoneValidationResult,
-        showValidationError = uiState.phoneValidationError,
-        copy = copy,
-        onPhoneNumberChanged = onPhoneNumberChanged,
-      )
-
-      Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = VerifiedBadgeBg.copy(alpha = 0.7f),
-        border = BorderStroke(1.dp, VerifiedBadgeFg.copy(alpha = 0.35f)),
-        modifier = Modifier.fillMaxWidth().testTag("sim_binding_zero_cost_note"),
-      ) {
-        Text(
-          text = copy.zeroCostVerificationNote,
-          style = MaterialTheme.typography.bodySmall,
-          fontWeight = FontWeight.SemiBold,
-          color = VerifiedBadgeFg,
-          modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-        )
-      }
-
-      AnimatedVisibility(
-        visible = uiState.isPhoneValid && !uiState.isCurrentNumberVerified && uiState.isMissedCallAvailable,
-      ) {
-        OutlinedButton(
-          onClick = onStartMissedCallClick,
-          enabled = !uiState.isStartingMissedCall && !uiState.isCheckingExistingAccount,
-          shape = RoundedCornerShape(14.dp),
-          border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary),
-          colors =
-            ButtonDefaults.outlinedButtonColors(
-              contentColor = MaterialTheme.colorScheme.secondary,
-            ),
-          modifier =
-            Modifier
-              .fillMaxWidth()
-              .heightIn(min = 48.dp)
-              .testTag("missed_call_verify_button"),
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Icon(
-            imageVector = Icons.Rounded.Call,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
+          HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+          Text(
+            text = copy.orEnterManuallyLabel,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
-          Spacer(modifier = Modifier.width(8.dp))
-          Text(copy.missedCallVerifyButton, fontWeight = FontWeight.Bold)
+          HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+        }
+
+        PhoneInputSection(
+          phoneNumber = uiState.phoneNumberInput,
+          validationResult = uiState.phoneValidationResult,
+          showValidationError = uiState.phoneValidationError,
+          copy = copy,
+          onPhoneNumberChanged = onPhoneNumberChanged,
+        )
+
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = VerifiedBadgeBg.copy(alpha = 0.7f),
+          border = BorderStroke(1.dp, VerifiedBadgeFg.copy(alpha = 0.35f)),
+          modifier = Modifier.fillMaxWidth().testTag("sim_binding_zero_cost_note"),
+        ) {
+          Text(
+            text = copy.zeroCostVerificationNote,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = VerifiedBadgeFg,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+          )
+        }
+
+        AnimatedVisibility(
+          visible = uiState.isPhoneValid && uiState.isMissedCallAvailable,
+        ) {
+          OutlinedButton(
+            onClick = onStartMissedCallClick,
+            enabled = !uiState.isStartingMissedCall && !uiState.isCheckingExistingAccount,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary),
+            colors =
+              ButtonDefaults.outlinedButtonColors(
+                contentColor = MaterialTheme.colorScheme.secondary,
+              ),
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("missed_call_verify_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Call,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(copy.missedCallVerifyButton, fontWeight = FontWeight.Bold)
+          }
         }
       }
     }

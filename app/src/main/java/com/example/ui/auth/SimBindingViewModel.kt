@@ -145,6 +145,7 @@ class SimBindingViewModel(
   private val consentRepository: ConsentGateway? = null,
   private val phoneVerificationRepository: PhoneVerificationGateway? = null,
   private val nowMillisProvider: () -> Long = { System.currentTimeMillis() },
+  private val appContext: Context? = null,
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(SimBindingUiState())
@@ -637,6 +638,21 @@ class SimBindingViewModel(
     }
   }
 
+  fun resetPhoneVerification() {
+    cancelActiveMissedCall()
+    _uiState.update {
+      it.copy(
+        phoneHintSelected = false,
+        verificationMethod = PhoneVerificationMethod.NONE,
+        verifiedPhoneNumber = "",
+        phoneValidationError = false,
+        verificationRequiredError = false,
+        phoneAlreadyLinkedError = false,
+        errorMessage = null,
+      )
+    }
+  }
+
   fun dismissMissedCallDialog() {
     missedCallObserverJob?.cancel()
     missedCallTimerJob?.cancel()
@@ -724,8 +740,9 @@ class SimBindingViewModel(
         )
       }
       val currentUid = currentUserIdProvider()
-      val deviceId = context?.let { deviceIdProvider(it) }
-      val canBiometric = context?.let { biometricChecker(it) } ?: current.canUseBiometric
+      val effectiveContext = context ?: appContext
+      val deviceId = effectiveContext?.let { deviceIdProvider(it) }
+      val canBiometric = effectiveContext?.let { biometricChecker(it) } ?: current.canUseBiometric
       val localRecord = simStore.getBindingRecord()
       val matchingLocal =
         localRecord?.takeIf {
@@ -1202,6 +1219,7 @@ class SimBindingViewModel(
             currentUserPhoneProvider = { runCatching { Firebase.auth.currentUser?.phoneNumber }.getOrNull() },
             consentRepository = ConsentRepository(appContext),
             phoneVerificationRepository = PhoneVerificationRepository(appContext),
+            appContext = appContext,
           ) as T
         }
       }

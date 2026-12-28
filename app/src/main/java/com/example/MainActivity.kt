@@ -474,6 +474,7 @@ fun DesiRideRoot(
               simBindingViewModel.checkMissedCallStatusNow(language = mainUiState.selectedLanguage)
             },
             onDismissMissedCallClick = simBindingViewModel::dismissMissedCallDialog,
+            onResetPhoneVerification = simBindingViewModel::resetPhoneVerification,
           )
         }
 
