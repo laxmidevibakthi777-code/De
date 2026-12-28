@@ -119,7 +119,7 @@ class AuthRepository(
       val docRef = db.collection(COLLECTION_USERS).document(verifiedPhoneNumber)
       val existingDocs =
         withTimeout(FIRESTORE_SYNC_TIMEOUT_MS) {
-          db.collection(COLLECTION_USERS).whereEqualTo("userId", uid).get().await()
+          db.collection(COLLECTION_USERS).whereEqualTo("userId", uid).limit(5L).get().await()
         }
       val existsForUser = existingDocs.documents.any { it.id == verifiedPhoneNumber }
 
@@ -249,7 +249,7 @@ class AuthRepository(
   override suspend fun findAllUserProfilesForCurrentUser(): Result<List<UserProfileDoc>> {
     return try {
       val uid = requireUserId()
-      val query = db.collection(COLLECTION_USERS).whereEqualTo("userId", uid)
+      val query = db.collection(COLLECTION_USERS).whereEqualTo("userId", uid).limit(5L)
       val snapshot =
         try {
           withTimeout(FIRESTORE_SYNC_TIMEOUT_MS) {
@@ -305,37 +305,8 @@ class AuthRepository(
         return@callbackFlow
       }
 
-      val lock = Any()
-      var markerBlocked = false
-      var markerReason = ""
-      var markerPhone = ""
-      var userDocBlocked = false
-      var userDocReason = ""
-      var userDocPhone = ""
-
-      fun emitCombined() {
-        val blocked = markerBlocked || userDocBlocked
-        val reason =
-          when {
-            markerReason.isNotBlank() -> markerReason
-            userDocReason.isNotBlank() -> userDocReason
-            else -> ""
-          }
-        val phone =
-          when {
-            userDocPhone.isNotBlank() -> userDocPhone
-            markerPhone.isNotBlank() -> markerPhone
-            else -> ""
-          }
-        trySend(
-          AccountBlockStatus(
-            blocked = blocked,
-            reason = reason,
-            verifiedPhoneNumber = phone,
-          )
-        )
-      }
-
+      // Single lightweight listener on blocked_users/{uid} saves 1 persistent listener per user
+      // and avoids downloading full user docs (which contain ~200KB selfie images) on every update.
       val markerReg =
         db.collection(COLLECTION_BLOCKED_USERS)
           .document(cleanUid)
@@ -346,43 +317,17 @@ class AuthRepository(
               }
               return@addSnapshotListener
             }
-            synchronized(lock) {
-              markerBlocked = snapshot != null && snapshot.exists()
-              markerReason = snapshot?.getString("reason").orEmpty()
-              markerPhone = snapshot?.getString("verifiedPhoneNumber").orEmpty()
-              emitCombined()
-            }
+            val blocked = snapshot != null && snapshot.exists()
+            trySend(
+              AccountBlockStatus(
+                blocked = blocked,
+                reason = if (blocked) snapshot?.getString("reason").orEmpty() else "",
+                verifiedPhoneNumber = if (blocked) snapshot?.getString("verifiedPhoneNumber").orEmpty() else "",
+              )
+            )
           }
 
-      val userReg =
-        db.collection(COLLECTION_USERS)
-          .whereEqualTo("userId", cleanUid)
-          .addSnapshotListener { snapshot, error ->
-            if (error != null) {
-              if (auth.currentUser?.uid == cleanUid) {
-                handleFirestoreError(error, OperationType.LIST, COLLECTION_USERS)
-              }
-              return@addSnapshotListener
-            }
-            synchronized(lock) {
-              val blockedDoc =
-                snapshot?.documents?.firstOrNull { doc ->
-                  doc.getString("accountStatus") == "blocked"
-                }
-              userDocBlocked = blockedDoc != null
-              userDocReason = blockedDoc?.getString("blockReason").orEmpty()
-              userDocPhone =
-                blockedDoc?.getString("verifiedPhoneNumber").orEmpty().ifBlank {
-                  blockedDoc?.id.orEmpty()
-                }
-              emitCombined()
-            }
-          }
-
-      awaitClose {
-        markerReg.remove()
-        userReg.remove()
-      }
+      awaitClose { markerReg.remove() }
     }
 
   private companion object {

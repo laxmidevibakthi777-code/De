@@ -800,5 +800,8 @@ class DriverRideRepository(
     const val COLLECTION_RIDES = "rides"
     const val COLLECTION_USERS = "users"
     const val SUBCOLLECTION_BOOKINGS = "bookings"
+    const val MAX_DRIVER_ACTIVE_RIDES_SCAN = 50L
+    const val MAX_DRIVER_HISTORY_LIMIT = 30L
+    const val MAX_RIDE_BOOKINGS_LIMIT = 30L
   }
 }

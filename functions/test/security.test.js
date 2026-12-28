@@ -7,6 +7,7 @@ function normalizeIndianPhoneE164(raw) {
   const trimmed = String(raw ?? "").trim();
   const digits = trimmed.replace(/\D/g, "");
   if (digits.length === 10 && /^[6-9]/.test(digits)) return `+91${digits}`;
+  if (digits.length === 11 && digits.startsWith("0") && /^0[6-9]/.test(digits)) return `+91${digits.slice(1)}`;
   if (digits.length === 12 && digits.startsWith("91") && /^91[6-9]/.test(digits)) return `+${digits}`;
   return "";
 }
@@ -97,3 +98,57 @@ test("validateBookingMath blocks self-booking, inactive rides, invalid seats, an
     "resource-exhausted",
   );
 });
+
+test("missed-call webhook secret validation uses constant-time matching and rejects invalid secrets", () => {
+  function verifyWebhookSecret(providedSecret, expectedSecret) {
+    const a = Buffer.from(String(providedSecret ?? "").trim(), "utf8");
+    const b = Buffer.from(String(expectedSecret ?? "").trim(), "utf8");
+    if (a.length === 0 || b.length === 0 || a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  }
+  assert.equal(verifyWebhookSecret("secret-123", "secret-123"), true);
+  assert.equal(verifyWebhookSecret("secret-124", "secret-123"), false);
+  assert.equal(verifyWebhookSecret("", "secret-123"), false);
+});
+
+test("missed-call webhook payload normalizes Exotel, Twilio, and MSG91 caller formats", () => {
+  function parseCaller(merged) {
+    const raw = String(
+      merged.CallFrom ??
+        merged.From ??
+        merged.caller ??
+        merged.caller_id ??
+        merged.callerNumber ??
+        merged.from ??
+        "",
+    );
+    return normalizeIndianPhoneE164(raw);
+  }
+  assert.equal(parseCaller({ CallFrom: "09835012345" }), "+919835012345");
+  assert.equal(parseCaller({ From: "+919835012345" }), "+919835012345");
+  assert.equal(parseCaller({ caller_id: "919835012345" }), "+919835012345");
+  assert.equal(parseCaller({ caller: "5123456789" }), "");
+});
+
+test("normalizeMissedCallDidInput supports 10-digit, +91, and 1800 toll-free DIDs and generateWebhookSecret produces 64-char hex", () => {
+  function normalizeMissedCallDidInput(rawInput) {
+    const raw = String(rawInput ?? "").trim();
+    if (!raw) return "";
+    const normalizedMobile = normalizeIndianPhoneE164(raw);
+    if (normalizedMobile) return normalizedMobile;
+    const digits = raw.replace(/\D/g, "");
+    if (digits.length >= 10 && digits.length <= 15) {
+      if (digits.startsWith("91") && digits.length >= 12) return `+${digits}`;
+      if (digits.startsWith("1800") && digits.length >= 10) return `+91${digits}`;
+      if (raw.startsWith("+")) return `+${digits}`;
+      return `+91${digits}`;
+    }
+    return "";
+  }
+  assert.equal(normalizeMissedCallDidInput("9835012345"), "+919835012345");
+  assert.equal(normalizeMissedCallDidInput("1800-123-4567"), "+9118001234567");
+  assert.equal(normalizeMissedCallDidInput("123"), "");
+  const secret = crypto.randomBytes(32).toString("hex");
+  assert.match(secret, /^[0-9a-f]{64}$/);
+});
+

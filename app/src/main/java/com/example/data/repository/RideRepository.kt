@@ -135,6 +135,7 @@ class RideRepository(
             .orderBy("pickupGeohash")
             .startAt(bound.startHash)
             .endAt(bound.endHash)
+            .limit(MAX_RIDES_PER_BOUND)
 
         val reg =
           query.addSnapshotListener { snapshot, error ->
@@ -187,7 +188,10 @@ class RideRepository(
       }
 
       val path = "$COLLECTION_USERS/$cleanPhone/$SUBCOLLECTION_BOOKINGS"
-      val query = db.collection(path).whereEqualTo("passengerUserId", riderUserId)
+      val query =
+        db.collection(path)
+          .whereEqualTo("passengerUserId", riderUserId)
+          .limit(MAX_MY_BOOKINGS_LIMIT)
       val registration =
         query.addSnapshotListener { snapshot, error ->
           if (error != null) {
@@ -628,6 +632,8 @@ class RideRepository(
     const val COLLECTION_USERS = "users"
     const val SUBCOLLECTION_BOOKINGS = "bookings"
     const val DEFAULT_RADIUS_METERS = 25_000.0
+    const val MAX_RIDES_PER_BOUND = 15L
+    const val MAX_MY_BOOKINGS_LIMIT = 25L
     private val VALID_VEHICLE_TYPES = setOf("AUTO", "BIKE")
 
     fun normalizeIndianPhoneE164(raw: String): String {

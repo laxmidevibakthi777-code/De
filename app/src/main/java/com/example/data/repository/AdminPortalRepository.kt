@@ -4,9 +4,12 @@ import android.content.Context
 import androidx.annotation.Keep
 import com.example.data.model.RideDoc
 import com.example.data.model.RideLifecycleStatus
+import com.example.data.remote.BackendCutoverConfig
+import com.example.data.remote.CloudFunctionsClient
 import com.example.data.remote.FirestoreProvider
 import com.example.data.remote.OperationType
 import com.example.data.remote.handleFirestoreError
+import com.example.util.PhoneNumberHintHelper
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -20,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.tasks.await
 
 @Keep
@@ -66,11 +70,24 @@ interface AdminPortalGateway {
     rideId: String,
     newStatus: RideLifecycleStatus,
   ): Result<Unit>
+
+  fun observeVerificationConfig(): Flow<VerificationPublicConfig> =
+    flowOf(VerificationPublicConfig())
+
+  suspend fun saveVerificationConfig(
+    missedCallEnabled: Boolean,
+    rawDidNumber: String,
+  ): Result<VerificationPublicConfig> =
+    Result.success(VerificationPublicConfig(missedCallEnabled, rawDidNumber))
+
+  suspend fun rotateMissedCallWebhookSecret(): Result<RotatedWebhookSecretResult> =
+    Result.failure(UnsupportedOperationException("Secret rotation requires Firebase backend."))
 }
 
 class AdminPortalRepository(
   private val db: FirebaseFirestore,
   private val auth: FirebaseAuth = Firebase.auth,
+  private val functionsClient: CloudFunctionsClient = CloudFunctionsClient(),
 ) : AdminPortalGateway {
 
   constructor(context: Context) : this(FirestoreProvider.getDatabase(context))
@@ -95,6 +112,7 @@ class AdminPortalRepository(
 
     val registration =
       db.collection(DriverKycRepository.COLLECTION_USERS)
+        .limit(MAX_ADMIN_DOCS_LIMIT)
         .addSnapshotListener { snapshot, error ->
           if (error != null) {
             if (auth.currentUser != null) {
@@ -133,6 +151,7 @@ class AdminPortalRepository(
 
     val registration =
       db.collection(RideRepository.COLLECTION_RIDES)
+        .limit(MAX_ADMIN_DOCS_LIMIT)
         .addSnapshotListener { snapshot, error ->
           if (error != null) {
             if (auth.currentUser != null) {
@@ -257,6 +276,7 @@ class AdminPortalRepository(
           val otherBlockedProfile =
             db.collection(DriverKycRepository.COLLECTION_USERS)
               .whereEqualTo("userId", resolvedTargetUid)
+              .limit(5L)
               .get()
               .await()
               .documents
@@ -371,10 +391,120 @@ class AdminPortalRepository(
     }
   }
 
+  override fun observeVerificationConfig(): Flow<VerificationPublicConfig> = callbackFlow {
+    val user = auth.currentUser
+    if (user == null || !user.isEmailVerified || !user.email.orEmpty().equals(DriverKycRepository.ADMIN_EMAIL, ignoreCase = true)) {
+      trySend(VerificationPublicConfig())
+      close()
+      return@callbackFlow
+    }
+
+    val reg =
+      db.collection(PhoneVerificationRepository.COLLECTION_APP_CONFIG)
+        .document(PhoneVerificationRepository.DOC_VERIFICATION)
+        .addSnapshotListener { snapshot, error ->
+          if (error != null) {
+            if (auth.currentUser != null) {
+              handleFirestoreError(
+                error,
+                OperationType.GET,
+                "${PhoneVerificationRepository.COLLECTION_APP_CONFIG}/${PhoneVerificationRepository.DOC_VERIFICATION}",
+              )
+            }
+            trySend(VerificationPublicConfig())
+            return@addSnapshotListener
+          }
+          if (snapshot == null || !snapshot.exists()) {
+            trySend(VerificationPublicConfig())
+            return@addSnapshotListener
+          }
+          val enabled = snapshot.getBoolean("missedCallEnabled") == true
+          val did =
+            PhoneNumberHintHelper.normalizeMissedCallDidInput(
+              snapshot.getString("missedCallDidDisplay").orEmpty()
+            )
+          trySend(
+            VerificationPublicConfig(
+              missedCallEnabled = enabled,
+              missedCallDidDisplay = did,
+            )
+          )
+        }
+
+    awaitClose { reg.remove() }
+  }
+
+  override suspend fun saveVerificationConfig(
+    missedCallEnabled: Boolean,
+    rawDidNumber: String,
+  ): Result<VerificationPublicConfig> {
+    val path =
+      "${PhoneVerificationRepository.COLLECTION_APP_CONFIG}/${PhoneVerificationRepository.DOC_VERIFICATION}"
+    return try {
+      val adminUid = requireSignedInAdmin()
+      val normalizedDid = PhoneNumberHintHelper.normalizeMissedCallDidInput(rawDidNumber)
+      require(!missedCallEnabled || normalizedDid.isNotBlank()) {
+        "Enter a valid 10-digit Indian mobile or 1800 number to enable Missed Call verification."
+      }
+
+      db.collection(PhoneVerificationRepository.COLLECTION_APP_CONFIG)
+        .document(PhoneVerificationRepository.DOC_VERIFICATION)
+        .set(
+          mapOf(
+            "missedCallEnabled" to missedCallEnabled,
+            "missedCallDidDisplay" to normalizedDid,
+            "updatedBy" to adminUid,
+            "updatedAt" to FieldValue.serverTimestamp(),
+          )
+        )
+        .await()
+
+      Result.success(
+        VerificationPublicConfig(
+          missedCallEnabled = missedCallEnabled,
+          missedCallDidDisplay = normalizedDid,
+        )
+      )
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, path)
+      Result.failure(e)
+    }
+  }
+
+  override suspend fun rotateMissedCallWebhookSecret(): Result<RotatedWebhookSecretResult> {
+    return try {
+      requireSignedInAdmin()
+      functionsClient.adminRotateMissedCallSecret().mapCatching { json ->
+        val secret = json.optString("secret").trim()
+        require(secret.isNotBlank()) { "Server did not return a webhook secret." }
+        val projectId =
+          runCatching { db.app.options.projectId }.getOrNull().orEmpty().trim()
+        val serverUrl = json.optString("webhookUrl").trim()
+        val fallbackUrl =
+          if (projectId.isNotBlank()) {
+            "https://${BackendCutoverConfig.CLOUD_FUNCTIONS_REGION}-$projectId.cloudfunctions.net/missedCallWebhook?secret=$secret"
+          } else {
+            ""
+          }
+        RotatedWebhookSecretResult(
+          secret = secret,
+          webhookUrl = serverUrl.ifBlank { fallbackUrl },
+        )
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
   private companion object {
     const val COLLECTION_BLOCKED_USERS = "blocked_users"
     const val ACCOUNT_STATUS_ACTIVE = "active"
     const val ACCOUNT_STATUS_BLOCKED = "blocked"
+    const val MAX_ADMIN_DOCS_LIMIT = 100L
     val VALID_ROLES = setOf("rider", "driver")
     val VALID_DRIVER_STATUSES = setOf("none", "pending", "verified")
   }

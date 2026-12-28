@@ -93,6 +93,21 @@ interface LocalizedCopy {
   val missedCallDialogTitle: String
   val missedCallDialogBody: String
   val missedCallDialButton: String
+  val missedCallStartingLabel: String
+  val missedCallWaitingStatus: String
+  val missedCallCheckStatusButton: String
+  val missedCallExpiredMessage: String
+  val missedCallVerifiedBadge: String
+  val verificationRequiredNote: String
+  val manualPhoneConfirmTitle: String
+  val manualPhoneConfirmBody: String
+  val manualPhoneConfirmAction: String
+  val adminVerificationTitle: String
+  val adminVerificationSubtitle: String
+  val adminMissedCallSwitchLabel: String
+  val adminMissedCallDidLabel: String
+  val adminSaveVerificationButton: String
+  val adminGenerateWebhookSecretButton: String
   val phoneInputTitle: String
   val verifySimActionButton: String
   val zeroOtpTrustNote: String
@@ -479,31 +494,6 @@ interface LocalizedCopy {
   val authNetworkErrorDetail: String
   val authConsentErrorDetail: String
   val authRetryHint: String
-  // Automatic Phone OTP verification fallback
-  val authUsePhoneButton: String
-  val phoneFallbackBannerTitle: String
-  val phoneFallbackTitle: String
-  val phoneFallbackSubtitle: String
-  val phoneFallbackInputLabel: String
-  val phoneFallbackHintButton: String
-  val phoneFallbackSendOtpButton: String
-  val phoneFallbackSendingOtpLabel: String
-  val phoneFallbackOtpTitle: String
-  val phoneFallbackOtpSubtitlePrefix: String
-  val phoneFallbackOtpPlaceholder: String
-  val phoneFallbackVerifyOtpButton: String
-  val phoneFallbackVerifyingOtpLabel: String
-  val phoneFallbackResendOtpButton: String
-  val phoneFallbackResendInPrefix: String
-  val phoneFallbackChangeNumberButton: String
-  val phoneFallbackBackToGoogleButton: String
-  val phoneFallbackInvalidPhoneError: String
-  val phoneFallbackInvalidOtpError: String
-  val phoneFallbackNotEnabledError: String
-  val phoneFallbackQuotaExceededError: String
-  val phoneFallbackSha1Error: String
-  val phoneFallbackCodeSentToast: String
-  val phoneFallbackVerifiedToast: String
   // In-app update alert
   val updateAvailableTitle: String
   val updateAvailableSubtitlePrefix: String
@@ -895,8 +885,23 @@ private object HindiCopy : LocalizedCopy {
   override val demoSimActiveLabel = "चयनित"
   override val missedCallVerifyButton = "मिस कॉल से वेरीफाई करें"
   override val missedCallDialogTitle = "मिस कॉल वेरिफिकेशन"
-  override val missedCallDialogBody = "इस नंबर पर मिस कॉल दें — हमारा सिस्टम 3 सेकंड में आपका नंबर वेरीफाई कर लेगा:"
+  override val missedCallDialogBody = "नीचे दिए नंबर पर अपने मोबाइल से फ्री मिस कॉल दें — कॉल लगते ही सिस्टम अपने-आप नंबर वेरीफाई कर लेगा:"
   override val missedCallDialButton = "मिस कॉल दें (डायल करें)"
+  override val missedCallStartingLabel = "मिस कॉल सेशन शुरू हो रहा है..."
+  override val missedCallWaitingStatus = "आपकी मिस कॉल का इंतज़ार है..."
+  override val missedCallCheckStatusButton = "मैंने कॉल कर दी — अभी जांचें"
+  override val missedCallExpiredMessage = "मिस कॉल सेशन का समय समाप्त हो गया। कृपया दोबारा प्रयास करें।"
+  override val missedCallVerifiedBadge = "मिस कॉल से सत्यापित"
+  override val verificationRequiredNote = "आगे बढ़ने के लिए SIM चुनें या मिस कॉल से नंबर सत्यापित करें।"
+  override val manualPhoneConfirmTitle = "मोबाइल नंबर की पुष्टि करें"
+  override val manualPhoneConfirmBody = "क्या आप इस 10-अंकों के मोबाइल नंबर को अपने Google खाते और डिवाइस से मुफ्त जोड़ना चाहते हैं?"
+  override val manualPhoneConfirmAction = "हाँ, आगे बढ़ें"
+  override val adminVerificationTitle = "100% फ्री और मिस कॉल सत्यापन"
+  override val adminVerificationSubtitle = "Google Sign-In + SIM Picker हमेशा 100% फ्री हैं। यदि आपके पास रिसीवर नंबर है तो ही नीचे मिस कॉल चालू करें।"
+  override val adminMissedCallSwitchLabel = "मिस कॉल सत्यापन चालू करें"
+  override val adminMissedCallDidLabel = "मिस कॉल रिसीवर नंबर (+91 / 1800...)"
+  override val adminSaveVerificationButton = "सत्यापन सेटिंग सेव करें"
+  override val adminGenerateWebhookSecretButton = "वेबहुक सीक्रेट जनरेट / रोटेट करें"
   override val phoneInputTitle = "10 अंकों का नंबर"
   override val verifySimActionButton = "आगे बढ़ें"
   override val zeroOtpTrustNote = ""
@@ -1224,34 +1229,6 @@ private object HindiCopy : LocalizedCopy {
   override val authConsentErrorDetail =
     "Google लॉगिन विफल (कोड 12500): Firebase में Google Sign-In और Support Email जांचें।"
   override val authRetryHint = "पैकेज ID: com.desiride"
-  override val authUsePhoneButton = "मोबाइल नंबर (OTP) से लॉगिन करें"
-  override val phoneFallbackBannerTitle =
-    "Google लॉगिन पूरा नहीं हुआ — अब आप मोबाइल नंबर OTP से जारी रख सकते हैं।"
-  override val phoneFallbackTitle = "मोबाइल नंबर सत्यापन"
-  override val phoneFallbackSubtitle = "अपना 10 अंकों का भारतीय मोबाइल नंबर दर्ज करें। हम SMS द्वारा 6 अंकों का OTP भेजेंगे।"
-  override val phoneFallbackInputLabel = "मोबाइल नंबर"
-  override val phoneFallbackHintButton = "सिम से नंबर चुनें"
-  override val phoneFallbackSendOtpButton = "OTP भेजें"
-  override val phoneFallbackSendingOtpLabel = "OTP भेजा जा रहा है..."
-  override val phoneFallbackOtpTitle = "OTP दर्ज करें"
-  override val phoneFallbackOtpSubtitlePrefix = "6 अंकों का कोड इस नंबर पर भेजा गया:"
-  override val phoneFallbackOtpPlaceholder = "6 अंकों का OTP"
-  override val phoneFallbackVerifyOtpButton = "OTP सत्यापित करें"
-  override val phoneFallbackVerifyingOtpLabel = "सत्यापित किया जा रहा है..."
-  override val phoneFallbackResendOtpButton = "OTP दोबारा भेजें"
-  override val phoneFallbackResendInPrefix = "दोबारा भेजें"
-  override val phoneFallbackChangeNumberButton = "नंबर बदलें"
-  override val phoneFallbackBackToGoogleButton = "Google लॉगिन पर वापस जाएं"
-  override val phoneFallbackInvalidPhoneError = "कृपया सही 10 अंकों का भारतीय मोबाइल नंबर (6–9 से शुरू) दर्ज करें।"
-  override val phoneFallbackInvalidOtpError = "कृपया पूरा 6 अंकों का OTP दर्ज करें।"
-  override val phoneFallbackNotEnabledError =
-    "SMS OTP सेवा अभी उपलब्ध नहीं है। कृपया Google लॉगिन से जारी रखें।"
-  override val phoneFallbackQuotaExceededError =
-    "बहुत अधिक OTP अनुरोध हो चुके हैं। कृपया कुछ समय बाद फिर प्रयास करें।"
-  override val phoneFallbackSha1Error =
-    "अभी OTP सत्यापन पूरा नहीं हो सका। कृपया कुछ देर बाद फिर प्रयास करें या Google लॉगिन चुनें।"
-  override val phoneFallbackCodeSentToast = "OTP सफलतापूर्वक भेज दिया गया!"
-  override val phoneFallbackVerifiedToast = "मोबाइल नंबर सत्यापित हो गया!"
   override val updateAvailableTitle = "नया अपडेट उपलब्ध है!"
   override val updateAvailableSubtitlePrefix = "नया वर्जन तैयार है:"
   override val updateDownloadButton = "अपडेट डाउनलोड करें"
@@ -1280,7 +1257,7 @@ private object HindiCopy : LocalizedCopy {
   override val verifyByCallChip = "कॉल से जांचें"
   override val verifyByCallButton = "कॉल जांच"
   override val callVerifiedDoneBadge = "कॉल जांचा गया"
-  override val zeroCostVerificationNote = "बिना किसी SMS OTP शुल्क के तेज़ सत्यापन: Google अकाउंट + फ़ोन SIM चयन + बोर्डिंग PIN।"
+  override val zeroCostVerificationNote = "100% फ्री सत्यापन: Google अकाउंट + SIM नंबर पिकर (बिना किसी OTP शुल्क के) + बोर्डिंग PIN।"
   override val retrySearchButton = "फिर से खोजें"
   override val useTypedPlacePrefix = "चुनें:"
   override val samePickupDropError = "पिकअप और ड्रॉप कम से कम 100 मीटर अलग होने चाहिए।"
@@ -1473,10 +1450,25 @@ private object EnglishCopy : LocalizedCopy {
   override val simSlotNoSimLabel = "Type your 10-digit number below."
   override val demoSimButtonLabel = "Pick Number"
   override val demoSimActiveLabel = "Selected"
-  override val missedCallVerifyButton = "Verify via Missed Call (Flash Call)"
-  override val missedCallDialogTitle = "Missed Call (Flash Call) Verification"
-  override val missedCallDialogBody = "Give a free missed call to our number. The system will auto-verify your caller ID instantly:"
+  override val missedCallVerifyButton = "Verify via Missed Call"
+  override val missedCallDialogTitle = "Missed Call Verification"
+  override val missedCallDialogBody = "Place a free missed call from your mobile number to the verification number below. Your number will verify automatically:"
   override val missedCallDialButton = "Give Missed Call (Dial)"
+  override val missedCallStartingLabel = "Starting missed-call session..."
+  override val missedCallWaitingStatus = "Waiting for your missed call..."
+  override val missedCallCheckStatusButton = "I've Called — Check Now"
+  override val missedCallExpiredMessage = "Missed-call session expired. Please retry."
+  override val missedCallVerifiedBadge = "Verified via Missed Call"
+  override val verificationRequiredNote = "Verify your number via SIM Pick or Missed Call to continue."
+  override val manualPhoneConfirmTitle = "Confirm Mobile Number"
+  override val manualPhoneConfirmBody = "Bind this 10-digit mobile number to your Google account and device at ₹0 cost?"
+  override val manualPhoneConfirmAction = "Confirm & Continue"
+  override val adminVerificationTitle = "100% Free & Missed Call Verification"
+  override val adminVerificationSubtitle = "Google Sign-In + SIM Picker are always 100% free. Enable Missed Call below only if you configure a receiver DID number."
+  override val adminMissedCallSwitchLabel = "Enable Missed Call Verification"
+  override val adminMissedCallDidLabel = "Missed Call Receiver DID (+91 / 1800...)"
+  override val adminSaveVerificationButton = "Save Verification Settings"
+  override val adminGenerateWebhookSecretButton = "Generate / Rotate Webhook Secret"
   override val phoneInputTitle = "10-Digit Number"
   override val verifySimActionButton = "Continue"
   override val zeroOtpTrustNote = ""
@@ -1804,34 +1796,6 @@ private object EnglishCopy : LocalizedCopy {
   override val authConsentErrorDetail =
     "Google Sign-In failed (code 12500): Check Google provider & Support Email in Firebase Console."
   override val authRetryHint = "Package ID: com.desiride"
-  override val authUsePhoneButton = "Verify with Mobile Number (OTP)"
-  override val phoneFallbackBannerTitle =
-    "Google Sign-In did not complete — continue with mobile number OTP verification."
-  override val phoneFallbackTitle = "Phone Number Verification"
-  override val phoneFallbackSubtitle = "Enter your 10-digit Indian mobile number. We will send a 6-digit OTP via SMS."
-  override val phoneFallbackInputLabel = "Mobile Number"
-  override val phoneFallbackHintButton = "Pick SIM Number"
-  override val phoneFallbackSendOtpButton = "Send OTP"
-  override val phoneFallbackSendingOtpLabel = "Sending OTP..."
-  override val phoneFallbackOtpTitle = "Enter OTP Code"
-  override val phoneFallbackOtpSubtitlePrefix = "We sent a 6-digit code to"
-  override val phoneFallbackOtpPlaceholder = "6-digit OTP"
-  override val phoneFallbackVerifyOtpButton = "Verify OTP"
-  override val phoneFallbackVerifyingOtpLabel = "Verifying..."
-  override val phoneFallbackResendOtpButton = "Resend OTP"
-  override val phoneFallbackResendInPrefix = "Resend in"
-  override val phoneFallbackChangeNumberButton = "Change Number"
-  override val phoneFallbackBackToGoogleButton = "Back to Google Sign-In"
-  override val phoneFallbackInvalidPhoneError = "Please enter a valid 10-digit Indian mobile number starting with 6–9."
-  override val phoneFallbackInvalidOtpError = "Please enter the full 6-digit OTP code."
-  override val phoneFallbackNotEnabledError =
-    "SMS OTP service is temporarily unavailable. Please continue with Google Sign-In."
-  override val phoneFallbackQuotaExceededError =
-    "Too many OTP requests right now. Please wait a bit and try again."
-  override val phoneFallbackSha1Error =
-    "Could not complete OTP verification right now. Please try again shortly or use Google Sign-In."
-  override val phoneFallbackCodeSentToast = "OTP sent successfully!"
-  override val phoneFallbackVerifiedToast = "Phone number verified!"
   override val updateAvailableTitle = "New Update Available!"
   override val updateAvailableSubtitlePrefix = "A newer version is ready:"
   override val updateDownloadButton = "Download Update"
@@ -1860,7 +1824,7 @@ private object EnglishCopy : LocalizedCopy {
   override val verifyByCallChip = "Verify by Call"
   override val verifyByCallButton = "Call Check"
   override val callVerifiedDoneBadge = "Call Checked"
-  override val zeroCostVerificationNote = "Fast ₹0 verification: Google Sign-In + SIM phone picker + 4-digit Boarding PIN."
+  override val zeroCostVerificationNote = "100% Free verification: Google Sign-In + SIM Picker (zero SMS OTP fees) + 4-digit Boarding PIN."
   override val retrySearchButton = "Search Again"
   override val useTypedPlacePrefix = "Use"
   override val samePickupDropError = "Pickup and Drop must be at least 100 m apart."

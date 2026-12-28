@@ -14,6 +14,8 @@ import com.example.data.repository.AdminPortalRepository
 import com.example.data.repository.AdminUserDoc
 import com.example.data.repository.ComplaintGateway
 import com.example.data.repository.ComplaintRepository
+import com.example.data.repository.RotatedWebhookSecretResult
+import com.example.data.repository.VerificationPublicConfig
 import com.example.util.NetworkHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -76,6 +78,10 @@ data class AdminPortalUiState(
   val rideSearchQuery: String = "",
   val busyUserPhone: String? = null,
   val busyRideId: String? = null,
+  val verificationConfig: VerificationPublicConfig = VerificationPublicConfig(),
+  val isSavingVerificationConfig: Boolean = false,
+  val isRotatingWebhookSecret: Boolean = false,
+  val generatedWebhookSecret: RotatedWebhookSecretResult? = null,
   val statusMessage: String? = null,
   val errorMessage: String? = null,
 ) {
@@ -184,6 +190,7 @@ class AdminPortalViewModel(
   private var usersJob: Job? = null
   private var ridesJob: Job? = null
   private var complaintsJob: Job? = null
+  private var verificationConfigJob: Job? = null
 
   /**
    * Secret entry trigger. Only opens the vault re-auth gate when the signed-in
@@ -228,9 +235,11 @@ class AdminPortalViewModel(
     usersJob?.cancel()
     ridesJob?.cancel()
     complaintsJob?.cancel()
+    verificationConfigJob?.cancel()
     usersJob = null
     ridesJob = null
     complaintsJob = null
+    verificationConfigJob = null
     _uiState.update {
       AdminPortalUiState(
         isVisible = false,
@@ -281,6 +290,7 @@ class AdminPortalViewModel(
     usersJob?.cancel()
     ridesJob?.cancel()
     complaintsJob?.cancel()
+    verificationConfigJob?.cancel()
 
     _uiState.update {
       it.copy(
@@ -343,6 +353,17 @@ class AdminPortalViewModel(
             }
         }
     }
+
+    verificationConfigJob =
+      viewModelScope.launch {
+        repo.observeVerificationConfig()
+          .catch { error ->
+            if (error is CancellationException) throw error
+          }
+          .collect { cfg ->
+            _uiState.update { it.copy(verificationConfig = cfg) }
+          }
+      }
   }
 
   fun updateUserRole(
@@ -471,10 +492,83 @@ class AdminPortalViewModel(
     }
   }
 
+  fun saveVerificationConfig(
+    context: Context,
+    enabled: Boolean,
+    rawDidNumber: String,
+    successNotice: String,
+  ) {
+    val repo = repository ?: return
+    if (!onlineChecker(context)) {
+      _uiState.update { it.copy(errorMessage = "Offline — please reconnect to save verification settings.") }
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(isSavingVerificationConfig = true, errorMessage = null, statusMessage = null) }
+      val result = repo.saveVerificationConfig(enabled, rawDidNumber)
+      result
+        .onSuccess { updated ->
+          _uiState.update {
+            it.copy(
+              isSavingVerificationConfig = false,
+              verificationConfig = updated,
+              statusMessage = successNotice,
+            )
+          }
+        }
+        .onFailure { err ->
+          _uiState.update {
+            it.copy(
+              isSavingVerificationConfig = false,
+              errorMessage = err.localizedMessage ?: "Could not save verification settings.",
+            )
+          }
+        }
+    }
+  }
+
+  fun rotateWebhookSecret(
+    context: Context,
+    successNotice: String,
+  ) {
+    val repo = repository ?: return
+    if (!onlineChecker(context)) {
+      _uiState.update { it.copy(errorMessage = "Offline — please reconnect to generate webhook secret.") }
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(isRotatingWebhookSecret = true, errorMessage = null, statusMessage = null) }
+      val result = repo.rotateMissedCallWebhookSecret()
+      result
+        .onSuccess { rotated ->
+          _uiState.update {
+            it.copy(
+              isRotatingWebhookSecret = false,
+              generatedWebhookSecret = rotated,
+              statusMessage = successNotice,
+            )
+          }
+        }
+        .onFailure { err ->
+          _uiState.update {
+            it.copy(
+              isRotatingWebhookSecret = false,
+              errorMessage = err.localizedMessage ?: "Could not generate webhook secret.",
+            )
+          }
+        }
+    }
+  }
+
+  fun dismissGeneratedWebhookSecret() {
+    _uiState.update { it.copy(generatedWebhookSecret = null) }
+  }
+
   override fun onCleared() {
     usersJob?.cancel()
     ridesJob?.cancel()
     complaintsJob?.cancel()
+    verificationConfigJob?.cancel()
     super.onCleared()
   }
 

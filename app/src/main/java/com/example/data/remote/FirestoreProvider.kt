@@ -35,7 +35,7 @@ object FirestoreProvider {
             val settings = firestoreSettings {
               setLocalCacheSettings(
                 persistentCacheSettings {
-                  setSizeBytes(50L * 1024L * 1024L)
+                  setSizeBytes(100L * 1024L * 1024L)
                 }
               )
             }

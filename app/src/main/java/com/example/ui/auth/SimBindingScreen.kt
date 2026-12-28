@@ -36,6 +36,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import java.util.Locale
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -137,6 +139,9 @@ fun SimBindingScreen(
   onTermsAcceptedChanged: (Boolean) -> Unit = {},
   onSwitchGoogleAccount: (() -> Unit)? = null,
   onRetryExistingAccountCheck: (() -> Unit)? = null,
+  onStartMissedCallClick: () -> Unit = {},
+  onCheckMissedCallStatusClick: () -> Unit = {},
+  onDismissMissedCallClick: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val ctx = LocalContext.current
@@ -144,8 +149,8 @@ fun SimBindingScreen(
   val copy = localizedCopy(language)
   val snackbarHostState = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
-  var showManualConfirmDialog by remember { mutableStateOf(false) }
   var openLegalDoc by remember { mutableStateOf<LegalPolicies.LegalDocumentType?>(null) }
+  var showManualConfirmDialog by remember { mutableStateOf(false) }
 
   when (openLegalDoc) {
     LegalPolicies.LegalDocumentType.TERMS -> {
@@ -277,15 +282,16 @@ fun SimBindingScreen(
               copy = copy,
               onPickFromDeviceClick = launchPhoneHintPicker,
               onPhoneNumberChanged = onPhoneNumberChanged,
-              onSwitchGoogleAccount = onSwitchGoogleAccount,
-              onRetryExistingAccountCheck = onRetryExistingAccountCheck,
               onConfirmPhoneClick = {
-                if (!uiState.isPhoneValid || uiState.phoneHintSelected) {
-                  onConfirmPhoneClick()
-                } else {
+                if (!uiState.isCurrentNumberVerified && !uiState.isMissedCallAvailable && uiState.isPhoneValid) {
                   showManualConfirmDialog = true
+                } else {
+                  onConfirmPhoneClick()
                 }
               },
+              onSwitchGoogleAccount = onSwitchGoogleAccount,
+              onRetryExistingAccountCheck = onRetryExistingAccountCheck,
+              onStartMissedCallClick = onStartMissedCallClick,
             )
           }
         }
@@ -295,7 +301,7 @@ fun SimBindingScreen(
     }
   }
 
-  if (showManualConfirmDialog && uiState.isPhoneValid) {
+  if (showManualConfirmDialog) {
     AlertDialog(
       onDismissRequest = { showManualConfirmDialog = false },
       icon = {
@@ -308,7 +314,7 @@ fun SimBindingScreen(
       },
       title = {
         Text(
-          text = copy.manualConfirmDialogTitle,
+          text = copy.manualPhoneConfirmTitle,
           style = MaterialTheme.typography.titleLarge,
           fontWeight = FontWeight.Bold,
           textAlign = TextAlign.Center,
@@ -316,29 +322,28 @@ fun SimBindingScreen(
       },
       text = {
         Column(
+          verticalArrangement = Arrangement.spacedBy(10.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(12.dp),
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().testTag("manual_phone_confirm_dialog"),
         ) {
           Text(
-            text = copy.manualConfirmDialogBody,
+            text = copy.manualPhoneConfirmBody,
             style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
           )
           Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
-            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth(),
           ) {
             Text(
               text = PhoneNumberHintHelper.formatIndianDisplay(uiState.phoneNumberInput),
-              style = MaterialTheme.typography.headlineSmall,
+              style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.ExtraBold,
               color = MaterialTheme.colorScheme.onPrimaryContainer,
               textAlign = TextAlign.Center,
-              modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+              modifier = Modifier.padding(12.dp),
             )
           }
         }
@@ -352,17 +357,39 @@ fun SimBindingScreen(
           shape = RoundedCornerShape(12.dp),
           modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_manual_phone_button"),
         ) {
-          Text(text = copy.manualConfirmYesButton, fontWeight = FontWeight.Bold)
+          Text(copy.manualPhoneConfirmAction, fontWeight = FontWeight.Bold)
         }
       },
       dismissButton = {
         TextButton(
           onClick = { showManualConfirmDialog = false },
-          modifier = Modifier.heightIn(min = 48.dp),
+          modifier = Modifier.heightIn(min = 48.dp).testTag("cancel_manual_phone_button"),
         ) {
-          Text(text = copy.manualConfirmEditButton, fontWeight = FontWeight.Bold)
+          Text(copy.dialogCancel, fontWeight = FontWeight.Bold)
         }
       },
+    )
+  }
+
+  if (uiState.missedCallDialogVisible) {
+    MissedCallVerificationDialog(
+      uiState = uiState,
+      copy = copy,
+      onDialDid = { dialNumber ->
+        val intent =
+          android.content.Intent(
+            android.content.Intent.ACTION_DIAL,
+            android.net.Uri.parse("tel:$dialNumber"),
+          )
+        try {
+          ctx.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+          scope.launch { snackbarHostState.showSnackbar(copy.dialerErrorText) }
+        }
+      },
+      onCheckStatusClick = onCheckMissedCallStatusClick,
+      onRetryClick = onStartMissedCallClick,
+      onDismiss = onDismissMissedCallClick,
     )
   }
 }
@@ -419,6 +446,7 @@ private fun StageAPhoneHintContent(
   onConfirmPhoneClick: () -> Unit,
   onSwitchGoogleAccount: (() -> Unit)? = null,
   onRetryExistingAccountCheck: (() -> Unit)? = null,
+  onStartMissedCallClick: () -> Unit = {},
 ) {
   val isHindi = language == AppLanguage.HINDI
   HeroSecurityCard(copy = copy)
@@ -487,14 +515,20 @@ private fun StageAPhoneHintContent(
     }
   }
 
-  // Unified Phone Verification Card (Google Instant Picker + Manual Fallback)
+  // Unified 100% Free Phone Verification Card (Google Phone Hint + Optional Admin-Enabled Missed Call)
+  val verifiedMethodLabel =
+    if (uiState.verificationMethod == PhoneVerificationMethod.MISSED_CALL) {
+      copy.missedCallVerifiedBadge
+    } else {
+      copy.phoneVerifiedViaGoogleChip
+    }
   Card(
     shape = RoundedCornerShape(20.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     border =
       BorderStroke(
         1.5.dp,
-        if (uiState.phoneHintSelected) VerifiedBadgeFg
+        if (uiState.isCurrentNumberVerified) VerifiedBadgeFg
         else MaterialTheme.colorScheme.outlineVariant,
       ),
     elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
@@ -504,7 +538,7 @@ private fun StageAPhoneHintContent(
       modifier = Modifier.padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-      if (uiState.phoneHintSelected) {
+      if (uiState.isCurrentNumberVerified) {
         Surface(
           shape = RoundedCornerShape(14.dp),
           color = VerifiedBadgeBg,
@@ -529,7 +563,7 @@ private fun StageAPhoneHintContent(
               )
               Column {
                 Text(
-                  text = copy.phoneVerifiedViaGoogleChip,
+                  text = verifiedMethodLabel,
                   style = MaterialTheme.typography.labelSmall,
                   fontWeight = FontWeight.Bold,
                   color = VerifiedBadgeFg,
@@ -595,7 +629,7 @@ private fun StageAPhoneHintContent(
         }
       }
 
-      AnimatedVisibility(visible = uiState.phoneHintUnavailableNotice && !uiState.phoneHintSelected) {
+      AnimatedVisibility(visible = uiState.phoneHintUnavailableNotice && !uiState.isCurrentNumberVerified) {
         Surface(
           shape = RoundedCornerShape(12.dp),
           color = MaterialTheme.colorScheme.surfaceVariant,
@@ -660,74 +694,32 @@ private fun StageAPhoneHintContent(
         )
       }
 
-      val clickCtx = LocalContext.current
-      var showMissedCallDialog by remember { mutableStateOf(false) }
-      OutlinedButton(
-        onClick = { showMissedCallDialog = true },
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary),
-        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-          contentColor = MaterialTheme.colorScheme.secondary
-        ),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("missed_call_verify_button"),
+      AnimatedVisibility(
+        visible = uiState.isPhoneValid && !uiState.isCurrentNumberVerified && uiState.isMissedCallAvailable,
       ) {
-        Icon(
-          imageVector = Icons.Rounded.PhoneAndroid,
-          contentDescription = null,
-          modifier = Modifier.size(18.dp),
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(copy.missedCallVerifyButton, fontWeight = FontWeight.Bold)
-      }
-
-      if (showMissedCallDialog) {
-        AlertDialog(
-          onDismissRequest = { showMissedCallDialog = false },
-          title = { Text(copy.missedCallDialogTitle, fontWeight = FontWeight.Bold) },
-          text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-              Text(copy.missedCallDialogBody, style = MaterialTheme.typography.bodyMedium)
-              Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Text(
-                  text = "+91 1800 555 3333",
-                  style = MaterialTheme.typography.titleMedium,
-                  fontWeight = FontWeight.ExtraBold,
-                  color = MaterialTheme.colorScheme.primary,
-                  textAlign = TextAlign.Center,
-                  modifier = Modifier.padding(12.dp),
-                )
-              }
-            }
-          },
-          confirmButton = {
-            Button(
-              onClick = {
-                showMissedCallDialog = false
-                val intent = android.content.Intent(android.content.Intent.ACTION_DIAL, android.net.Uri.parse("tel:18005553333"))
-                try {
-                  clickCtx.startActivity(intent)
-                } catch (_: ActivityNotFoundException) {
-                  // Fallback
-                }
-              },
-              modifier = Modifier.heightIn(min = 48.dp).testTag("missed_call_dial_button"),
-            ) {
-              Text(copy.missedCallDialButton, fontWeight = FontWeight.Bold)
-            }
-          },
-          dismissButton = {
-            TextButton(
-              onClick = { showMissedCallDialog = false },
-              modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-              Text(copy.closeButton)
-            }
-          },
-        )
+        OutlinedButton(
+          onClick = onStartMissedCallClick,
+          enabled = !uiState.isStartingMissedCall && !uiState.isCheckingExistingAccount,
+          shape = RoundedCornerShape(14.dp),
+          border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary),
+          colors =
+            ButtonDefaults.outlinedButtonColors(
+              contentColor = MaterialTheme.colorScheme.secondary,
+            ),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .testTag("missed_call_verify_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Call,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(copy.missedCallVerifyButton, fontWeight = FontWeight.Bold)
+        }
       }
     }
   }
@@ -760,6 +752,34 @@ private fun StageAPhoneHintContent(
         )
         Text(
           text = inlineErrorText,
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onErrorContainer,
+        )
+      }
+    }
+  }
+
+  AnimatedVisibility(visible = uiState.verificationRequiredError && !uiState.isCurrentNumberVerified) {
+    Card(
+      shape = RoundedCornerShape(16.dp),
+      colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+      border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.error),
+      modifier = Modifier.fillMaxWidth().testTag("phone_verification_required_card"),
+    ) {
+      Row(
+        modifier = Modifier.padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.ErrorOutline,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.error,
+          modifier = Modifier.size(24.dp),
+        )
+        Text(
+          text = copy.verificationRequiredNote,
           style = MaterialTheme.typography.bodyMedium,
           fontWeight = FontWeight.Bold,
           color = MaterialTheme.colorScheme.onErrorContainer,
@@ -897,14 +917,14 @@ private fun StageAProfileSecuritySetupContent(
     }
 
     // Confirmed phone pill with single concise Edit button
-    val isGoogleVerified = uiState.phoneHintSelected
+    val isPhoneVerified = uiState.isCurrentNumberVerified
     Surface(
       shape = RoundedCornerShape(14.dp),
-      color = if (isGoogleVerified) VerifiedBadgeBg else MaterialTheme.colorScheme.secondaryContainer,
+      color = if (isPhoneVerified) VerifiedBadgeBg else MaterialTheme.colorScheme.secondaryContainer,
       border =
         BorderStroke(
           1.dp,
-          if (isGoogleVerified) VerifiedBadgeFg.copy(alpha = 0.4f)
+          if (isPhoneVerified) VerifiedBadgeFg.copy(alpha = 0.4f)
           else MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f),
         ),
       modifier = Modifier.fillMaxWidth(),
@@ -920,16 +940,16 @@ private fun StageAProfileSecuritySetupContent(
           modifier = Modifier.weight(1f),
         ) {
           Icon(
-            imageVector = if (isGoogleVerified) Icons.Rounded.VerifiedUser else Icons.Rounded.PhoneAndroid,
+            imageVector = if (isPhoneVerified) Icons.Rounded.VerifiedUser else Icons.Rounded.PhoneAndroid,
             contentDescription = null,
-            tint = if (isGoogleVerified) VerifiedBadgeFg else MaterialTheme.colorScheme.onSecondaryContainer,
+            tint = if (isPhoneVerified) VerifiedBadgeFg else MaterialTheme.colorScheme.onSecondaryContainer,
             modifier = Modifier.size(20.dp),
           )
           Text(
             text = PhoneNumberHintHelper.formatIndianDisplay(uiState.phoneNumberInput),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.ExtraBold,
-            color = if (isGoogleVerified) VerifiedBadgeFg else MaterialTheme.colorScheme.onSecondaryContainer,
+            color = if (isPhoneVerified) VerifiedBadgeFg else MaterialTheme.colorScheme.onSecondaryContainer,
           )
         }
         TextButton(
@@ -1636,4 +1656,174 @@ private fun PhoneInputSection(
           .testTag("phone_number_input"),
     )
   }
+}
+
+@Composable
+private fun MissedCallVerificationDialog(
+  uiState: SimBindingUiState,
+  copy: LocalizedCopy,
+  onDialDid: (String) -> Unit,
+  onCheckStatusClick: () -> Unit,
+  onRetryClick: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    icon = {
+      Icon(
+        imageVector = Icons.Rounded.Call,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(28.dp),
+      )
+    },
+    title = {
+      Text(
+        text = copy.missedCallDialogTitle,
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+        textAlign = TextAlign.Center,
+      )
+    },
+    text = {
+      Column(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxWidth().testTag("missed_call_dialog"),
+      ) {
+        if (uiState.isStartingMissedCall) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(vertical = 8.dp),
+          ) {
+            CircularProgressIndicator(
+              color = MaterialTheme.colorScheme.primary,
+              strokeWidth = 2.5.dp,
+              modifier = Modifier.size(24.dp),
+            )
+            Text(
+              text = copy.missedCallStartingLabel,
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        } else {
+          Text(
+            text = copy.missedCallDialogBody,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          val dialNumber = uiState.missedCallDialNumber
+          if (!dialNumber.isNullOrBlank()) {
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = MaterialTheme.colorScheme.primaryContainer,
+              border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = dialNumber,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(14.dp).testTag("missed_call_did_text"),
+              )
+            }
+          }
+          if (!dialNumber.isNullOrBlank() && !uiState.missedCallExpired) {
+            val mins = (uiState.missedCallRemainingSeconds.coerceAtLeast(0)) / 60
+            val secs = (uiState.missedCallRemainingSeconds.coerceAtLeast(0)) % 60
+            val timerLabel = String.format(Locale.US, "%02d:%02d", mins, secs)
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = VerifiedBadgeBg,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+              ) {
+                Text(
+                  text = "${copy.missedCallWaitingStatus} ($timerLabel)",
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Bold,
+                  color = VerifiedBadgeFg,
+                  modifier = Modifier.testTag("missed_call_countdown_text"),
+                )
+              }
+            }
+          }
+          if (!uiState.missedCallErrorMessage.isNullOrBlank()) {
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = MaterialTheme.colorScheme.errorContainer,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = uiState.missedCallErrorMessage,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(10.dp).testTag("missed_call_error_text"),
+              )
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      val dialNumber = uiState.missedCallDialNumber
+      if (!uiState.isStartingMissedCall && !uiState.missedCallExpired && !dialNumber.isNullOrBlank()) {
+        Button(
+          onClick = { onDialDid(dialNumber) },
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.heightIn(min = 48.dp).testTag("missed_call_dial_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Call,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(copy.missedCallDialButton, fontWeight = FontWeight.Bold)
+        }
+      } else if (!uiState.isStartingMissedCall && (uiState.missedCallExpired || !uiState.missedCallErrorMessage.isNullOrBlank())) {
+        Button(
+          onClick = onRetryClick,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.heightIn(min = 48.dp).testTag("missed_call_retry_button"),
+        ) {
+          Text(copy.missedCallVerifyButton, fontWeight = FontWeight.Bold)
+        }
+      }
+    },
+    dismissButton = {
+      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (!uiState.isStartingMissedCall && !uiState.missedCallExpired && !uiState.missedCallToken.isNullOrBlank()) {
+          TextButton(
+            onClick = onCheckStatusClick,
+            enabled = !uiState.isCheckingMissedCall,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("missed_call_check_button"),
+          ) {
+            if (uiState.isCheckingMissedCall) {
+              CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+            } else {
+              Text(copy.missedCallCheckStatusButton, fontWeight = FontWeight.Bold)
+            }
+          }
+        }
+        TextButton(
+          onClick = onDismiss,
+          modifier = Modifier.heightIn(min = 48.dp).testTag("missed_call_close_button"),
+        ) {
+          Text(copy.closeButton, fontWeight = FontWeight.Bold)
+        }
+      }
+    },
+  )
 }

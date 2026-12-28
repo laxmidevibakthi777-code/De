@@ -2,9 +2,9 @@ package com.example.data.repository
 
 import android.content.Context
 import androidx.annotation.Keep
-import com.example.R
 import com.example.data.model.GeoPointData
 import com.example.data.model.VehicleType
+import com.example.data.remote.FirestoreProvider
 import com.example.data.remote.OperationType
 import com.example.data.remote.handleFirestoreError
 import com.google.firebase.Timestamp
@@ -80,12 +80,15 @@ interface DriverPresenceGateway {
 
 class DriverPresenceRepository(
   private val context: Context,
-  private val db: FirebaseFirestore =
-    FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id)),
+  private val db: FirebaseFirestore = FirestoreProvider.getDatabase(context.applicationContext),
   private val auth: FirebaseAuth = FirebaseAuth.getInstance(),
 ) : DriverPresenceGateway {
 
-  private var ensuredMarkerUid: String? = null
+  private val prefs by lazy {
+    context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+  }
+
+  @Volatile private var ensuredMarkerUid: String? = null
 
   private fun requireUserId(): String =
     auth.currentUser?.uid?.takeIf { it.isNotBlank() }
@@ -99,7 +102,10 @@ class DriverPresenceRepository(
       return@callbackFlow
     }
 
-    val query = db.collection(COLLECTION_DRIVER_PRESENCE).whereEqualTo("isOnline", true)
+    val query =
+      db.collection(COLLECTION_DRIVER_PRESENCE)
+        .whereEqualTo("isOnline", true)
+        .limit(MAX_ONLINE_DRIVERS_LIMIT)
     val reg =
       query.addSnapshotListener { snapshot, error ->
         if (error != null) {
@@ -133,7 +139,10 @@ class DriverPresenceRepository(
     userId: String,
     verifiedPhoneNumber: String,
   ): Result<Unit> {
-    if (ensuredMarkerUid == userId) return Result.success(Unit)
+    if (ensuredMarkerUid == userId || prefs.getString(KEY_ENSURED_MARKER_UID, "") == userId) {
+      ensuredMarkerUid = userId
+      return Result.success(Unit)
+    }
     val path = "$COLLECTION_APPROVED_DRIVERS/$userId"
     return try {
       val uid = requireUserId()
@@ -150,6 +159,7 @@ class DriverPresenceRepository(
         ref.set(payload).await()
       }
       ensuredMarkerUid = uid
+      prefs.edit().putString(KEY_ENSURED_MARKER_UID, uid).apply()
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e
@@ -233,5 +243,8 @@ class DriverPresenceRepository(
   companion object {
     const val COLLECTION_APPROVED_DRIVERS = "approved_drivers"
     const val COLLECTION_DRIVER_PRESENCE = "driver_presence"
+    const val MAX_ONLINE_DRIVERS_LIMIT = 40L
+    private const val PREFS_NAME = "desiride_driver_presence_prefs"
+    private const val KEY_ENSURED_MARKER_UID = "ensured_marker_uid"
   }
 }

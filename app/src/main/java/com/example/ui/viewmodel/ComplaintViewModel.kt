@@ -93,9 +93,18 @@ class ComplaintViewModel(
   private var participantsJob: Job? = null
   private var observedUserId: String? = null
   private var observedDriverHistoryUid: String? = null
+  private var configuredUserId: String = ""
+  private var configuredIsDriverOrAdmin: Boolean = false
+  private var latestOpenedRiderBookings: List<UserBookingDoc> = emptyList()
+  private var latestOpenedDriverActiveRide: RideDoc? = null
+
+  fun configureLazyObservation(userId: String, isDriverOrAdmin: Boolean) {
+    configuredUserId = userId.trim()
+    configuredIsDriverOrAdmin = isDriverOrAdmin
+  }
 
   fun startObservingMyComplaints(userId: String) {
-    if (userId.isBlank() || observedUserId == userId) return
+    if (userId.isBlank() || (observedUserId == userId && myComplaintsJob?.isActive == true)) return
     val repo = complaintRepository ?: return
     observedUserId = userId
     _uiState.update { it.copy(isLoadingComplaints = true) }
@@ -124,7 +133,7 @@ class ComplaintViewModel(
   }
 
   fun startObservingDriverHistory(driverUserId: String) {
-    if (driverUserId.isBlank() || observedDriverHistoryUid == driverUserId) return
+    if (driverUserId.isBlank() || (observedDriverHistoryUid == driverUserId && driverHistoryJob?.isActive == true)) return
     val repo = driverRideRepository ?: return
     observedDriverHistoryUid = driverUserId
 
@@ -136,7 +145,20 @@ class ComplaintViewModel(
             if (error is CancellationException) throw error
           }
           .collect { rides ->
-            _uiState.update { it.copy(driverRideHistory = rides) }
+            _uiState.update { state ->
+              val updatedOptions =
+                if (state.isVisible && state.reporterRole == "driver") {
+                  buildRideOptions(
+                    role = "driver",
+                    riderBookings = latestOpenedRiderBookings,
+                    driverActiveRide = latestOpenedDriverActiveRide,
+                    driverHistory = rides,
+                  )
+                } else {
+                  state.rideOptions
+                }
+              state.copy(driverRideHistory = rides, rideOptions = updatedOptions)
+            }
           }
       }
   }
@@ -153,6 +175,17 @@ class ComplaintViewModel(
     preselectAgainstUserId: String? = null,
   ) {
     val cleanRole = if (reporterRole == "driver") "driver" else "rider"
+    latestOpenedRiderBookings = riderBookings
+    latestOpenedDriverActiveRide = driverActiveRide
+
+    val effectiveUserId = configuredUserId.ifBlank { driverUserId.trim() }
+    if (effectiveUserId.isNotBlank()) {
+      startObservingMyComplaints(effectiveUserId)
+      if (cleanRole == "driver" || configuredIsDriverOrAdmin) {
+        startObservingDriverHistory(driverUserId.trim().ifBlank { effectiveUserId })
+      }
+    }
+
     val options =
       buildRideOptions(
         role = cleanRole,
@@ -199,7 +232,14 @@ class ComplaintViewModel(
 
   fun closeComplaints() {
     participantsJob?.cancel()
-    _uiState.update { it.copy(isVisible = false, errorMessage = null) }
+    participantsJob = null
+    myComplaintsJob?.cancel()
+    myComplaintsJob = null
+    observedUserId = null
+    driverHistoryJob?.cancel()
+    driverHistoryJob = null
+    observedDriverHistoryUid = null
+    _uiState.update { it.copy(isVisible = false, isLoadingComplaints = false, errorMessage = null) }
   }
 
   fun selectTab(tab: ComplaintSheetTab) {

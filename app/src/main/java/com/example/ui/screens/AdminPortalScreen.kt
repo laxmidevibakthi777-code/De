@@ -27,11 +27,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PhoneForwarded
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.People
@@ -56,6 +60,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,7 +72,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,6 +89,7 @@ import com.example.ui.theme.SeatAvailableGreen
 import com.example.ui.theme.SeatLowAmber
 import com.example.ui.theme.VerifiedBadgeBg
 import com.example.ui.theme.VerifiedBadgeFg
+import com.example.util.UpiPaymentHelper
 import com.example.data.model.ComplaintDoc
 import com.example.data.model.ComplaintStatus
 import com.example.ui.viewmodel.AdminComplaintFilter
@@ -116,6 +124,9 @@ fun AdminPortalScreen(
   onComplaintFilterChange: (AdminComplaintFilter) -> Unit = {},
   onComplaintSearchChange: (String) -> Unit = {},
   onUpdateComplaintStatus: (ComplaintDoc, ComplaintStatus, String) -> Unit = { _, _, _ -> },
+  onSaveVerificationConfig: (Boolean, String) -> Unit = { _, _ -> },
+  onRotateWebhookSecret: () -> Unit = {},
+  onDismissGeneratedSecret: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   BackHandler { onLockAndExit() }
@@ -293,7 +304,11 @@ fun AdminPortalScreen(
             totalKycCount = driverUiState.adminApplications.size,
             adminEmail = adminEmail,
             isHindi = isHindi,
+            copy = copy,
             onJumpTab = onSelectTab,
+            onSaveVerificationConfig = onSaveVerificationConfig,
+            onRotateWebhookSecret = onRotateWebhookSecret,
+            onDismissGeneratedSecret = onDismissGeneratedSecret,
           )
 
         AdminPortalTab.KYC ->
@@ -555,8 +570,23 @@ private fun AdminOverviewTab(
   totalKycCount: Int,
   adminEmail: String,
   isHindi: Boolean,
+  copy: LocalizedCopy,
   onJumpTab: (AdminPortalTab) -> Unit,
+  onSaveVerificationConfig: (Boolean, String) -> Unit,
+  onRotateWebhookSecret: () -> Unit,
+  onDismissGeneratedSecret: () -> Unit,
 ) {
+  val context = LocalContext.current
+  var missedCallToggleDraft by remember(portalState.verificationConfig.missedCallEnabled) {
+    mutableStateOf(portalState.verificationConfig.missedCallEnabled)
+  }
+  var missedCallDidDraft by remember(portalState.verificationConfig.missedCallDidDisplay) {
+    mutableStateOf(portalState.verificationConfig.missedCallDidDisplay)
+  }
+  var copiedFeedbackLabel by remember(portalState.generatedWebhookSecret) {
+    mutableStateOf<String?>(null)
+  }
+
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
       modifier = Modifier.widthIn(max = 640.dp).fillMaxSize().testTag("admin_overview_list"),
@@ -696,6 +726,238 @@ private fun AdminOverviewTab(
                 text = if (isHindi) "यूज़र डायरेक्टरी और भूमिकाएं" else "Manage Users & Roles",
                 fontWeight = FontWeight.Bold,
               )
+            }
+          }
+        }
+      }
+
+      item {
+        val isMissedCallReady = portalState.verificationConfig.isMissedCallReady
+        Card(
+          shape = RoundedCornerShape(18.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+          modifier = Modifier.fillMaxWidth().testTag("admin_verification_settings_card"),
+        ) {
+          Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.PhoneForwarded,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = copy.adminVerificationTitle,
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+              Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (isMissedCallReady) VerifiedBadgeBg else MaterialTheme.colorScheme.secondaryContainer,
+              ) {
+                Text(
+                  text =
+                    if (isMissedCallReady) {
+                      if (isHindi) "मिस कॉल चालू" else "Missed Call Active"
+                    } else {
+                      if (isHindi) "100% फ्री मोड" else "100% Free Active"
+                    },
+                  style = MaterialTheme.typography.labelSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = if (isMissedCallReady) VerifiedBadgeFg else MaterialTheme.colorScheme.onSecondaryContainer,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+              }
+            }
+
+            Text(
+              text = copy.adminVerificationSubtitle,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = copy.adminMissedCallSwitchLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f).padding(end = 12.dp),
+              )
+              Switch(
+                checked = missedCallToggleDraft,
+                onCheckedChange = { missedCallToggleDraft = it },
+                modifier = Modifier.testTag("admin_missed_call_toggle"),
+              )
+            }
+
+            OutlinedTextField(
+              value = missedCallDidDraft,
+              onValueChange = { missedCallDidDraft = it.take(24) },
+              label = { Text(copy.adminMissedCallDidLabel) },
+              placeholder = { Text("+91 80456 78901 / 1800...") },
+              singleLine = true,
+              enabled = !portalState.isSavingVerificationConfig,
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth().testTag("admin_missed_call_did_input"),
+            )
+
+            Button(
+              onClick = {
+                onSaveVerificationConfig(missedCallToggleDraft, missedCallDidDraft.trim())
+              },
+              enabled = !portalState.isSavingVerificationConfig,
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("admin_save_missed_call_button"),
+            ) {
+              if (portalState.isSavingVerificationConfig) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(18.dp),
+                  strokeWidth = 2.dp,
+                  color = MaterialTheme.colorScheme.onPrimary,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+              }
+              Text(
+                text = copy.adminSaveVerificationButton,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+
+            HorizontalDivider()
+
+            OutlinedButton(
+              onClick = onRotateWebhookSecret,
+              enabled = !portalState.isRotatingWebhookSecret,
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("admin_rotate_webhook_secret_button"),
+            ) {
+              if (portalState.isRotatingWebhookSecret) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(18.dp),
+                  strokeWidth = 2.dp,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+              } else {
+                Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+              }
+              Text(
+                text = copy.adminGenerateWebhookSecretButton,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+
+            portalState.generatedWebhookSecret?.let { generated ->
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth().testTag("admin_generated_secret_card"),
+              ) {
+                Column(
+                  modifier = Modifier.padding(12.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                  ) {
+                    Text(
+                      text = if (isHindi) "नया वेबहुक कॉन्फ़िग (अभी कॉपी करें)" else "New Webhook Credentials (Copy Now)",
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                      onClick = onDismissGeneratedSecret,
+                      modifier = Modifier.testTag("admin_dismiss_secret_button"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = copy.dialogClose,
+                      )
+                    }
+                  }
+
+                  Text(
+                    text = if (isHindi) "Webhook URL:" else "Webhook URL:",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                  )
+                  Text(
+                    text = generated.webhookUrl,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.testTag("admin_generated_webhook_url"),
+                  )
+                  OutlinedButton(
+                    onClick = {
+                      if (UpiPaymentHelper.copyToClipboard(context, "Missed Call Webhook URL", generated.webhookUrl)) {
+                        copiedFeedbackLabel = if (isHindi) "Webhook URL कॉपी हुआ" else "Webhook URL copied"
+                      }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("admin_copy_webhook_url_button"),
+                  ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (isHindi) "Webhook URL कॉपी करें" else "Copy Webhook URL", fontWeight = FontWeight.SemiBold)
+                  }
+
+                  Text(
+                    text = if (isHindi) "Webhook Secret (x-desiride-secret):" else "Webhook Secret (x-desiride-secret):",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                  )
+                  Text(
+                    text = generated.secret,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.testTag("admin_generated_webhook_secret"),
+                  )
+                  OutlinedButton(
+                    onClick = {
+                      if (UpiPaymentHelper.copyToClipboard(context, "Missed Call Webhook Secret", generated.secret)) {
+                        copiedFeedbackLabel = if (isHindi) "Webhook Secret कॉपी हुआ" else "Webhook Secret copied"
+                      }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("admin_copy_webhook_secret_button"),
+                  ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (isHindi) "Webhook Secret कॉपी करें" else "Copy Webhook Secret", fontWeight = FontWeight.SemiBold)
+                  }
+
+                  copiedFeedbackLabel?.let { note ->
+                    Text(
+                      text = note,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = VerifiedBadgeFg,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+                }
+              }
             }
           }
         }

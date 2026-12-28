@@ -12,6 +12,10 @@ import com.example.data.local.PinSecurity
 import com.example.data.local.SimBindingRecord
 import com.example.data.local.SimBindingStore
 import com.example.data.model.AppLanguage
+import com.example.data.repository.MissedCallSession
+import com.example.data.repository.MissedCallStatus
+import com.example.data.repository.PhoneVerificationGateway
+import com.example.data.repository.VerificationPublicConfig
 import com.example.ui.auth.AuthLockStage
 import com.example.ui.auth.SimBindingScreen
 import com.example.ui.auth.SimBindingViewModel
@@ -104,7 +108,7 @@ class SimBindingUiTest {
   }
 
   @Test
-  fun `Stage A manual number entry opens confirmation dialog before advancing to Step 2`() {
+  fun `Stage A 100 percent free mode hides OTP and unconfigured Missed Call and confirms manual number`() {
     val context = RuntimeEnvironment.getApplication()
     val viewModel =
       SimBindingViewModel(
@@ -138,15 +142,117 @@ class SimBindingUiTest {
     }
     composeTestRule.waitForIdle()
 
+    // Zero OTP buttons anywhere, and Missed Call hidden while admin DID is unconfigured
+    composeTestRule.onNodeWithTag("send_phone_otp_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("otp_verification_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("missed_call_verify_button").assertDoesNotExist()
+
     viewModel.onPhoneNumberChanged("9835012345")
     composeTestRule.waitForIdle()
+
+    // Tapping Continue opens zero-cost manual confirmation dialog and proceeds to Step 2
     composeTestRule.onNodeWithTag("verify_sim_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("manual_phone_confirm_dialog").assertIsDisplayed()
 
-    // Confirmation dialog displays formatted number before entering Step 2
-    composeTestRule.onNodeWithTag("confirm_manual_phone_button").assertIsDisplayed().performClick()
+    composeTestRule.onNodeWithTag("confirm_manual_phone_button").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("stage_a_profile_setup").assertIsDisplayed()
+  }
+
+  @Test
+  fun `Stage A Missed Call dialog displays server DID, live countdown, and unlocks badge on verification`() {
+    val context = RuntimeEnvironment.getApplication()
+    val statusFlow = MutableStateFlow<MissedCallStatus>(MissedCallStatus.Pending)
+    val fakeMissedCallGateway =
+      object : PhoneVerificationGateway {
+        override fun observeVerificationConfig(): Flow<VerificationPublicConfig> =
+          MutableStateFlow(
+            VerificationPublicConfig(
+              missedCallEnabled = true,
+              missedCallDidDisplay = "+91 80456 78901",
+            )
+          )
+
+        override suspend fun initiateMissedCall(
+          phoneE164: String,
+          deviceId: String,
+        ): Result<MissedCallSession> =
+          Result.success(
+            MissedCallSession(
+              token = "mc_test_session_1",
+              dialNumber = "+91 80456 78901",
+              expectedPhoneNumber = phoneE164,
+              expiresAtMs = System.currentTimeMillis() + 180_000L,
+              expiresInSeconds = 180,
+            )
+          )
+
+        override suspend fun checkMissedCallStatus(token: String): Result<MissedCallStatus> =
+          Result.success(statusFlow.value)
+
+        override fun observeMissedCallSession(token: String): Flow<MissedCallStatus> = statusFlow
+      }
+
+    val viewModel =
+      SimBindingViewModel(
+        simStore = FakeStore(),
+        deviceIdProvider = { "emu-device-mc" },
+        phoneVerificationRepository = fakeMissedCallGateway,
+      )
+    viewModel.checkHardwareLockAndSims(context)
+
+    composeTestRule.setContent {
+      DesiRideTheme {
+        val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+        SimBindingScreen(
+          uiState = uiState,
+          language = AppLanguage.ENGLISH,
+          onToggleLanguage = {},
+          onPhoneNumberChanged = viewModel::onPhoneNumberChanged,
+          onRequestHintStarted = { viewModel.setRequestingPhoneHint(true) },
+          onPhoneHintSelected = viewModel::onPhoneHintSelected,
+          onPhoneHintUnavailable = viewModel::onPhoneHintUnavailable,
+          onPhoneHintCancelled = viewModel::onPhoneHintCancelled,
+          onConfirmPhoneClick = { viewModel.confirmPhoneNumber() },
+          onBackToPhoneStep = viewModel::backToPhoneStep,
+          onFullNameChanged = viewModel::onFullNameChanged,
+          onSelfieCaptured = viewModel::onSelfieBitmapCaptured,
+          onSetupPinChanged = viewModel::onSetupPinChanged,
+          onBiometricToggleChanged = viewModel::onBiometricToggleChanged,
+          onRoleSelected = viewModel::onRoleSelected,
+          onCompleteProfileSetup = { viewModel.completeProfileSetup(context) },
+          onStartMissedCallClick = {
+            viewModel.startMissedCallVerification(context, AppLanguage.ENGLISH)
+          },
+          onCheckMissedCallStatusClick = {
+            viewModel.checkMissedCallStatusNow(AppLanguage.ENGLISH)
+          },
+          onDismissMissedCallClick = viewModel::dismissMissedCallDialog,
+        )
+      }
+    }
     composeTestRule.waitForIdle()
 
+    viewModel.onPhoneNumberChanged("9835012345")
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("missed_call_verify_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("missed_call_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("missed_call_did_text").assertIsDisplayed()
+    composeTestRule.onNodeWithText("+91 80456 78901").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("missed_call_countdown_text").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("missed_call_dial_button").assertIsDisplayed()
+
+    // Telecom webhook updates /pending_verifications status -> Verified
+    statusFlow.value = MissedCallStatus.Verified("+919835012345")
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("missed_call_dialog").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("phone_hint_selected_badge").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("verify_sim_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("stage_a_profile_setup").assertIsDisplayed()
   }
 

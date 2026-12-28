@@ -125,9 +125,6 @@ internal tailrec fun Context?.findActivity(): Activity? =
     else -> null
   }
 
-internal fun shouldAutoRedirectToPhoneFallback(
-  @Suppress("UNUSED_PARAMETER") error: AuthDiagnosticError
-): Boolean = false
 
 @Suppress("DiscouragedApi")
 internal fun resolveDefaultWebClientId(context: Context): String? {
@@ -446,7 +443,6 @@ fun AuthScreen(
   var autoSignInJob by remember { mutableStateOf<Job?>(null) }
   var diagnosticError by remember { mutableStateOf<AuthDiagnosticError?>(null) }
   var showClassicFallback by remember { mutableStateOf(false) }
-  var showPhoneFallback by remember { mutableStateOf(false) }
   var cancelCount by remember { mutableIntStateOf(0) }
 
   fun handleSignInFailure(err: AuthDiagnosticError, isCancellation: Boolean = false) {
@@ -456,9 +452,6 @@ fun AuthScreen(
     }
     diagnosticError = err
     showClassicFallback = true
-    if (shouldAutoRedirectToPhoneFallback(err)) {
-      showPhoneFallback = true
-    }
   }
 
   val gisSignInClient = remember(context) { Identity.getSignInClient(context) }
@@ -591,21 +584,6 @@ fun AuthScreen(
       )
   }
 
-  if (showPhoneFallback) {
-    PhoneOtpFallbackScreen(
-      language = language,
-      onToggleLanguage = onToggleLanguage,
-      onBackToGoogleSignIn = { showPhoneFallback = false },
-      onAuthSuccess = onAuthSuccess,
-      googleFailureReason = diagnosticError,
-      onTryClassicGoogleSignIn = {
-        showPhoneFallback = false
-        launchClassicGoogleSignIn()
-      },
-      modifier = modifier,
-    )
-    return
-  }
 
   Scaffold(
     modifier = modifier.fillMaxSize().testTag("auth_screen"),

@@ -43,6 +43,44 @@ object PhoneNumberHintHelper {
   }
 
   /**
+   * Strips leading Indian country/trunk prefixes (+91, 91, 0091, 0) cleanly for live input.
+   */
+  fun normalizePhoneInputDigits(raw: String): String {
+    var digits = raw.filter { it.isDigit() }
+    while (digits.length > 10) {
+      when {
+        digits.startsWith("0091") && digits.length >= 14 -> digits = digits.drop(4)
+        digits.startsWith("91") && digits.length >= 12 -> digits = digits.drop(2)
+        digits.startsWith("0") && digits.length >= 11 -> digits = digits.drop(1)
+        else -> break
+      }
+    }
+    return digits.take(10)
+  }
+
+  /**
+   * Normalizes an admin-configured Indian mobile or 1800 toll-free missed-call receiver DID.
+   */
+  fun normalizeMissedCallDidInput(rawInput: String): String {
+    val raw = rawInput.trim()
+    if (raw.isBlank()) return ""
+    val tenDigits = normalizePhoneInputDigits(raw)
+    if (tenDigits.length == 10 && isValidIndianMobile(tenDigits)) {
+      return "+91$tenDigits"
+    }
+    val digits = raw.filter { it.isDigit() }
+    if (digits.length in 10..15) {
+      return when {
+        digits.startsWith("91") && digits.length >= 12 -> "+$digits"
+        digits.startsWith("1800") -> "+91$digits"
+        raw.startsWith("+") -> "+$digits"
+        else -> "+91$digits"
+      }
+    }
+    return ""
+  }
+
+  /**
    * Detailed Indian mobile number validation (10 digits, starts with 6–9, rejects fake repeats).
    */
   fun validateIndianMobile(rawDigits: String): PhoneValidationResult {

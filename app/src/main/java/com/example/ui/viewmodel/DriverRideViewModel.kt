@@ -199,7 +199,7 @@ class DriverRideViewModel(
     LocationHelper.fetchCurrentLocationResult(it)
   },
   private val freshLocationFetcher: (suspend (Context, Boolean) -> LocationFetchResult)? = null,
-  private val liveBroadcastPollIntervalMs: Long = 8_000L,
+  private val liveBroadcastPollIntervalMs: Long = 12_000L,
   private val clockMs: () -> Long = { System.currentTimeMillis() },
   private val autoExpireEnabled: Boolean = true,
 ) : ViewModel() {
@@ -228,11 +228,13 @@ class DriverRideViewModel(
   private var lastIdlePresencePoint: GeoPointData? = null
   private var lastIdlePresenceTimestampMs: Long = 0L
   private var observedDriverUid: String? = null
+  private var observedVehicleType: VehicleType = VehicleType.AUTO
   private var observedBookingsRideId: String? = null
   private var initializedVehicleSeats: Boolean = false
   private val autoExpiringBookingIds = mutableSetOf<String>()
 
   fun startObserving(driverUserId: String, vehicleType: VehicleType) {
+    observedVehicleType = vehicleType
     if (!initializedVehicleSeats) {
       initializedVehicleSeats = true
       _uiState.update {
@@ -413,11 +415,11 @@ class DriverRideViewModel(
                     if (prev == null) Double.MAX_VALUE
                     else DriverRideUtils.haversineKm(prev.latitude, prev.longitude, pt.latitude, pt.longitude) * 1000.0
                   val elapsedMs = nowMs - lastIdlePresenceTimestampMs
-                  if (prev == null || movedMeters >= 25.0 || elapsedMs >= 25_000L) {
+                  if (prev == null || movedMeters >= 50.0 || elapsedMs >= 120_000L) {
                     val speedKmh =
                       if (prev != null && elapsedMs > 1_000L && movedMeters >= 5.0) {
                         ((movedMeters / 1000.0) / (elapsedMs / 3_600_000.0)).coerceIn(0.0, 120.0)
-                      } else if (prev != null && elapsedMs >= 25_000L && movedMeters < 5.0) {
+                      } else if (prev != null && elapsedMs >= 120_000L && movedMeters < 5.0) {
                         0.0
                       } else {
                         null
@@ -439,7 +441,13 @@ class DriverRideViewModel(
                 else -> Unit
               }
             }
-            kotlinx.coroutines.delay(liveBroadcastPollIntervalMs.coerceAtLeast(5_000L))
+            val idleDelayMs =
+              if (liveBroadcastPollIntervalMs >= 10_000L) {
+                (liveBroadcastPollIntervalMs * 2L).coerceAtLeast(20_000L)
+              } else {
+                liveBroadcastPollIntervalMs.coerceAtLeast(5_000L)
+              }
+            kotlinx.coroutines.delay(idleDelayMs)
           }
         } catch (ce: CancellationException) {
           throw ce
@@ -563,7 +571,15 @@ class DriverRideViewModel(
 
   fun setLiveLocationForegroundContext(context: Context, isForeground: Boolean) {
     broadcastAppContext = context.applicationContext
+    val changed = isAppForegrounded != isForeground
     isAppForegrounded = isForeground
+    if (!isForeground) {
+      // Pause real-time searching request listener when backgrounded so Spark connection & read limits stay low.
+      searchingRequestsJob?.cancel()
+      searchingRequestsJob = null
+    } else if (changed && _uiState.value.isDutyOnline) {
+      startObservingSearchingRequests()
+    }
     syncLiveBroadcastLoop()
     syncIdlePresenceLoop()
   }
@@ -667,11 +683,11 @@ class DriverRideViewModel(
                         ) * 1000.0
                       }
                     val elapsedMs = nowMs - lastPushedTimestampMs
-                    if (prev == null || movedMeters >= 20.0 || elapsedMs >= 20_000L) {
+                    if (prev == null || movedMeters >= 25.0 || elapsedMs >= 60_000L) {
                       val computedSpeedKmh =
                         if (prev != null && elapsedMs > 1_000L && movedMeters >= 5.0) {
                           ((movedMeters / 1000.0) / (elapsedMs / 3_600_000.0)).coerceIn(0.0, 120.0)
-                        } else if (prev != null && elapsedMs >= 20_000L && movedMeters < 5.0) {
+                        } else if (prev != null && elapsedMs >= 60_000L && movedMeters < 5.0) {
                           0.0
                         } else {
                           null

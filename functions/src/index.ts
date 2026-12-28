@@ -1,14 +1,8 @@
 import * as admin from "firebase-admin";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
-import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { onCall, onRequest, HttpsError } from "firebase-functions/v2/https";
 import {
-  OTP_MAX_ATTEMPTS,
-  OTP_MAX_REQUESTS_PER_HOUR,
-  OTP_RESEND_COOLDOWN_MS,
-  OTP_TTL_MS,
-  evaluateLockoutAfterFailure,
   generateBookingId,
-  generateSecureOtp6,
   generateSecurePin4,
   hashPhoneIdentifier,
   hashSecretWithSalt,
@@ -17,9 +11,18 @@ import {
   sanitizeText,
   validateBookingMath,
   verifyBoardingPinAny,
-  verifySecretHash,
+  evaluateLockoutAfterFailure,
 } from "./security";
-import { sendOtpSms } from "./smsAdapter";
+import {
+  MISSED_CALL_MAX_REQUESTS_PER_HOUR,
+  MISSED_CALL_TTL_MS,
+  extractMissedCallWebhookPayload,
+  generateMissedCallToken,
+  generateWebhookSecret,
+  normalizeMissedCallDidInput,
+  resolveMissedCallDidNumber,
+  verifyWebhookSecret,
+} from "./missedCallAdapter";
 
 if (admin.apps.length === 0) {
   admin.initializeApp();
@@ -42,8 +45,15 @@ function requireAuthUid(auth: { uid?: string } | undefined): string {
   return uid;
 }
 
+const TRUSTED_ADMIN_EMAIL = "laxmirasoi56@gmail.com";
+
 async function isTrustedAdmin(auth: { uid: string; token?: Record<string, unknown> }): Promise<boolean> {
   if (auth.token?.admin === true) {
+    return true;
+  }
+  const emailVerified = auth.token?.email_verified === true;
+  const email = String(auth.token?.email ?? "").trim().toLowerCase();
+  if (emailVerified && email === TRUSTED_ADMIN_EMAIL) {
     return true;
   }
   const snap = await db.collection("admins").doc(auth.uid).get();
@@ -77,138 +87,6 @@ async function enforceHourlyRateLimit(
   });
 }
 
-// -----------------------------------------------------------------------------
-// 1. Server-Verified Mobile OTP (Rate-Limited, TTL, Constant-Time Hash Check)
-// -----------------------------------------------------------------------------
-export const requestOtp = onCall(CALLABLE_OPTIONS, async (request) => {
-  const uid = requireAuthUid(request.auth);
-  const rawPhone = String(request.data?.phoneNumber ?? "");
-  const phoneE164 = normalizeIndianPhoneE164(rawPhone);
-  if (!phoneE164) {
-    throw new HttpsError("invalid-argument", "Enter a valid Indian mobile number.");
-  }
-
-  const nowMs = Date.now();
-  const phoneKey = hashPhoneIdentifier(phoneE164);
-
-  // Per-UID and per-phone hourly caps prevent SMS pumping abuse.
-  await enforceHourlyRateLimit(`otp_uid_${uid}`, OTP_MAX_REQUESTS_PER_HOUR, 3_600_000, nowMs);
-  await enforceHourlyRateLimit(`otp_phone_${phoneKey}`, OTP_MAX_REQUESTS_PER_HOUR, 3_600_000, nowMs);
-
-  const challengeRef = db.collection("otp_challenges").doc(`${uid}_${phoneKey}`);
-  const existing = await challengeRef.get();
-  const lastSentAtMs = Number(existing.data()?.lastSentAtMs ?? 0);
-  if (existing.exists && nowMs - lastSentAtMs < OTP_RESEND_COOLDOWN_MS) {
-    const retryAfterSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - (nowMs - lastSentAtMs)) / 1000);
-    throw new HttpsError(
-      "resource-exhausted",
-      `Please wait ${retryAfterSec}s before requesting another code.`,
-    );
-  }
-
-  const otpCode = generateSecureOtp6();
-  const otpHash = hashSecretWithSalt(`otp:${uid}:${phoneE164}`, otpCode);
-
-  await sendOtpSms(phoneE164, otpCode);
-
-  await challengeRef.set({
-    userId: uid,
-    phoneHash: phoneKey,
-    otpHash,
-    expiresAtMs: nowMs + OTP_TTL_MS,
-    lastSentAtMs: nowMs,
-    failedAttempts: 0,
-    lockoutLevel: Number(existing.data()?.lockoutLevel ?? 0),
-    lockedUntilMs: 0,
-    verified: false,
-    updatedAt: FieldValue.serverTimestamp(),
-  });
-
-  // Neutral response prevents revealing whether another user owns this number.
-  return {
-    sent: true,
-    expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
-    resendCooldownSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
-  };
-});
-
-export const verifyOtp = onCall(CALLABLE_OPTIONS, async (request) => {
-  const uid = requireAuthUid(request.auth);
-  const phoneE164 = normalizeIndianPhoneE164(String(request.data?.phoneNumber ?? ""));
-  const code = String(request.data?.code ?? "").trim();
-
-  if (!phoneE164 || !/^\d{6}$/.test(code)) {
-    throw new HttpsError("invalid-argument", "Enter a valid mobile number and 6-digit code.");
-  }
-
-  const nowMs = Date.now();
-  const phoneKey = hashPhoneIdentifier(phoneE164);
-  const challengeRef = db.collection("otp_challenges").doc(`${uid}_${phoneKey}`);
-
-  const outcome = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(challengeRef);
-    if (!snap.exists) {
-      return { ok: false, reason: "invalid_or_expired" as const };
-    }
-    const data = snap.data()!;
-    if (data.userId !== uid) {
-      return { ok: false, reason: "invalid_or_expired" as const };
-    }
-    const lockedUntilMs = Number(data.lockedUntilMs ?? 0);
-    if (lockedUntilMs > nowMs) {
-      return {
-        ok: false,
-        reason: "locked" as const,
-        retryAfterSeconds: Math.ceil((lockedUntilMs - nowMs) / 1000),
-      };
-    }
-    if (Number(data.expiresAtMs ?? 0) < nowMs) {
-      return { ok: false, reason: "invalid_or_expired" as const };
-    }
-
-    const valid = verifySecretHash(`otp:${uid}:${phoneE164}`, code, String(data.otpHash ?? ""));
-    if (!valid) {
-      const nextLock = evaluateLockoutAfterFailure(data, nowMs, OTP_MAX_ATTEMPTS);
-      tx.update(challengeRef, {
-        ...nextLock,
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-      return {
-        ok: false,
-        reason: nextLock.lockedUntilMs > nowMs ? ("locked" as const) : ("mismatch" as const),
-        retryAfterSeconds:
-          nextLock.lockedUntilMs > nowMs
-            ? Math.ceil((nextLock.lockedUntilMs - nowMs) / 1000)
-            : 0,
-      };
-    }
-
-    tx.delete(challengeRef);
-    tx.set(
-      db.collection("otp_verifications").doc(uid),
-      {
-        userId: uid,
-        verifiedPhoneNumber: phoneE164,
-        verifiedAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      },
-      { merge: true },
-    );
-    return { ok: true as const };
-  });
-
-  if (!outcome.ok) {
-    if (outcome.reason === "locked") {
-      throw new HttpsError(
-        "resource-exhausted",
-        `Too many incorrect attempts. Try again in ${outcome.retryAfterSeconds}s.`,
-      );
-    }
-    throw new HttpsError("permission-denied", "Invalid or expired verification code.");
-  }
-
-  return { verified: true, verifiedPhoneNumber: phoneE164 };
-});
 
 // -----------------------------------------------------------------------------
 // 2. Atomic Server-Side Seat Booking & Cancellation (with Idempotency + Privacy)
@@ -660,4 +538,264 @@ export const deleteUserAccount = onCall(CALLABLE_OPTIONS, async (request) => {
   await admin.auth().deleteUser(uid);
 
   return { deleted: true };
+});
+
+// -----------------------------------------------------------------------------
+// 6. Real-Time Missed Call (Flash Call) Verification + Telecom Webhook
+// -----------------------------------------------------------------------------
+export const initiateMissedCallVerification = onCall(CALLABLE_OPTIONS, async (request) => {
+  const uid = requireAuthUid(request.auth);
+  const phoneE164 = normalizeIndianPhoneE164(String(request.data?.phoneNumber ?? ""));
+  const deviceId = sanitizeText(request.data?.deviceId, 128);
+  if (!phoneE164 || !deviceId) {
+    throw new HttpsError(
+      "invalid-argument",
+      "A valid Indian mobile number and device ID are required.",
+    );
+  }
+
+  let dialNumber = resolveMissedCallDidNumber();
+  if (!dialNumber) {
+    const configSnap = await db.collection("app_config").doc("verification").get();
+    const config = configSnap.data();
+    if (config?.missedCallEnabled === true) {
+      dialNumber = normalizeMissedCallDidInput(String(config.missedCallDidDisplay ?? ""));
+    }
+  }
+  if (!dialNumber) {
+    throw new HttpsError(
+      "failed-precondition",
+      "Missed-call verification is currently disabled or has no receiver number configured.",
+    );
+  }
+
+  const nowMs = Date.now();
+  const phoneKey = hashPhoneIdentifier(phoneE164);
+  await enforceHourlyRateLimit(
+    `mc_uid_${uid}`,
+    MISSED_CALL_MAX_REQUESTS_PER_HOUR,
+    3_600_000,
+    nowMs,
+  );
+  await enforceHourlyRateLimit(
+    `mc_phone_${phoneKey}`,
+    MISSED_CALL_MAX_REQUESTS_PER_HOUR,
+    3_600_000,
+    nowMs,
+  );
+
+  const token = generateMissedCallToken();
+  const expiresAtMs = nowMs + MISSED_CALL_TTL_MS;
+
+  await db.collection("pending_verifications").doc(token).set({
+    token,
+    userId: uid,
+    deviceId,
+    simSubscriptionId: 2,
+    expectedPhoneNumber: phoneE164,
+    phoneHash: phoneKey,
+    dialNumber,
+    status: "pending",
+    expiresAtMs,
+    createdAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  return {
+    token,
+    dialNumber,
+    expectedPhoneNumber: phoneE164,
+    expiresAtMs,
+    expiresInSeconds: Math.floor(MISSED_CALL_TTL_MS / 1000),
+  };
+});
+
+export const missedCallWebhook = onRequest({ region: REGION }, async (req, res) => {
+  if (req.method !== "POST" && req.method !== "GET") {
+    res.status(405).json({ error: "Method not allowed" });
+    return;
+  }
+
+  let expectedSecret = (process.env.MISSED_CALL_WEBHOOK_SECRET ?? "").trim();
+  if (!expectedSecret) {
+    const secretSnap = await db.collection("server_secrets").doc("missed_call").get();
+    expectedSecret = String(secretSnap.data()?.webhookSecret ?? "").trim();
+  }
+  if (!expectedSecret) {
+    res.status(503).json({ error: "Missed-call webhook secret is not configured." });
+    return;
+  }
+
+  const providedSecret = String(
+    req.get("X-Desiride-Webhook-Secret") ?? req.query?.secret ?? "",
+  );
+  if (!verifyWebhookSecret(providedSecret, expectedSecret)) {
+    res.status(401).json({ error: "Unauthorized webhook request." });
+    return;
+  }
+
+  const parsed = extractMissedCallWebhookPayload(
+    (req.body ?? {}) as Record<string, unknown>,
+    (req.query ?? {}) as Record<string, unknown>,
+  );
+  if (!parsed.callerE164) {
+    res.status(400).json({ error: "Missing or invalid caller phone number." });
+    return;
+  }
+
+  const nowMs = Date.now();
+  const phoneKey = hashPhoneIdentifier(parsed.callerE164);
+  const pendingSnap = await db
+    .collection("pending_verifications")
+    .where("phoneHash", "==", phoneKey)
+    .where("status", "==", "pending")
+    .limit(10)
+    .get();
+
+  const matchingDoc = pendingSnap.docs
+    .filter((doc) => {
+      const data = doc.data();
+      return (
+        data.expectedPhoneNumber === parsed.callerE164 &&
+        Number(data.expiresAtMs ?? 0) >= nowMs
+      );
+    })
+    .sort((a, b) => Number(b.data().expiresAtMs ?? 0) - Number(a.data().expiresAtMs ?? 0))[0];
+
+  if (!matchingDoc) {
+    res.status(200).json({ verified: false, reason: "no_active_pending_session" });
+    return;
+  }
+
+  const sessionData = matchingDoc.data();
+  const uid = String(sessionData.userId ?? "");
+
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(matchingDoc.ref);
+    if (!snap.exists || snap.data()?.status !== "pending") {
+      return;
+    }
+    tx.update(matchingDoc.ref, {
+      status: "verified",
+      verifiedPhoneNumber: parsed.callerE164,
+      verifiedVia: "missed_call",
+      providerCallSid: parsed.providerCallSid,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    if (uid) {
+      tx.set(
+        db.collection("otp_verifications").doc(uid),
+        {
+          userId: uid,
+          verifiedPhoneNumber: parsed.callerE164,
+          method: "missed_call",
+          verifiedAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+    }
+  });
+
+  res.status(200).json({
+    verified: true,
+    token: matchingDoc.id,
+  });
+});
+
+export const checkMissedCallVerification = onCall(CALLABLE_OPTIONS, async (request) => {
+  const uid = requireAuthUid(request.auth);
+  const token = sanitizeText(request.data?.token, 64);
+  if (!token) {
+    throw new HttpsError("invalid-argument", "Verification token is required.");
+  }
+
+  const snap = await db.collection("pending_verifications").doc(token).get();
+  if (!snap.exists) {
+    throw new HttpsError("not-found", "Missed-call verification session not found.");
+  }
+
+  const data = snap.data()!;
+  if (data.userId !== uid) {
+    throw new HttpsError("permission-denied", "Unauthorized verification session.");
+  }
+
+  const nowMs = Date.now();
+  const expired = Number(data.expiresAtMs ?? 0) < nowMs;
+  const verified = data.status === "verified" && typeof data.verifiedPhoneNumber === "string";
+
+  return {
+    token,
+    status: verified ? "verified" : expired ? "expired" : "pending",
+    verified,
+    expired,
+    verifiedPhoneNumber: verified ? String(data.verifiedPhoneNumber) : "",
+  };
+});
+
+export const adminUpdateVerificationConfig = onCall(CALLABLE_OPTIONS, async (request) => {
+  const uid = requireAuthUid(request.auth);
+  const authorized = await isTrustedAdmin({
+    uid,
+    token: request.auth?.token as Record<string, unknown> | undefined,
+  });
+  if (!authorized) {
+    throw new HttpsError("permission-denied", "Administrator privileges are required.");
+  }
+
+  const enabled = Boolean(request.data?.missedCallEnabled);
+  const normalizedDid = normalizeMissedCallDidInput(String(request.data?.missedCallDidDisplay ?? ""));
+  if (enabled && !normalizedDid) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Enter a valid Indian mobile or toll-free receiver number to enable Missed Call verification.",
+    );
+  }
+
+  await db.collection("app_config").doc("verification").set(
+    {
+      missedCallEnabled: enabled,
+      missedCallDidDisplay: normalizedDid,
+      updatedBy: uid,
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true },
+  );
+
+  return {
+    missedCallEnabled: enabled,
+    missedCallDidDisplay: normalizedDid,
+  };
+});
+
+export const adminRotateMissedCallSecret = onCall(CALLABLE_OPTIONS, async (request) => {
+  const uid = requireAuthUid(request.auth);
+  const authorized = await isTrustedAdmin({
+    uid,
+    token: request.auth?.token as Record<string, unknown> | undefined,
+  });
+  if (!authorized) {
+    throw new HttpsError("permission-denied", "Administrator privileges are required.");
+  }
+
+  const secret = generateWebhookSecret();
+  await db.collection("server_secrets").doc("missed_call").set({
+    webhookSecret: secret,
+    rotatedBy: uid,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  const projectId =
+    process.env.GCLOUD_PROJECT ||
+    process.env.GCP_PROJECT ||
+    admin.app().options.projectId ||
+    "";
+  const webhookUrl = projectId
+    ? `https://${REGION}-${projectId}.cloudfunctions.net/missedCallWebhook?secret=${secret}`
+    : "";
+
+  return {
+    secret,
+    webhookUrl,
+  };
 });

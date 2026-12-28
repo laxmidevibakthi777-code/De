@@ -79,11 +79,20 @@ class CloudFunctionsClient(
       }
     }
 
-  suspend fun requestOtp(phoneNumber: String): Result<JSONObject> =
-    callFunction("requestOtp", mapOf("phoneNumber" to phoneNumber))
+  suspend fun adminRotateMissedCallSecret(): Result<JSONObject> =
+    callFunction("adminRotateMissedCallSecret", emptyMap())
 
-  suspend fun verifyOtp(phoneNumber: String, code: String): Result<JSONObject> =
-    callFunction("verifyOtp", mapOf("phoneNumber" to phoneNumber, "code" to code))
+  suspend fun initiateMissedCallVerification(
+    phoneNumber: String,
+    deviceId: String,
+  ): Result<JSONObject> =
+    callFunction(
+      "initiateMissedCallVerification",
+      mapOf("phoneNumber" to phoneNumber, "deviceId" to deviceId),
+    )
+
+  suspend fun checkMissedCallVerification(token: String): Result<JSONObject> =
+    callFunction("checkMissedCallVerification", mapOf("token" to token))
 
   suspend fun createBooking(
     rideId: String,

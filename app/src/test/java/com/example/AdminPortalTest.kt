@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.AppLanguage
@@ -13,6 +14,8 @@ import com.example.data.model.RideLifecycleStatus
 import com.example.data.repository.AdminPortalGateway
 import com.example.data.repository.AdminUserDoc
 import com.example.data.repository.DriverKycRepository
+import com.example.data.repository.RotatedWebhookSecretResult
+import com.example.data.repository.VerificationPublicConfig
 import com.example.ui.auth.AccountBlockedScreen
 import com.example.ui.components.SessionProfileDialog
 import com.example.ui.screens.AdminPortalScreen
@@ -59,9 +62,12 @@ class AdminPortalTest {
   ) : AdminPortalGateway {
     val usersFlow = MutableStateFlow(initialUsers)
     val ridesFlow = MutableStateFlow(initialRides)
+    val verificationFlow = MutableStateFlow(VerificationPublicConfig())
     var lastUpdatedUser: Triple<String, String, String>? = null
     var lastUpdatedRide: Pair<String, RideLifecycleStatus>? = null
     var lastBlockAction: Triple<String, Boolean, String>? = null
+    var savedVerificationConfig: VerificationPublicConfig? = null
+    var rotateCount = 0
 
     override fun observeAllUsers(): Flow<List<AdminUserDoc>> = usersFlow
 
@@ -103,6 +109,28 @@ class AdminPortalTest {
     ): Result<Unit> {
       lastUpdatedRide = rideId to newStatus
       return Result.success(Unit)
+    }
+
+    override fun observeVerificationConfig(): Flow<VerificationPublicConfig> = verificationFlow
+
+    override suspend fun saveVerificationConfig(
+      missedCallEnabled: Boolean,
+      rawDidNumber: String,
+    ): Result<VerificationPublicConfig> {
+      val clean = VerificationPublicConfig(missedCallEnabled && rawDidNumber.isNotBlank(), rawDidNumber)
+      savedVerificationConfig = clean
+      verificationFlow.value = clean
+      return Result.success(clean)
+    }
+
+    override suspend fun rotateMissedCallWebhookSecret(): Result<RotatedWebhookSecretResult> {
+      rotateCount += 1
+      return Result.success(
+        RotatedWebhookSecretResult(
+          secret = "secret_hex_$rotateCount",
+          webhookUrl = "https://asia-south1-desiride.cloudfunctions.net/missedCallWebhook",
+        )
+      )
     }
   }
 
@@ -531,5 +559,103 @@ class AdminPortalTest {
     composeTestRule.onNodeWithTag("account_blocked_reason").assertIsDisplayed()
     composeTestRule.onNodeWithTag("account_blocked_sign_out_button").performClick()
     assertTrue(signedOut)
+  }
+
+  @Test
+  fun viewModel_savesVerificationConfigAndRotatesWebhookSecret() = runTest(testDispatcher) {
+    Dispatchers.setMain(testDispatcher)
+    try {
+      val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+      val gateway = FakeAdminPortalGateway(sampleUsers, sampleRides)
+      val vm = AdminPortalViewModel(repository = gateway, onlineChecker = { true })
+
+      vm.unlockVault(isAdmin = true)
+      advanceUntilIdle()
+      assertFalse(vm.uiState.value.verificationConfig.isMissedCallReady)
+
+      vm.saveVerificationConfig(
+        context = context,
+        enabled = true,
+        rawDidNumber = "+91 80456 78901",
+        successNotice = "Saved verification config",
+      )
+      advanceUntilIdle()
+      assertTrue(vm.uiState.value.verificationConfig.isMissedCallReady)
+      assertEquals("+91 80456 78901", gateway.savedVerificationConfig?.missedCallDidDisplay)
+      assertEquals("Saved verification config", vm.uiState.value.statusMessage)
+
+      vm.rotateWebhookSecret(context = context, successNotice = "Secret rotated")
+      advanceUntilIdle()
+      assertEquals("secret_hex_1", vm.uiState.value.generatedWebhookSecret?.secret)
+      assertEquals("Secret rotated", vm.uiState.value.statusMessage)
+
+      vm.dismissGeneratedWebhookSecret()
+      assertEquals(null, vm.uiState.value.generatedWebhookSecret)
+
+      vm.closeAndLock()
+      assertEquals(null, vm.uiState.value.generatedWebhookSecret)
+    } finally {
+      Dispatchers.resetMain()
+    }
+  }
+
+  @Test
+  fun adminPortalOverview_rendersVerificationCardAndGeneratedWebhookCredentials() {
+    val copy = localizedCopy(AppLanguage.ENGLISH)
+    var savedPair: Pair<Boolean, String>? = null
+    var rotated = false
+
+    composeTestRule.setContent {
+      DesiRideTheme {
+        AdminPortalScreen(
+          portalState =
+            AdminPortalUiState(
+              isVisible = true,
+              isVaultUnlocked = true,
+              activeTab = AdminPortalTab.OVERVIEW,
+              verificationConfig =
+                VerificationPublicConfig(
+                  missedCallEnabled = true,
+                  missedCallDidDisplay = "+91 80456 78901",
+                ),
+              generatedWebhookSecret =
+                RotatedWebhookSecretResult(
+                  secret = "abc123def456",
+                  webhookUrl = "https://asia-south1-desiride.cloudfunctions.net/missedCallWebhook",
+                ),
+            ),
+          driverUiState = DriverUiState(isAdmin = true),
+          adminEmail = DriverKycRepository.ADMIN_EMAIL,
+          language = AppLanguage.ENGLISH,
+          copy = copy,
+          onSelectTab = {},
+          onRefresh = {},
+          onLockAndExit = {},
+          onSelectKycFilter = {},
+          onApproveKyc = {},
+          onRejectKyc = { _, _ -> },
+          onRideFilterChange = {},
+          onRideSearchChange = {},
+          onModerateRide = { _, _ -> },
+          onUserFilterChange = {},
+          onUserSearchChange = {},
+          onUpdateUserRole = { _, _, _ -> },
+          onSaveVerificationConfig = { enabled, did -> savedPair = enabled to did },
+          onRotateWebhookSecret = { rotated = true },
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithTag("admin_verification_settings_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_save_missed_call_button").performScrollTo().performClick()
+    assertEquals(true to "+91 80456 78901", savedPair)
+
+    composeTestRule.onNodeWithTag("admin_rotate_webhook_secret_button").performScrollTo().performClick()
+    assertTrue(rotated)
+
+    composeTestRule.onNodeWithTag("admin_generated_secret_card").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_generated_webhook_secret").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_copy_webhook_url_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_copy_webhook_secret_button").performScrollTo().assertIsDisplayed()
   }
 }

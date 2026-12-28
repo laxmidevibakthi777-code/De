@@ -128,7 +128,10 @@ class RideRequestRepository(
         return@callbackFlow
       }
 
-      val query = db.collection(COLLECTION_RIDE_REQUESTS).whereEqualTo("passengerUserId", riderUserId)
+      val query =
+        db.collection(COLLECTION_RIDE_REQUESTS)
+          .whereEqualTo("passengerUserId", riderUserId)
+          .limit(MAX_RIDER_REQUESTS_LIMIT)
       val reg =
         query.addSnapshotListener { snapshot, error ->
           if (error != null) {
@@ -180,6 +183,7 @@ class RideRequestRepository(
       val query =
         db.collection(COLLECTION_RIDE_REQUESTS)
           .whereEqualTo("status", RideRequestStatus.SEARCHING.value)
+          .limit(MAX_SEARCHING_REQUESTS_LIMIT)
 
       val reg =
         query.addSnapshotListener { snapshot, error ->
@@ -650,5 +654,7 @@ class RideRequestRepository(
     const val COLLECTION_RIDES = "rides"
     const val COLLECTION_USERS = "users"
     const val SUBCOLLECTION_BOOKINGS = "bookings"
+    const val MAX_RIDER_REQUESTS_LIMIT = 10L
+    const val MAX_SEARCHING_REQUESTS_LIMIT = 25L
   }
 }

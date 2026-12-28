@@ -59,6 +59,7 @@ import com.example.ui.auth.AccountBlockedScreen
 import com.example.ui.auth.AuthLockStage
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.FirebaseConfigMissingScreen
+import com.example.ui.auth.PhoneVerificationMethod
 import com.example.ui.auth.SimBindingScreen
 import com.example.ui.auth.SimBindingViewModel
 import com.example.ui.auth.UnlockScreen
@@ -95,6 +96,7 @@ import com.example.ui.viewmodel.MainViewModel
 import com.example.util.AppCheckInitializer
 import com.example.util.AppUpdateChecker
 import com.example.util.AppUpdateInfo
+import com.example.util.BiometricHelper
 import com.example.util.FcmTokenHelper
 import com.example.util.LocationHelper
 import com.example.util.NotificationDiffTracker
@@ -307,16 +309,22 @@ fun DesiRideRoot(
         simUiState.boundRecord?.role,
       ) {
         if (!isAccountBlocked && simUiState.stage == AuthLockStage.UNLOCKED_MAIN_APP) {
-          val isDriverOrAdmin = simUiState.boundRecord?.role == "driver" || isAdmin
+          val boundRole = simUiState.boundRecord?.role
+          val isDriverOrAdmin = boundRole == "driver" || isAdmin
+          if (boundRole == "driver") {
+            mainViewModel.selectTab(MainTab.DRIVER)
+          }
           if (isDriverOrAdmin) {
             driverViewModel.startObserving(userId = uid, isAdmin = isAdmin)
           }
-          if (simUiState.boundRecord?.role != "driver" || isAdmin) {
-            val gps = mainUiState.userGpsLocation
-            mainViewModel.startObservingLiveRides(gps.latitude, gps.longitude)
-            mainViewModel.startObservingOnlineDrivers()
-            val boundPhone = simUiState.boundRecord?.phoneNumber.orEmpty()
-            val boundName = simUiState.boundRecord?.fullName.orEmpty()
+          val boundPhone = simUiState.boundRecord?.phoneNumber.orEmpty()
+          val boundName = simUiState.boundRecord?.fullName.orEmpty()
+          if (boundRole != "driver" || isAdmin) {
+            if (boundRole != "driver" || mainUiState.activeTab == MainTab.RIDER) {
+              val gps = mainUiState.userGpsLocation
+              mainViewModel.startObservingLiveRides(gps.latitude, gps.longitude)
+              mainViewModel.startObservingOnlineDrivers()
+            }
             if (boundPhone.isNotBlank()) {
               mainViewModel.syncRiderIdentity(
                 riderPhone = boundPhone,
@@ -329,7 +337,32 @@ fun DesiRideRoot(
               )
               FcmTokenHelper.syncCurrentFcmToken(context, boundPhone)
             }
+          } else if (boundPhone.isNotBlank()) {
+            FcmTokenHelper.syncCurrentFcmToken(context, boundPhone)
           }
+        }
+      }
+
+      LaunchedEffect(
+        uid,
+        isAdmin,
+        isAccountBlocked,
+        simUiState.stage,
+        simUiState.boundRecord?.role,
+        mainUiState.activeTab,
+      ) {
+        if (
+          !isAccountBlocked &&
+            simUiState.stage == AuthLockStage.UNLOCKED_MAIN_APP &&
+            isAdmin &&
+            simUiState.boundRecord?.role == "driver" &&
+            mainUiState.activeTab == MainTab.RIDER
+        ) {
+          val ref = mainUiState.pickupLocation
+          val lat = ref?.latitude ?: mainUiState.userGpsLocation.latitude
+          val lng = ref?.longitude ?: mainUiState.userGpsLocation.longitude
+          mainViewModel.startObservingLiveRides(lat, lng)
+          mainViewModel.startObservingOnlineDrivers()
         }
       }
 
@@ -363,11 +396,13 @@ fun DesiRideRoot(
 
       LifecycleEventEffect(Lifecycle.Event.ON_START) {
         if (!isAccountBlocked) {
+          mainViewModel.setForegroundActive(true)
           driverRideViewModel.setLiveLocationForegroundContext(context, isForeground = true)
         }
       }
 
       LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        mainViewModel.setForegroundActive(false)
         driverRideViewModel.setLiveLocationForegroundContext(context, isForeground = false)
       }
 
@@ -429,6 +464,16 @@ fun DesiRideRoot(
             onRetryExistingAccountCheck = {
               simBindingViewModel.retryExistingAccountCheck(context)
             },
+            onStartMissedCallClick = {
+              simBindingViewModel.startMissedCallVerification(
+                context = context,
+                language = mainUiState.selectedLanguage,
+              )
+            },
+            onCheckMissedCallStatusClick = {
+              simBindingViewModel.checkMissedCallStatusNow(language = mainUiState.selectedLanguage)
+            },
+            onDismissMissedCallClick = simBindingViewModel::dismissMissedCallDialog,
           )
         }
 
@@ -468,10 +513,12 @@ fun DesiRideRoot(
         }
 
         AuthLockStage.UNLOCKED_MAIN_APP -> {
+          val boundSubId = simUiState.boundRecord?.boundSubscriptionId
           val isPhoneHintVerified =
             simUiState.phoneHintSelected ||
-              simUiState.boundRecord?.boundSubscriptionId ==
-                SimBindingViewModel.VERIFICATION_SOURCE_GOOGLE_HINT
+              simUiState.verificationMethod != PhoneVerificationMethod.NONE ||
+              boundSubId == SimBindingViewModel.VERIFICATION_SOURCE_GOOGLE_HINT ||
+              boundSubId == SimBindingViewModel.VERIFICATION_SOURCE_MISSED_CALL
           DesiRideApp(
             mainViewModel = mainViewModel,
             driverViewModel = driverViewModel,
@@ -531,12 +578,12 @@ fun DesiRideApp(
   val complaintUiState by complaintViewModel.uiState.collectAsStateWithLifecycle()
   val copy = remember(uiState.selectedLanguage) { localizedCopy(uiState.selectedLanguage) }
 
-  LaunchedEffect(userId, boundRole) {
+  LaunchedEffect(userId, boundRole, isAdmin) {
     if (userId.isNotBlank()) {
-      complaintViewModel.startObservingMyComplaints(userId)
-      if (boundRole == "driver" || isAdmin) {
-        complaintViewModel.startObservingDriverHistory(userId)
-      }
+      complaintViewModel.configureLazyObservation(
+        userId = userId,
+        isDriverOrAdmin = boundRole == "driver" || isAdmin,
+      )
     }
   }
 
@@ -1468,6 +1515,31 @@ fun DesiRideApp(
               },
           )
         },
+        onSaveVerificationConfig = { enabled, rawDid ->
+          adminPortalViewModel.saveVerificationConfig(
+            context = context,
+            enabled = enabled,
+            rawDidNumber = rawDid,
+            successNotice =
+              if (uiState.selectedLanguage == com.example.data.model.AppLanguage.HINDI) {
+                "सत्यापन सेटिंग सेव हो गई।"
+              } else {
+                "Verification settings saved."
+              },
+          )
+        },
+        onRotateWebhookSecret = {
+          adminPortalViewModel.rotateWebhookSecret(
+            context = context,
+            successNotice =
+              if (uiState.selectedLanguage == com.example.data.model.AppLanguage.HINDI) {
+                "नया वेबहुक सीक्रेट तैयार हो गया।"
+              } else {
+                "New webhook secret generated."
+              },
+          )
+        },
+        onDismissGeneratedSecret = adminPortalViewModel::dismissGeneratedWebhookSecret,
       )
     }
   }

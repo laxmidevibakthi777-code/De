@@ -1,13 +1,20 @@
 package com.example
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import com.example.data.local.PinSecurity
 import com.example.data.local.SimBindingRecord
 import com.example.data.local.SimBindingStore
+import com.example.data.model.AppLanguage
+import com.example.data.repository.MissedCallSession
+import com.example.data.repository.MissedCallStatus
 import com.example.data.repository.PhoneAlreadyLinkedException
+import com.example.data.repository.PhoneVerificationGateway
 import com.example.data.repository.UserProfileGateway
+import com.example.data.repository.VerificationPublicConfig
 import com.example.ui.auth.AuthLockStage
+import com.example.ui.auth.PhoneVerificationMethod
 import com.example.ui.auth.SimBindingViewModel
 import com.example.util.PhoneNumberHintHelper
 import com.example.util.PhoneValidationResult
@@ -16,8 +23,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -29,6 +38,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -76,6 +86,12 @@ class SimBindingViewModelTest {
       PhoneNumberHintHelper.validateIndianMobile("9876543210"),
     )
     assertTrue(PhoneNumberHintHelper.validateIndianMobile("98350") is PhoneValidationResult.Incomplete)
+
+    assertEquals("9835012345", PhoneNumberHintHelper.normalizePhoneInputDigits("+91 98350-12345"))
+    assertEquals("9835012345", PhoneNumberHintHelper.normalizePhoneInputDigits("00919835012345"))
+    assertEquals("9835012345", PhoneNumberHintHelper.normalizePhoneInputDigits("09835012345"))
+    assertEquals("+919835012345", PhoneNumberHintHelper.normalizeMissedCallDidInput("98350 12345"))
+    assertEquals("+9118001234567", PhoneNumberHintHelper.normalizeMissedCallDidInput("1800-123-4567"))
   }
 
   @Test
@@ -103,18 +119,36 @@ class SimBindingViewModelTest {
     }
 
   @Test
-  fun `Stage A shows unavailable hint note and supports manual valid Indian number fallback`() =
+  fun `Stage A allows manual entry in 100 percent free mode and requires Missed Call only when admin enables it`() =
     runTest(testDispatcher) {
       val fakeStore = FakeSimBindingStore()
+      val configFlow = MutableStateFlow(VerificationPublicConfig(missedCallEnabled = false, missedCallDidDisplay = ""))
+      val fakeGateway =
+        object : PhoneVerificationGateway {
+          override fun observeVerificationConfig(): Flow<VerificationPublicConfig> = configFlow
+
+          override suspend fun initiateMissedCall(
+            phoneE164: String,
+            deviceId: String,
+          ): Result<MissedCallSession> = Result.failure(IllegalStateException("Unused"))
+
+          override suspend fun checkMissedCallStatus(token: String): Result<MissedCallStatus> =
+            Result.success(MissedCallStatus.Pending)
+
+          override fun observeMissedCallSession(token: String): Flow<MissedCallStatus> =
+            MutableStateFlow(MissedCallStatus.Pending)
+        }
       val viewModel =
         SimBindingViewModel(
           simStore = fakeStore,
           deviceIdProvider = { "dev-manual-01" },
+          phoneVerificationRepository = fakeGateway,
         )
 
       viewModel.checkHardwareLockAndSims(context)
       advanceUntilIdle()
 
+      assertFalse(viewModel.uiState.value.isMissedCallAvailable)
       viewModel.onPhoneHintUnavailable()
       assertTrue(viewModel.uiState.value.phoneHintUnavailableNotice)
 
@@ -124,11 +158,174 @@ class SimBindingViewModelTest {
       assertTrue(viewModel.uiState.value.phoneValidationError)
       assertEquals(AuthLockStage.STAGE_A_PHONE_HINT, viewModel.uiState.value.stage)
 
-      // Valid manual number proceeds to Stage A Step 2
+      // In 100% free mode (missedCallEnabled = false), valid manual entry advances cleanly
       viewModel.onPhoneNumberChanged("8765432109")
       viewModel.confirmPhoneNumber()
       assertFalse(viewModel.uiState.value.phoneValidationError)
+      assertFalse(viewModel.uiState.value.verificationRequiredError)
       assertEquals(AuthLockStage.STAGE_A_PROFILE_SETUP, viewModel.uiState.value.stage)
+
+      // When Admin enables Missed Call + configures DID, unverified manual number requires Missed Call or SIM Pick
+      viewModel.backToPhoneStep()
+      configFlow.value =
+        VerificationPublicConfig(
+          missedCallEnabled = true,
+          missedCallDidDisplay = "+91 80456 78901",
+        )
+      advanceUntilIdle()
+      assertTrue(viewModel.uiState.value.isMissedCallAvailable)
+
+      viewModel.confirmPhoneNumber()
+      assertTrue(viewModel.uiState.value.verificationRequiredError)
+      assertEquals(AuthLockStage.STAGE_A_PHONE_HINT, viewModel.uiState.value.stage)
+    }
+
+  @Test
+  fun `Stage A missed call session verifies via live observer, saves source, and handles expiry or failure`() =
+    runTest(testDispatcher) {
+      val fakeStore = FakeSimBindingStore()
+      val statusFlow = MutableStateFlow<MissedCallStatus>(MissedCallStatus.Pending)
+      var shouldFailInitiate = false
+      var checkCount = 0
+      val fakeGateway =
+        object : PhoneVerificationGateway {
+          override fun observeVerificationConfig(): Flow<VerificationPublicConfig> =
+            MutableStateFlow(
+              VerificationPublicConfig(
+                missedCallEnabled = true,
+                missedCallDidDisplay = "+91 80456 78901",
+              )
+            )
+
+          override suspend fun initiateMissedCall(
+            phoneE164: String,
+            deviceId: String,
+          ): Result<MissedCallSession> =
+            if (shouldFailInitiate) {
+              Result.failure(IllegalStateException("Missed-call DID is not configured"))
+            } else {
+              Result.success(
+                MissedCallSession(
+                  token = "mc_token_live_1",
+                  dialNumber = "+91 80456 78901",
+                  expectedPhoneNumber = phoneE164,
+                  expiresAtMs = 180_000L,
+                  expiresInSeconds = 180,
+                )
+              )
+            }
+
+          override suspend fun checkMissedCallStatus(token: String): Result<MissedCallStatus> {
+            checkCount++
+            return Result.success(statusFlow.value)
+          }
+
+          override fun observeMissedCallSession(token: String): Flow<MissedCallStatus> = statusFlow
+        }
+
+      var syncedSubId: Int? = null
+      val fakeRepo =
+        object : UserProfileGateway {
+          override suspend fun upsertVerifiedUserProfile(
+            verifiedPhoneNumber: String,
+            fullName: String,
+            selfiePhotoData: String,
+            biometricEnabled: Boolean,
+            boundSubscriptionId: Int,
+            deviceId: String,
+            role: String,
+          ): Result<Unit> {
+            syncedSubId = boundSubscriptionId
+            return Result.success(Unit)
+          }
+        }
+
+      val viewModel =
+        SimBindingViewModel(
+          simStore = fakeStore,
+          userRepository = fakeRepo,
+          deviceIdProvider = { "dev-mc-01" },
+          phoneVerificationRepository = fakeGateway,
+        )
+      viewModel.checkHardwareLockAndSims(context)
+      advanceUntilIdle()
+
+      viewModel.onPhoneNumberChanged("9835012345")
+
+      // Initiate failure surfaces real error without fake DID
+      shouldFailInitiate = true
+      viewModel.startMissedCallVerification(context, AppLanguage.ENGLISH)
+      advanceUntilIdle()
+      assertTrue(viewModel.uiState.value.missedCallDialogVisible)
+      assertNull(viewModel.uiState.value.missedCallDialNumber)
+      assertNotNull(viewModel.uiState.value.missedCallErrorMessage)
+
+      // Initiate success starts timer and observer
+      shouldFailInitiate = false
+      viewModel.startMissedCallVerification(context, AppLanguage.ENGLISH)
+      runCurrent()
+      assertEquals("mc_token_live_1", viewModel.uiState.value.missedCallToken)
+      assertEquals("+91 80456 78901", viewModel.uiState.value.missedCallDialNumber)
+      assertEquals(180, viewModel.uiState.value.missedCallRemainingSeconds)
+      assertFalse(viewModel.uiState.value.missedCallExpired)
+
+      // Timer ticks down and expires cleanly if user never calls
+      advanceTimeBy(180_000L)
+      runCurrent()
+      assertTrue(viewModel.uiState.value.missedCallExpired)
+      assertEquals(0, viewModel.uiState.value.missedCallRemainingSeconds)
+      assertNotNull(viewModel.uiState.value.missedCallErrorMessage)
+
+      // Retry restarts session and cancels timer upon live verification
+      viewModel.startMissedCallVerification(context, AppLanguage.ENGLISH)
+      runCurrent()
+      assertFalse(viewModel.uiState.value.missedCallExpired)
+
+      // Explicit status check works
+      viewModel.checkMissedCallStatusNow(AppLanguage.ENGLISH)
+      runCurrent()
+      assertEquals(1, checkCount)
+
+      // Live webhook update transitions to verified and dismisses dialog
+      statusFlow.value = MissedCallStatus.Verified("+919835012345")
+      runCurrent()
+      assertFalse(viewModel.uiState.value.missedCallDialogVisible)
+      assertEquals(PhoneVerificationMethod.MISSED_CALL, viewModel.uiState.value.verificationMethod)
+      assertTrue(viewModel.uiState.value.isCurrentNumberVerified)
+
+      // Editing digits clears verified state
+      viewModel.onPhoneNumberChanged("9835012346")
+      assertEquals(PhoneVerificationMethod.NONE, viewModel.uiState.value.verificationMethod)
+      assertFalse(viewModel.uiState.value.isCurrentNumberVerified)
+
+      // Re-verify via Missed Call -> complete Rider setup saves VERIFICATION_SOURCE_MISSED_CALL
+      viewModel.onPhoneNumberChanged("9835012345")
+      statusFlow.value = MissedCallStatus.Pending
+      viewModel.startMissedCallVerification(context, AppLanguage.ENGLISH)
+      runCurrent()
+      statusFlow.value = MissedCallStatus.Verified("+919835012345")
+      runCurrent()
+
+      viewModel.confirmPhoneNumber(context)
+      advanceUntilIdle()
+      assertEquals(AuthLockStage.STAGE_A_PROFILE_SETUP, viewModel.uiState.value.stage)
+
+      viewModel.onFullNameChanged("Sunita Devi")
+      viewModel.onTermsAcceptedChanged(true)
+      val bitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+      viewModel.onSelfieBitmapCaptured(bitmap)
+      var tries = 0
+      while (viewModel.uiState.value.selfieBase64.isBlank() && tries < 25) {
+        Thread.sleep(40)
+        advanceUntilIdle()
+        tries++
+      }
+      viewModel.completeProfileSetup(context)
+      advanceUntilIdle()
+
+      assertEquals(AuthLockStage.UNLOCKED_MAIN_APP, viewModel.uiState.value.stage)
+      assertEquals(SimBindingViewModel.VERIFICATION_SOURCE_MISSED_CALL, syncedSubId)
+      assertEquals("Missed Call Verified", fakeStore.getBindingRecord()?.carrierName)
     }
 
   @Test

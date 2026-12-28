@@ -10,22 +10,30 @@ import com.example.data.local.LocalConsentMetadata
 import com.example.data.local.PinSecurity
 import com.example.data.local.SimBindingRecord
 import com.example.data.local.SimBindingStore
+import com.example.data.model.AppLanguage
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.ConsentGateway
 import com.example.data.repository.ConsentRepository
+import com.example.data.repository.MissedCallStatus
 import com.example.data.repository.PhoneAlreadyLinkedException
+import com.example.data.repository.PhoneVerificationGateway
+import com.example.data.repository.PhoneVerificationRepository
 import com.example.data.repository.UserProfileGateway
 import com.example.ui.legal.LegalPolicies
+import com.example.ui.state.localizedCopy
 import com.example.util.BiometricHelper
-import com.example.util.PinLockoutState
 import com.example.util.ImageCompressionHelper
 import com.example.util.PhoneNumberHintHelper
 import com.example.util.PhoneValidationResult
+import com.example.util.PinLockoutState
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -39,17 +47,38 @@ enum class AuthLockStage {
   UNLOCKED_MAIN_APP,
 }
 
+enum class PhoneVerificationMethod {
+  NONE,
+  GOOGLE_HINT,
+  MISSED_CALL,
+}
+
 data class SimBindingUiState(
   val stage: AuthLockStage = AuthLockStage.CHECKING,
   val boundRecord: SimBindingRecord? = null,
   val canUseBiometric: Boolean = false,
   val phoneNumberInput: String = "",
   val phoneHintSelected: Boolean = false,
+  val verificationMethod: PhoneVerificationMethod = PhoneVerificationMethod.NONE,
+  val verifiedPhoneNumber: String = "",
   val isRequestingPhoneHint: Boolean = false,
   val phoneHintUnavailableNotice: Boolean = false,
   val phoneValidationError: Boolean = false,
+  val verificationRequiredError: Boolean = false,
   val deviceMismatchReset: Boolean = false,
   val phoneAlreadyLinkedError: Boolean = false,
+  // Dynamic Missed-Call availability configured by Admin in /app_config/verification
+  val isMissedCallAvailable: Boolean = false,
+  val missedCallConfiguredDid: String = "",
+  // Live Missed-Call verification state
+  val missedCallDialogVisible: Boolean = false,
+  val isStartingMissedCall: Boolean = false,
+  val isCheckingMissedCall: Boolean = false,
+  val missedCallToken: String? = null,
+  val missedCallDialNumber: String? = null,
+  val missedCallRemainingSeconds: Int = 0,
+  val missedCallExpired: Boolean = false,
+  val missedCallErrorMessage: String? = null,
   // Stage A Step 2: Profile & Security setup
   val fullNameInput: String = "",
   val selfieBase64: String = "",
@@ -74,6 +103,13 @@ data class SimBindingUiState(
 
   val isPhoneValid: Boolean
     get() = phoneValidationResult is PhoneValidationResult.Valid
+
+  val isCurrentNumberVerified: Boolean
+    get() =
+      isPhoneValid &&
+        (phoneHintSelected ||
+          (verificationMethod != PhoneVerificationMethod.NONE &&
+            verifiedPhoneNumber == phoneNumberInput))
 
   val isNameValid: Boolean
     get() = fullNameInput.trim().length >= 2
@@ -107,6 +143,7 @@ class SimBindingViewModel(
   private val currentUserIdProvider: () -> String? = { null },
   private val currentUserPhoneProvider: () -> String? = { null },
   private val consentRepository: ConsentGateway? = null,
+  private val phoneVerificationRepository: PhoneVerificationGateway? = null,
   private val nowMillisProvider: () -> Long = { System.currentTimeMillis() },
 ) : ViewModel() {
 
@@ -114,10 +151,30 @@ class SimBindingViewModel(
   val uiState: StateFlow<SimBindingUiState> = _uiState.asStateFlow()
 
   private val checkMutex = Mutex()
-  // Prevents an explicit "Change number" action from immediately bouncing back to unlock.
   private var skipCloudRestoreForSession: Boolean = false
   private var checkedCloudForUid: String? = null
   private var pinLockoutState: PinLockoutState = PinLockoutState()
+  private var verificationConfigJob: Job? = null
+  private var missedCallObserverJob: Job? = null
+  private var missedCallTimerJob: Job? = null
+
+  private fun startObservingVerificationConfig() {
+    val repo = phoneVerificationRepository ?: return
+    if (verificationConfigJob?.isActive == true) return
+    verificationConfigJob =
+      viewModelScope.launch {
+        repo.observeVerificationConfig()
+          .catch { emit(com.example.data.repository.VerificationPublicConfig()) }
+          .collect { config ->
+            _uiState.update {
+              it.copy(
+                isMissedCallAvailable = config.isMissedCallReady,
+                missedCallConfiguredDid = config.missedCallDidDisplay,
+              )
+            }
+          }
+      }
+  }
 
   private fun targetStageForExistingRecord(
     record: SimBindingRecord,
@@ -129,18 +186,10 @@ class SimBindingViewModel(
     return if (record.role == "driver") {
       AuthLockStage.STAGE_B_UNLOCK
     } else {
-      // Riders skip Fingerprint & PIN lock and go straight into the app.
       AuthLockStage.UNLOCKED_MAIN_APP
     }
   }
 
-  /**
-   * Restores saved binding on app launch/resume.
-   * Never wipes the user's session on airplane mode, weak signal, or SIM ID changes.
-   * Returning riders unlock automatically; returning drivers land on Fingerprint/PIN unlock.
-   * If local data is missing or belongs to another Google UID, checks Firestore so an existing
-   * account is restored automatically instead of showing profile creation again.
-   */
   fun checkHardwareLockAndSims(context: Context) {
     viewModelScope.launch {
       checkMutex.withLock {
@@ -170,7 +219,8 @@ class SimBindingViewModel(
                 stage = nextStage,
                 boundRecord = resolvedRecord,
                 canUseBiometric = canBiometric,
-                isCloudRestoredAccount = resolvedRecord.role == "driver" && resolvedRecord.appPinHash.isBlank(),
+                isCloudRestoredAccount =
+                  resolvedRecord.role == "driver" && resolvedRecord.appPinHash.isBlank(),
                 pinLockoutRemainingSeconds = lockoutRemaining,
                 accountLookupFailed = false,
                 deviceMismatchReset = false,
@@ -179,7 +229,6 @@ class SimBindingViewModel(
             }
             return@withLock
           } else {
-            // Different Google account or restored backup onto a different device.
             val isDeviceMismatch = matchesCurrentUser && savedRecord.deviceId != deviceId
             if (matchesCurrentUser) {
               simStore.clearBinding()
@@ -218,6 +267,7 @@ class SimBindingViewModel(
               }
               return@withLock
             }
+            startObservingVerificationConfig()
             _uiState.update {
               SimBindingUiState(
                 stage = AuthLockStage.STAGE_A_PHONE_HINT,
@@ -226,13 +276,14 @@ class SimBindingViewModel(
                 biometricToggleEnabled = canBiometric,
                 accountLookupFailed = lookupResult?.isFailure == true,
                 deviceMismatchReset = isDeviceMismatch,
+                isMissedCallAvailable = it.isMissedCallAvailable,
+                missedCallConfiguredDid = it.missedCallConfiguredDid,
               )
             }
             return@withLock
           }
         }
 
-        // No local record: check Firestore once per UID session before showing signup.
         var lookupFailed = false
         val currentUi = _uiState.value
         val repo = userRepository
@@ -274,8 +325,8 @@ class SimBindingViewModel(
           }
         }
 
-        val prefilledPhone =
-          PhoneNumberHintHelper.normalizeToTenDigits(currentUserPhoneProvider())
+        startObservingVerificationConfig()
+        val linkedPhone = PhoneNumberHintHelper.normalizeToTenDigits(currentUserPhoneProvider())
         _uiState.update { state ->
           val nextStage =
             when {
@@ -285,19 +336,20 @@ class SimBindingViewModel(
                 AuthLockStage.STAGE_A_PROFILE_SETUP
               else -> AuthLockStage.STAGE_A_PHONE_HINT
             }
-          val resolvedPhoneInput =
-            if (nextStage == AuthLockStage.STAGE_A_PHONE_HINT &&
+          val shouldPrefillLinked =
+            nextStage == AuthLockStage.STAGE_A_PHONE_HINT &&
               state.phoneNumberInput.isBlank() &&
-              !prefilledPhone.isNullOrBlank()
-            ) {
-              prefilledPhone
-            } else {
-              state.phoneNumberInput
-            }
+              !linkedPhone.isNullOrBlank() &&
+              PhoneNumberHintHelper.isValidIndianMobile(linkedPhone)
           state.copy(
             stage = nextStage,
             boundRecord = if (nextStage == AuthLockStage.UNLOCKED_MAIN_APP) state.boundRecord else null,
-            phoneNumberInput = resolvedPhoneInput,
+            phoneNumberInput = if (shouldPrefillLinked) linkedPhone else state.phoneNumberInput,
+            verificationMethod =
+              if (shouldPrefillLinked) PhoneVerificationMethod.GOOGLE_HINT
+              else state.verificationMethod,
+            verifiedPhoneNumber =
+              if (shouldPrefillLinked) linkedPhone else state.verifiedPhoneNumber,
             canUseBiometric = canBiometric,
             isCloudRestoredAccount = false,
             accountLookupFailed = lookupFailed,
@@ -327,10 +379,10 @@ class SimBindingViewModel(
       boundSubscriptionId = cloudProfile.boundSubscriptionId.toInt(),
       deviceId = deviceId,
       carrierName =
-        if (cloudProfile.boundSubscriptionId.toInt() == VERIFICATION_SOURCE_GOOGLE_HINT) {
-          "Google Phone Hint"
-        } else {
-          "Google Account"
+        when (cloudProfile.boundSubscriptionId.toInt()) {
+          VERIFICATION_SOURCE_GOOGLE_HINT -> "Google Phone Hint"
+          VERIFICATION_SOURCE_MISSED_CALL -> "Missed Call Verified"
+          else -> "Google Account"
         },
       isEmulatorSim = false,
       role = resolvedRole,
@@ -351,13 +403,17 @@ class SimBindingViewModel(
   fun onPhoneHintSelected(rawNumber: String?) {
     val normalized = PhoneNumberHintHelper.normalizeToTenDigits(rawNumber)
     if (normalized != null && PhoneNumberHintHelper.isValidIndianMobile(normalized)) {
+      cancelActiveMissedCall()
       _uiState.update {
         it.copy(
           phoneNumberInput = normalized,
           phoneHintSelected = true,
+          verificationMethod = PhoneVerificationMethod.GOOGLE_HINT,
+          verifiedPhoneNumber = normalized,
           isRequestingPhoneHint = false,
           phoneHintUnavailableNotice = false,
           phoneValidationError = false,
+          verificationRequiredError = false,
           errorMessage = null,
         )
       }
@@ -386,14 +442,247 @@ class SimBindingViewModel(
   }
 
   fun onPhoneNumberChanged(raw: String) {
-    val digits = normalizePhoneAuthDigits(raw)
-    _uiState.update {
-      it.copy(
+    val digits = PhoneNumberHintHelper.normalizePhoneInputDigits(raw)
+    val changed = digits != _uiState.value.phoneNumberInput
+    if (changed) {
+      cancelActiveMissedCall()
+    }
+    _uiState.update { state ->
+      val keepVerified = !changed && state.isCurrentNumberVerified
+      state.copy(
         phoneNumberInput = digits,
-        phoneHintSelected = it.phoneHintSelected && digits == it.phoneNumberInput,
+        phoneHintSelected = if (changed) false else state.phoneHintSelected,
+        verificationMethod =
+          if (keepVerified) state.verificationMethod else PhoneVerificationMethod.NONE,
+        verifiedPhoneNumber = if (keepVerified) state.verifiedPhoneNumber else "",
         phoneValidationError = false,
+        verificationRequiredError = false,
         phoneAlreadyLinkedError = false,
         errorMessage = null,
+      )
+    }
+  }
+
+  // --- Live Missed Call Verification (Active when Admin configures DID) ---
+
+  fun startMissedCallVerification(context: Context, language: AppLanguage = AppLanguage.ENGLISH) {
+    val current = _uiState.value
+    if (!current.isPhoneValid) {
+      _uiState.update { it.copy(phoneValidationError = true) }
+      return
+    }
+    val gateway = phoneVerificationRepository
+    if (gateway == null) {
+      _uiState.update {
+        it.copy(
+          missedCallDialogVisible = true,
+          isStartingMissedCall = false,
+          missedCallErrorMessage =
+            if (language == AppLanguage.HINDI) {
+              "मिस कॉल सेवा अभी उपलब्ध नहीं है। कृपया SIM चुनें या नंबर की पुष्टि करके आगे बढ़ें।"
+            } else {
+              "Missed-call verification gateway is unavailable right now. Please use SIM Pick or continue with your number."
+            },
+        )
+      }
+      return
+    }
+
+    val targetTen = current.phoneNumberInput
+    val phoneE164 = "+91$targetTen"
+    val deviceId = deviceIdProvider(context)
+
+    missedCallObserverJob?.cancel()
+    missedCallTimerJob?.cancel()
+
+    viewModelScope.launch {
+      _uiState.update {
+        it.copy(
+          missedCallDialogVisible = true,
+          isStartingMissedCall = true,
+          isCheckingMissedCall = false,
+          missedCallToken = null,
+          missedCallDialNumber = null,
+          missedCallRemainingSeconds = 0,
+          missedCallExpired = false,
+          missedCallErrorMessage = null,
+          phoneValidationError = false,
+          verificationRequiredError = false,
+        )
+      }
+
+      val result = gateway.initiateMissedCall(phoneE164, deviceId)
+      result.fold(
+        onSuccess = { session ->
+          _uiState.update {
+            it.copy(
+              isStartingMissedCall = false,
+              missedCallToken = session.token,
+              missedCallDialNumber = session.dialNumber,
+              missedCallRemainingSeconds = session.expiresInSeconds,
+              missedCallExpired = false,
+              missedCallErrorMessage = null,
+            )
+          }
+          startMissedCallTimer(session.expiresInSeconds, language)
+          observeMissedCallSession(gateway, session.token, targetTen, language)
+        },
+        onFailure = { err ->
+          _uiState.update {
+            it.copy(
+              isStartingMissedCall = false,
+              missedCallErrorMessage =
+                err.localizedMessage
+                  ?: if (language == AppLanguage.HINDI) {
+                    "मिस कॉल सेशन शुरू नहीं हो सका। कृपया SIM चुनें।"
+                  } else {
+                    "Could not start missed-call verification. Please use SIM Pick."
+                  },
+            )
+          }
+        },
+      )
+    }
+  }
+
+  private fun observeMissedCallSession(
+    gateway: PhoneVerificationGateway,
+    token: String,
+    expectedTenDigits: String,
+    language: AppLanguage,
+  ) {
+    missedCallObserverJob?.cancel()
+    missedCallObserverJob =
+      viewModelScope.launch {
+        gateway.observeMissedCallSession(token).collect { status ->
+          handleMissedCallStatusUpdate(status, expectedTenDigits, language)
+        }
+      }
+  }
+
+  fun checkMissedCallStatusNow(language: AppLanguage = AppLanguage.ENGLISH) {
+    val current = _uiState.value
+    val token = current.missedCallToken ?: return
+    val gateway = phoneVerificationRepository ?: return
+    if (current.isCheckingMissedCall) return
+    val targetTen = current.phoneNumberInput
+
+    viewModelScope.launch {
+      _uiState.update { it.copy(isCheckingMissedCall = true, missedCallErrorMessage = null) }
+      val result = gateway.checkMissedCallStatus(token)
+      result.fold(
+        onSuccess = { status ->
+          _uiState.update { it.copy(isCheckingMissedCall = false) }
+          handleMissedCallStatusUpdate(status, targetTen, language)
+        },
+        onFailure = { err ->
+          _uiState.update {
+            it.copy(
+              isCheckingMissedCall = false,
+              missedCallErrorMessage =
+                err.localizedMessage
+                  ?: if (language == AppLanguage.HINDI) "स्थिति जांचने में समस्या आई।"
+                  else "Unable to check missed-call status.",
+            )
+          }
+        },
+      )
+    }
+  }
+
+  private fun handleMissedCallStatusUpdate(
+    status: MissedCallStatus,
+    expectedTenDigits: String,
+    language: AppLanguage,
+  ) {
+    val copy = localizedCopy(language)
+    when (status) {
+      MissedCallStatus.Pending -> Unit
+      is MissedCallStatus.Verified -> {
+        missedCallObserverJob?.cancel()
+        missedCallTimerJob?.cancel()
+        val verifiedTen =
+          PhoneNumberHintHelper.normalizeToTenDigits(status.phoneE164) ?: expectedTenDigits
+        _uiState.update {
+          it.copy(
+            missedCallDialogVisible = false,
+            isStartingMissedCall = false,
+            isCheckingMissedCall = false,
+            missedCallToken = null,
+            missedCallDialNumber = null,
+            missedCallRemainingSeconds = 0,
+            missedCallExpired = false,
+            missedCallErrorMessage = null,
+            phoneNumberInput = verifiedTen,
+            verificationMethod = PhoneVerificationMethod.MISSED_CALL,
+            verifiedPhoneNumber = verifiedTen,
+            verificationRequiredError = false,
+          )
+        }
+      }
+      MissedCallStatus.Expired -> {
+        missedCallObserverJob?.cancel()
+        missedCallTimerJob?.cancel()
+        _uiState.update {
+          it.copy(
+            missedCallExpired = true,
+            missedCallRemainingSeconds = 0,
+            missedCallErrorMessage = copy.missedCallExpiredMessage,
+          )
+        }
+      }
+      is MissedCallStatus.Failed -> {
+        _uiState.update { it.copy(missedCallErrorMessage = status.message) }
+      }
+    }
+  }
+
+  fun dismissMissedCallDialog() {
+    missedCallObserverJob?.cancel()
+    missedCallTimerJob?.cancel()
+    _uiState.update {
+      it.copy(
+        missedCallDialogVisible = false,
+        isStartingMissedCall = false,
+        isCheckingMissedCall = false,
+        missedCallErrorMessage = null,
+      )
+    }
+  }
+
+  private fun startMissedCallTimer(seconds: Int, language: AppLanguage) {
+    val expiredMessage = localizedCopy(language).missedCallExpiredMessage
+    missedCallTimerJob?.cancel()
+    missedCallTimerJob =
+      viewModelScope.launch {
+        var remaining = seconds
+        while (remaining > 0) {
+          delay(1000L)
+          remaining -= 1
+          _uiState.update { it.copy(missedCallRemainingSeconds = remaining) }
+        }
+        _uiState.update {
+          it.copy(
+            missedCallExpired = true,
+            missedCallErrorMessage = it.missedCallErrorMessage ?: expiredMessage,
+          )
+        }
+      }
+  }
+
+  private fun cancelActiveMissedCall() {
+    missedCallObserverJob?.cancel()
+    missedCallTimerJob?.cancel()
+    _uiState.update {
+      it.copy(
+        missedCallDialogVisible = false,
+        isStartingMissedCall = false,
+        isCheckingMissedCall = false,
+        missedCallToken = null,
+        missedCallDialNumber = null,
+        missedCallRemainingSeconds = 0,
+        missedCallExpired = false,
+        missedCallErrorMessage = null,
       )
     }
   }
@@ -409,10 +698,15 @@ class SimBindingViewModel(
     val phoneE164 = "+91${current.phoneNumberInput}"
     val repo = userRepository
     if (repo == null) {
+      if (current.isMissedCallAvailable && !current.isCurrentNumberVerified) {
+        _uiState.update { it.copy(verificationRequiredError = true) }
+        return
+      }
       _uiState.update {
         it.copy(
           stage = AuthLockStage.STAGE_A_PROFILE_SETUP,
           phoneValidationError = false,
+          verificationRequiredError = false,
           errorMessage = null,
         )
       }
@@ -424,6 +718,7 @@ class SimBindingViewModel(
         it.copy(
           isCheckingExistingAccount = true,
           phoneValidationError = false,
+          verificationRequiredError = false,
           phoneAlreadyLinkedError = false,
           errorMessage = null,
         )
@@ -446,7 +741,8 @@ class SimBindingViewModel(
             boundRecord = matchingLocal,
             canUseBiometric = canBiometric,
             isCheckingExistingAccount = false,
-            isCloudRestoredAccount = matchingLocal.role == "driver" && matchingLocal.appPinHash.isBlank(),
+            isCloudRestoredAccount =
+              matchingLocal.role == "driver" && matchingLocal.appPinHash.isBlank(),
             errorMessage = null,
           )
         }
@@ -495,9 +791,21 @@ class SimBindingViewModel(
             boundRecord = restoredRecord,
             canUseBiometric = canBiometric,
             biometricToggleEnabled = canBiometric,
-            isCloudRestoredAccount = restoredRecord.role == "driver" && restoredRecord.appPinHash.isBlank(),
+            isCloudRestoredAccount =
+              restoredRecord.role == "driver" && restoredRecord.appPinHash.isBlank(),
             accountLookupFailed = false,
             isCheckingExistingAccount = false,
+          )
+        }
+        return@launch
+      }
+
+      if (current.isMissedCallAvailable && !current.isCurrentNumberVerified) {
+        _uiState.update {
+          it.copy(
+            isCheckingExistingAccount = false,
+            accountLookupFailed = lookupResult.isFailure,
+            verificationRequiredError = true,
           )
         }
         return@launch
@@ -509,6 +817,7 @@ class SimBindingViewModel(
           isCheckingExistingAccount = false,
           accountLookupFailed = lookupResult.isFailure,
           phoneValidationError = false,
+          verificationRequiredError = false,
           errorMessage = null,
         )
       }
@@ -590,10 +899,19 @@ class SimBindingViewModel(
       if (isDriver) PinSecurity.hashPin(deviceId, phoneE164, current.setupPinInput) else ""
     val biometricEnabled = if (isDriver) current.biometricToggleEnabled else false
     val verificationSourceId =
-      if (current.phoneHintSelected) VERIFICATION_SOURCE_GOOGLE_HINT
-      else VERIFICATION_SOURCE_MANUAL
+      when {
+        current.verificationMethod == PhoneVerificationMethod.MISSED_CALL ->
+          VERIFICATION_SOURCE_MISSED_CALL
+        current.phoneHintSelected || current.verificationMethod == PhoneVerificationMethod.GOOGLE_HINT ->
+          VERIFICATION_SOURCE_GOOGLE_HINT
+        else -> VERIFICATION_SOURCE_MANUAL
+      }
     val sourceLabel =
-      if (current.phoneHintSelected) "Google Phone Hint" else "Manual Entry"
+      when (verificationSourceId) {
+        VERIFICATION_SOURCE_MISSED_CALL -> "Missed Call Verified"
+        VERIFICATION_SOURCE_GOOGLE_HINT -> "Google Phone Hint"
+        else -> "Manual Entry"
+      }
 
     val record =
       SimBindingRecord(
@@ -652,7 +970,6 @@ class SimBindingViewModel(
         )
       simStore.saveConsentMetadata(consentMeta)
       if (consentRepository != null) {
-        // Attempt immutable backend audit write; compatible with both pre- and post-rule deployment.
         consentRepository.recordConsent(
           role = current.selectedRole,
           surface = "registration",
@@ -695,7 +1012,6 @@ class SimBindingViewModel(
     }
   }
 
-  /** Allows an already-created account restored from Firestore to sign in via its verified Google session. */
   fun onVerifiedGoogleSignInUnlock() {
     if (_uiState.value.boundRecord == null) return
     _uiState.update {
@@ -809,6 +1125,7 @@ class SimBindingViewModel(
   fun logoutAndRebindSim(onComplete: () -> Unit = {}) {
     skipCloudRestoreForSession = true
     checkedCloudForUid = null
+    cancelActiveMissedCall()
     viewModelScope.launch {
       simStore.clearBinding()
       _uiState.update { state ->
@@ -817,6 +1134,8 @@ class SimBindingViewModel(
           boundRecord = null,
           canUseBiometric = state.canUseBiometric,
           biometricToggleEnabled = state.canUseBiometric,
+          isMissedCallAvailable = state.isMissedCallAvailable,
+          missedCallConfiguredDid = state.missedCallConfiguredDid,
         )
       }
       onComplete()
@@ -858,10 +1177,18 @@ class SimBindingViewModel(
     }
   }
 
+  override fun onCleared() {
+    verificationConfigJob?.cancel()
+    missedCallObserverJob?.cancel()
+    missedCallTimerJob?.cancel()
+    super.onCleared()
+  }
+
   companion object {
     const val PHONE_HINT_SUBSCRIPTION_ID: Int = 0
     const val VERIFICATION_SOURCE_MANUAL: Int = 0
     const val VERIFICATION_SOURCE_GOOGLE_HINT: Int = 1
+    const val VERIFICATION_SOURCE_MISSED_CALL: Int = 2
 
     fun factory(context: Context): ViewModelProvider.Factory =
       object : ViewModelProvider.Factory {
@@ -874,6 +1201,7 @@ class SimBindingViewModel(
             currentUserIdProvider = { runCatching { Firebase.auth.currentUser?.uid }.getOrNull() },
             currentUserPhoneProvider = { runCatching { Firebase.auth.currentUser?.phoneNumber }.getOrNull() },
             consentRepository = ConsentRepository(appContext),
+            phoneVerificationRepository = PhoneVerificationRepository(appContext),
           ) as T
         }
       }

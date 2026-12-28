@@ -307,6 +307,11 @@ class MainViewModel(
   private var bookingTimerJob: Job? = null
   private var myRideRequestJob: Job? = null
   private val rideTrackingJobs = mutableMapOf<String, Job>()
+  private var isForegroundActive: Boolean = true
+  private var lastRequestedRidesCenter: GeoPointData? = null
+  private var wantsOnlineDrivers: Boolean = false
+  private var lastRequestRiderUid: String = ""
+  private var lastRequestRiderPhone: String = ""
   private var lastQueriedCenter: GeoPointData? = null
   private var lastBookingsKey: String? = null
   private var lastRideRequestKey: String? = null
@@ -358,7 +363,65 @@ class MainViewModel(
   }
 
   fun selectTab(tab: MainTab) {
+    val previousTab = _uiState.value.activeTab
+    if (previousTab == tab) return
     _uiState.update { it.copy(activeTab = tab) }
+    if (tab == MainTab.RIDER && isForegroundActive) {
+      lastRequestedRidesCenter?.let { center ->
+        startObservingLiveRides(center.latitude, center.longitude, forceRestart = true)
+      }
+      if (wantsOnlineDrivers) {
+        startObservingOnlineDrivers()
+      }
+    } else if (tab != MainTab.RIDER) {
+      // Detach Rider discovery listeners while browsing Bookings or Driver dashboard;
+      // cached allRides & onlineDrivers remain in memory for instant return.
+      liveRidesJob?.cancel()
+      liveRidesJob = null
+      onlineDriversJob?.cancel()
+      onlineDriversJob = null
+    }
+  }
+
+  fun setForegroundActive(isForeground: Boolean) {
+    if (isForegroundActive == isForeground) return
+    isForegroundActive = isForeground
+    if (!isForeground) {
+      liveRidesJob?.cancel()
+      liveRidesJob = null
+      onlineDriversJob?.cancel()
+      onlineDriversJob = null
+      myBookingsJob?.cancel()
+      myBookingsJob = null
+      myRideRequestJob?.cancel()
+      myRideRequestJob = null
+      rideTrackingJobs.values.forEach { it.cancel() }
+      rideTrackingJobs.clear()
+      return
+    }
+
+    if (_uiState.value.activeTab == MainTab.RIDER) {
+      lastRequestedRidesCenter?.let { center ->
+        startObservingLiveRides(center.latitude, center.longitude, forceRestart = true)
+      }
+      if (wantsOnlineDrivers) {
+        startObservingOnlineDrivers()
+      }
+    }
+    if (lastObservedRiderPhone.isNotBlank() && lastObservedRiderUid.isNotBlank()) {
+      startObservingMyBookings(
+        riderPhone = lastObservedRiderPhone,
+        riderUserId = lastObservedRiderUid,
+        forceRestart = true,
+      )
+    }
+    if (lastRequestRiderUid.isNotBlank() && lastRequestRiderPhone.isNotBlank()) {
+      startObservingMyRideRequest(
+        riderUserId = lastRequestRiderUid,
+        riderPhone = lastRequestRiderPhone,
+        forceRestart = true,
+      )
+    }
   }
 
   fun refreshGpsLocation(
@@ -570,11 +633,16 @@ class MainViewModel(
     forceRestart: Boolean = false,
   ) {
     val gateway = rideGateway ?: return
+    lastRequestedRidesCenter = GeoPointData(centerLat, centerLng)
+    if (!isForegroundActive || _uiState.value.activeTab != MainTab.RIDER) {
+      return
+    }
     val prev = lastQueriedCenter
     if (
       !forceRestart &&
+        liveRidesJob?.isActive == true &&
         prev != null &&
-        RideMatcherAlgorithm.haversineKm(prev.latitude, prev.longitude, centerLat, centerLng) < 2.0
+        RideMatcherAlgorithm.haversineKm(prev.latitude, prev.longitude, centerLat, centerLng) < 3.0
     ) {
       return
     }
@@ -617,6 +685,8 @@ class MainViewModel(
 
   fun startObservingOnlineDrivers() {
     val gateway = presenceGateway ?: return
+    wantsOnlineDrivers = true
+    if (!isForegroundActive || _uiState.value.activeTab != MainTab.RIDER) return
     if (onlineDriversJob?.isActive == true) return
     onlineDriversJob =
       viewModelScope.launch {
@@ -661,6 +731,7 @@ class MainViewModel(
     if (cleanPhone.isBlank() || cleanUid.isBlank()) return
     lastObservedRiderPhone = RideRepository.normalizeIndianPhoneE164(cleanPhone).ifBlank { cleanPhone }
     lastObservedRiderUid = cleanUid
+    if (!isForegroundActive) return
     val key = "$cleanPhone|$cleanUid"
     if (!forceRestart && lastBookingsKey == key && myBookingsJob?.isActive == true) {
       return
@@ -2088,6 +2159,9 @@ class MainViewModel(
     val cleanUid = riderUserId.trim()
     val cleanPhone = riderPhone.trim()
     if (cleanUid.isBlank() || cleanPhone.isBlank()) return
+    lastRequestRiderUid = cleanUid
+    lastRequestRiderPhone = cleanPhone
+    if (!isForegroundActive) return
     val key = "$cleanUid|$cleanPhone"
     if (!forceRestart && lastRideRequestKey == key && myRideRequestJob?.isActive == true) {
       return
