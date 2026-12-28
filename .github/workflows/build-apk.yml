@@ -137,8 +137,8 @@ jobs:
       - name: Compute CI version & update manifest URL
         id: app_version
         run: |
-          VERSION_CODE=$((GITHUB_RUN_NUMBER + 2))
-          VERSION_NAME="1.1.${GITHUB_RUN_NUMBER}"
+          VERSION_CODE=$((GITHUB_RUN_NUMBER + 3))
+          VERSION_NAME="1.2.${GITHUB_RUN_NUMBER}"
           MANIFEST_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/version.json"
           echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"

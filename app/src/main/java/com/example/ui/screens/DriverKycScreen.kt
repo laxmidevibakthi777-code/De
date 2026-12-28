@@ -5,7 +5,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.launch
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,14 +28,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Badge
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.LocationCity
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -62,8 +58,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -72,16 +66,18 @@ import com.example.R
 import com.example.data.model.AppLanguage
 import com.example.data.model.VehicleType
 import com.example.ui.components.IndianNumberPlateBadge
+import com.example.ui.driver.KycChecklistCard
+import com.example.ui.driver.KycExampleGuideDialog
+import com.example.ui.driver.KycPhotoSlotCard
+import com.example.ui.driver.kycFieldErrorMessage
 import com.example.ui.legal.LegalPolicies
 import com.example.ui.legal.PrivacyPolicyScreen
 import com.example.ui.legal.SingleConsentCheckbox
 import com.example.ui.legal.TermsAndConditionsScreen
 import com.example.ui.state.LocalizedCopy
-import com.example.ui.theme.VerifiedBadgeBg
 import com.example.ui.theme.VerifiedBadgeFg
 import com.example.ui.viewmodel.DriverUiState
 import com.example.ui.viewmodel.KycPhotoSlot
-import com.example.util.ImageCompressionHelper
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -102,6 +98,8 @@ fun DriverKycScreen(
   modifier: Modifier = Modifier,
 ) {
   var openLegalDoc by remember { mutableStateOf<LegalPolicies.LegalDocumentType?>(null) }
+  var exampleGuideSlot by remember { mutableStateOf<KycPhotoSlot?>(null) }
+  val fieldValidation = uiState.fieldValidation
 
   when (openLegalDoc) {
     LegalPolicies.LegalDocumentType.TERMS -> {
@@ -147,6 +145,30 @@ fun DriverKycScreen(
     rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
       if (bitmap != null) onAttachPhotoBitmap(KycPhotoSlot.ID_CARD, bitmap)
     }
+
+  exampleGuideSlot?.let { guideSlot ->
+    KycExampleGuideDialog(
+      slot = guideSlot,
+      language = language,
+      copy = copy,
+      onDismiss = { exampleGuideSlot = null },
+      onTakePhoto = {
+        when (guideSlot) {
+          KycPhotoSlot.SELFIE -> selfieCamera.launch()
+          KycPhotoSlot.VEHICLE_PLATE -> plateCamera.launch()
+          KycPhotoSlot.ID_CARD -> idCamera.launch()
+        }
+      },
+      onPickFromGallery = {
+        val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        when (guideSlot) {
+          KycPhotoSlot.SELFIE -> selfiePicker.launch(request)
+          KycPhotoSlot.VEHICLE_PLATE -> platePicker.launch(request)
+          KycPhotoSlot.ID_CARD -> idPicker.launch(request)
+        }
+      },
+    )
+  }
 
   Box(
     modifier =
@@ -228,37 +250,71 @@ fun DriverKycScreen(
           modifier = Modifier.padding(16.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+          val nameErr = fieldValidation.nameError
+          val showNameError =
+            nameErr != null &&
+              (uiState.driverName.isNotEmpty() || uiState.hasAttemptedSubmit)
           OutlinedTextField(
             value = uiState.driverName,
             onValueChange = onDriverNameChanged,
             enabled = !uiState.isSubmitting,
             singleLine = true,
+            isError = showNameError,
             label = { Text(copy.kycDriverNameLabel) },
+            supportingText = if (showNameError) {
+              { Text(kycFieldErrorMessage(nameErr, language)) }
+            } else null,
             leadingIcon = {
               Icon(
                 imageVector = Icons.Rounded.Person,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = if (showNameError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
               )
             },
+            trailingIcon = if (fieldValidation.nameError == null && uiState.driverName.isNotBlank()) {
+              {
+                Icon(
+                  imageVector = Icons.Rounded.CheckCircle,
+                  contentDescription = null,
+                  tint = VerifiedBadgeFg,
+                )
+              }
+            } else null,
             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MaterialTheme.colorScheme.primary),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth().testTag("kyc_driver_name_input"),
           )
 
+          val villageErr = fieldValidation.villageError
+          val showVillageError =
+            villageErr != null &&
+              (uiState.villageName.isNotEmpty() || uiState.hasAttemptedSubmit)
           OutlinedTextField(
             value = uiState.villageName,
             onValueChange = onVillageNameChanged,
             enabled = !uiState.isSubmitting,
             singleLine = true,
+            isError = showVillageError,
             label = { Text(copy.kycVillageLabel) },
+            supportingText = if (showVillageError) {
+              { Text(kycFieldErrorMessage(villageErr, language)) }
+            } else null,
             leadingIcon = {
               Icon(
                 imageVector = Icons.Rounded.LocationCity,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = if (showVillageError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
               )
             },
+            trailingIcon = if (fieldValidation.villageError == null && uiState.villageName.isNotBlank()) {
+              {
+                Icon(
+                  imageVector = Icons.Rounded.CheckCircle,
+                  contentDescription = null,
+                  tint = VerifiedBadgeFg,
+                )
+              }
+            } else null,
             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MaterialTheme.colorScheme.primary),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth().testTag("kyc_village_input"),
@@ -306,20 +362,44 @@ fun DriverKycScreen(
             }
           }
 
+          val plateErr = fieldValidation.vehicleNumberError
+          val showPlateError =
+            plateErr != null &&
+              (uiState.vehicleNumber.isNotEmpty() || uiState.hasAttemptedSubmit)
           OutlinedTextField(
             value = uiState.vehicleNumber,
             onValueChange = onVehicleNumberChanged,
             enabled = !uiState.isSubmitting,
             singleLine = true,
+            isError = showPlateError,
             label = { Text(copy.kycVehicleNumberLabel) },
             placeholder = { Text(copy.kycVehicleNumberHint) },
+            supportingText = if (showPlateError) {
+              { Text(kycFieldErrorMessage(plateErr, language)) }
+            } else {
+              {
+                Text(
+                  if (language == AppLanguage.HINDI) "उदा: BR-32 AB 1234 या BR32AB1234"
+                  else "e.g. BR-32 AB 1234 or BR32AB1234",
+                )
+              }
+            },
             leadingIcon = {
               Icon(
                 imageVector = Icons.Rounded.DirectionsCar,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = if (showPlateError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
               )
             },
+            trailingIcon = if (fieldValidation.vehicleNumberError == null && uiState.vehicleNumber.isNotBlank()) {
+              {
+                Icon(
+                  imageVector = Icons.Rounded.CheckCircle,
+                  contentDescription = null,
+                  tint = VerifiedBadgeFg,
+                )
+              }
+            } else null,
             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MaterialTheme.colorScheme.primary),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth().testTag("kyc_vehicle_number_input"),
@@ -332,19 +412,44 @@ fun DriverKycScreen(
             )
           }
 
+          val licenseErr = fieldValidation.licenseNumberError
+          val showLicenseError =
+            licenseErr != null &&
+              (uiState.licenseNumber.isNotEmpty() || uiState.hasAttemptedSubmit)
           OutlinedTextField(
             value = uiState.licenseNumber,
             onValueChange = onLicenseNumberChanged,
             enabled = !uiState.isSubmitting,
             singleLine = true,
+            isError = showLicenseError,
             label = { Text(copy.kycLicenseNumberLabel) },
+            placeholder = { Text("BR32 20200012345") },
+            supportingText = if (showLicenseError) {
+              { Text(kycFieldErrorMessage(licenseErr, language)) }
+            } else {
+              {
+                Text(
+                  if (language == AppLanguage.HINDI) "15 अक्षर: राज्य + RTO + साल + 7 अंक"
+                  else "Format: State + RTO + Year + 7 digits",
+                )
+              }
+            },
             leadingIcon = {
               Icon(
                 imageVector = Icons.Rounded.Badge,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = if (showLicenseError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
               )
             },
+            trailingIcon = if (fieldValidation.licenseNumberError == null && uiState.licenseNumber.isNotBlank()) {
+              {
+                Icon(
+                  imageVector = Icons.Rounded.CheckCircle,
+                  contentDescription = null,
+                  tint = VerifiedBadgeFg,
+                )
+              }
+            } else null,
             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MaterialTheme.colorScheme.primary),
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth().testTag("kyc_license_number_input"),
@@ -352,52 +457,74 @@ fun DriverKycScreen(
         }
       }
 
-      // 3 Photo slots with live preview thumbnails and Retake / बदलें buttons
-      Text(
-        text = "${copy.kycPhotoSectionTitle} (${uiState.uploadedPhotoCount}/3)",
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onBackground,
-      )
+      // 3 Photo slots with example reference guide photos & live quality checks
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = "${copy.kycPhotoSectionTitle} (${uiState.uploadedPhotoCount}/3)",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.onBackground,
+        )
+        Text(
+          text = if (language == AppLanguage.HINDI) {
+            "उदाहरण पर टैप करके देखें कि सही फ़ोटो कैसी होनी चाहिए।"
+          } else {
+            "Tap any example photo to see Do's & Don'ts before uploading."
+          },
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
 
       KycPhotoSlotCard(
         slot = KycPhotoSlot.SELFIE,
         title = copy.kycSelfieLabel,
         base64Data = uiState.selfiePhotoBase64,
+        issue = uiState.selfiePhotoIssue,
         isEncoding = uiState.encodingSlot == KycPhotoSlot.SELFIE,
         isDisabled = uiState.isSubmitting,
+        language = language,
         copy = copy,
         onPickFromGallery = {
           selfiePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         },
         onTakePhoto = { selfieCamera.launch() },
+        onViewExample = { exampleGuideSlot = KycPhotoSlot.SELFIE },
       )
 
       KycPhotoSlotCard(
         slot = KycPhotoSlot.VEHICLE_PLATE,
         title = copy.kycPlatePhotoLabel,
         base64Data = uiState.vehiclePlatePhotoBase64,
+        issue = uiState.vehiclePlatePhotoIssue,
         isEncoding = uiState.encodingSlot == KycPhotoSlot.VEHICLE_PLATE,
         isDisabled = uiState.isSubmitting,
+        language = language,
         copy = copy,
         onPickFromGallery = {
           platePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         },
         onTakePhoto = { plateCamera.launch() },
+        onViewExample = { exampleGuideSlot = KycPhotoSlot.VEHICLE_PLATE },
       )
 
       KycPhotoSlotCard(
         slot = KycPhotoSlot.ID_CARD,
         title = copy.kycIdPhotoLabel,
         base64Data = uiState.idCardPhotoBase64,
+        issue = uiState.idCardPhotoIssue,
         isEncoding = uiState.encodingSlot == KycPhotoSlot.ID_CARD,
         isDisabled = uiState.isSubmitting,
+        language = language,
         copy = copy,
         onPickFromGallery = {
           idPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         },
         onTakePhoto = { idCamera.launch() },
+        onViewExample = { exampleGuideSlot = KycPhotoSlot.ID_CARD },
       )
+
+      KycChecklistCard(uiState = uiState, language = language)
 
       if (uiState.isSubmitting) {
         Surface(
@@ -488,199 +615,6 @@ fun DriverKycScreen(
       }
 
       Spacer(modifier = Modifier.height(16.dp))
-    }
-  }
-}
-
-@Composable
-private fun KycPhotoSlotCard(
-  slot: KycPhotoSlot,
-  title: String,
-  base64Data: String,
-  isEncoding: Boolean,
-  isDisabled: Boolean,
-  copy: LocalizedCopy,
-  onPickFromGallery: () -> Unit,
-  onTakePhoto: () -> Unit,
-) {
-  val previewBitmap = remember(base64Data) {
-    ImageCompressionHelper.decodeBase64ToBitmap(base64Data)?.asImageBitmap()
-  }
-  val hasPhoto = base64Data.isNotBlank()
-  val slotTag = slot.name.lowercase()
-
-  Card(
-    shape = RoundedCornerShape(18.dp),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    border =
-      BorderStroke(
-        1.5.dp,
-        if (hasPhoto) VerifiedBadgeFg else MaterialTheme.colorScheme.outlineVariant,
-      ),
-    modifier = Modifier.fillMaxWidth().testTag("kyc_photo_card_$slotTag"),
-  ) {
-    Column(
-      modifier = Modifier.padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Text(
-          text = title,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.onSurface,
-          modifier = Modifier.weight(1f),
-        )
-        if (hasPhoto) {
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = VerifiedBadgeBg,
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.CheckCircle,
-                contentDescription = null,
-                tint = VerifiedBadgeFg,
-                modifier = Modifier.size(16.dp),
-              )
-              Text(
-                text = "OK",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = VerifiedBadgeFg,
-              )
-            }
-          }
-        }
-      }
-
-      if (isEncoding) {
-        Box(
-          modifier = Modifier.fillMaxWidth().height(110.dp),
-          contentAlignment = Alignment.Center,
-        ) {
-          CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-        }
-      } else if (hasPhoto && previewBitmap != null) {
-        Image(
-          bitmap = previewBitmap,
-          contentDescription = stringResource(R.string.cd_kyc_photo_preview),
-          contentScale = ContentScale.Crop,
-          modifier =
-            Modifier
-              .fillMaxWidth()
-              .height(140.dp)
-              .clip(RoundedCornerShape(12.dp))
-              .testTag("kyc_thumbnail_$slotTag"),
-        )
-      }
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        if (hasPhoto) {
-          OutlinedButton(
-            onClick = onPickFromGallery,
-            enabled = !isDisabled && !isEncoding,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
-            modifier =
-              Modifier
-                .weight(1f)
-                .heightIn(min = 52.dp)
-                .testTag("kyc_retake_$slotTag"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Refresh,
-              contentDescription = null,
-              modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-              text = copy.kycRetakeButton,
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-
-          OutlinedButton(
-            onClick = onTakePhoto,
-            enabled = !isDisabled && !isEncoding,
-            shape = RoundedCornerShape(14.dp),
-            modifier =
-              Modifier
-                .heightIn(min = 52.dp)
-                .testTag("kyc_camera_$slotTag"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.CameraAlt,
-              contentDescription = copy.kycCameraPhotoButton,
-              modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-              text = copy.kycCameraPhotoButton,
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-        } else {
-          Button(
-            onClick = onPickFromGallery,
-            enabled = !isDisabled && !isEncoding,
-            shape = RoundedCornerShape(14.dp),
-            modifier =
-              Modifier
-                .weight(1f)
-                .heightIn(min = 52.dp)
-                .testTag("kyc_pick_$slotTag"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.PhotoLibrary,
-              contentDescription = null,
-              modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-              text = copy.kycSelectPhotoButton,
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-
-          OutlinedButton(
-            onClick = onTakePhoto,
-            enabled = !isDisabled && !isEncoding,
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
-            modifier =
-              Modifier
-                .heightIn(min = 52.dp)
-                .testTag("kyc_camera_$slotTag"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.CameraAlt,
-              contentDescription = copy.kycCameraPhotoButton,
-              modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-              text = copy.kycCameraPhotoButton,
-              style = MaterialTheme.typography.labelLarge,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-        }
-      }
     }
   }
 }

@@ -199,4 +199,139 @@ class InstantDispatchAndCorridorTest {
     assertTrue(overviewUrl.contains("waypoints="))
     assertTrue(overviewUrl.contains("travelmode=driving"))
   }
+
+  @Test
+  fun riderSearchAllowsOneKmBackwardAndAllAheadButBlocksFarBehindDriver() {
+    // Straight east-west corridor at lat 26.3500: ~0 km to ~16 km (1 deg lon ≈ 99.6 km at lat 26.35)
+    val start = PlaceLocation("p_s", "Start", "शुरुआत", latitude = 26.3500, longitude = 86.0000)
+    val end = PlaceLocation("p_e", "End", "अंत", latitude = 26.3500, longitude = 86.1600)
+    val corridor =
+      listOf(
+        GeoPointData(26.3500, 86.0000),
+        GeoPointData(26.3500, 86.0800),
+        GeoPointData(26.3500, 86.1600),
+      )
+
+    // Verify cumulative corridor distance at midpoint (~8 km)
+    val totalKm = RideMatcherAlgorithm.distanceAlongCorridorKm(corridor, 2.0)
+    val midKm = RideMatcherAlgorithm.distanceAlongCorridorKm(corridor, 1.0)
+    assertTrue("Expected total ~15.9 km, got $totalKm", totalKm in 15.0..17.0)
+    assertTrue("Expected midpoint ~8.0 km, got $midKm", midKm in 7.5..8.5)
+
+    // Driver is live at midpoint (~8.0 km, lon 86.0800)
+    val liveRide =
+      corridorRide(id = "ride_live_mid").copy(
+        pickupLocation = start,
+        dropLocation = end,
+        intermediateStops = emptyList(),
+        routePolylinePoints = corridor,
+        driverLiveLat = 26.3500,
+        driverLiveLng = 86.0800,
+        driverLiveUpdatedAt = 1_000L,
+        isInProgress = true,
+      )
+
+    // ~0.6 km behind driver (0.006 deg west ≈ 0.60 km) -> MUST MATCH
+    val within1KmBehind = PlaceLocation("p_b1", "CloseBehind", "पास", latitude = 26.3500, longitude = 86.0740)
+    // ~2.5 km behind driver (0.025 deg west ≈ 2.49 km) -> MUST NOT MATCH
+    val farBehind = PlaceLocation("p_b2", "FarBehind", "पीछे", latitude = 26.3500, longitude = 86.0550)
+    // ~4.0 km ahead of driver -> MUST MATCH
+    val aheadPickup = PlaceLocation("p_a1", "Ahead", "आगे", latitude = 26.3500, longitude = 86.1200)
+
+    val closeBehindMatches =
+      RideMatcherAlgorithm.matchAndRankRides(
+        rides = listOf(liveRide),
+        pickupFilter = within1KmBehind,
+        dropFilter = end,
+        userReferencePoint = GeoPointData(within1KmBehind.latitude, within1KmBehind.longitude),
+      )
+    assertEquals("Rider 0.6 km behind driver must match", 1, closeBehindMatches.size)
+
+    val aheadMatches =
+      RideMatcherAlgorithm.matchAndRankRides(
+        rides = listOf(liveRide),
+        pickupFilter = aheadPickup,
+        dropFilter = end,
+        userReferencePoint = GeoPointData(aheadPickup.latitude, aheadPickup.longitude),
+      )
+    assertEquals("Rider ahead along driver route must match", 1, aheadMatches.size)
+
+    val farBehindMatches =
+      RideMatcherAlgorithm.matchAndRankRides(
+        rides = listOf(liveRide),
+        pickupFilter = farBehind,
+        dropFilter = end,
+        userReferencePoint = GeoPointData(farBehind.latitude, farBehind.longitude),
+      )
+    assertTrue("Rider 2.5 km behind live driver must NOT match", farBehindMatches.isEmpty())
+
+    // Same ride without live GPS -> full route including start matches
+    val scheduledRide = liveRide.copy(driverLiveLat = null, driverLiveLng = null, driverLiveUpdatedAt = 0L, isInProgress = false)
+    val scheduledMatches =
+      RideMatcherAlgorithm.matchAndRankRides(
+        rides = listOf(scheduledRide),
+        pickupFilter = farBehind,
+        dropFilter = end,
+        userReferencePoint = GeoPointData(farBehind.latitude, farBehind.longitude),
+      )
+    assertEquals("Scheduled ride without live GPS must still match full route", 1, scheduledMatches.size)
+  }
+
+  @Test
+  fun driverRadarEnforcesOneKmBackwardReachAlongActiveCorridor() {
+    val start = PlaceLocation("p_s", "Start", "शुरुआत", latitude = 26.3500, longitude = 86.0000)
+    val end = PlaceLocation("p_e", "End", "अंत", latitude = 26.3500, longitude = 86.1600)
+    val corridor =
+      listOf(
+        GeoPointData(26.3500, 86.0000),
+        GeoPointData(26.3500, 86.0800),
+        GeoPointData(26.3500, 86.1600),
+      )
+    val activeRide =
+      corridorRide(id = "ride_active_mid").copy(
+        pickupLocation = start,
+        dropLocation = end,
+        intermediateStops = emptyList(),
+        routePolylinePoints = corridor,
+        driverLiveLat = 26.3500,
+        driverLiveLng = 86.0800,
+        driverLiveUpdatedAt = 1_000L,
+        isInProgress = true,
+      )
+
+    val reqWithin1KmBehind =
+      sampleRequest(
+        id = "req_behind_ok",
+        from = PlaceLocation("r1", "Behind600m", "पीछे 600मी", latitude = 26.3500, longitude = 86.0740),
+        to = end,
+      )
+    val reqAhead =
+      sampleRequest(
+        id = "req_ahead",
+        from = PlaceLocation("r2", "Ahead4km", "आगे 4किमी", latitude = 26.3500, longitude = 86.1200),
+        to = end,
+      )
+    val reqTooFarBehind =
+      sampleRequest(
+        id = "req_behind_far",
+        from = PlaceLocation("r3", "Behind2.5km", "पीछे 2.5किमी", latitude = 26.3500, longitude = 86.0550),
+        to = end,
+      )
+
+    val matches =
+      RideMatcherAlgorithm.matchRequestsForDriver(
+        requests = listOf(reqWithin1KmBehind, reqAhead, reqTooFarBehind),
+        driverUserId = "driver_1",
+        driverLocation = GeoPointData(26.3500, 86.0800),
+        activeRide = activeRide,
+        vehicleType = VehicleType.AUTO,
+        nowMs = 1_000L,
+      )
+
+    assertEquals(
+      "Only riders within 1 km behind or anywhere ahead must match",
+      setOf("req_behind_ok", "req_ahead"),
+      matches.map { it.request.requestId }.toSet(),
+    )
+  }
 }

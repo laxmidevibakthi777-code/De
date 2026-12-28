@@ -114,7 +114,9 @@ data class CorridorRequestMatch(
 
 object RideMatcherAlgorithm {
   const val DEFAULT_CORRIDOR_RADIUS_KM = 4.0
-  const val DEFAULT_IDLE_DISPATCH_RADIUS_KM = 15.0
+  const val MAX_BACKWARD_MATCH_KM = 1.0
+  const val DEFAULT_IDLE_DISPATCH_RADIUS_KM = 30.0
+  const val DEFAULT_ONLINE_PRESENCE_RADIUS_KM = 30.0
   const val NEAREST_FALLBACK_MAX_RADIUS_KM = 25.0
   private const val LOCAL_BROWSE_RADIUS_KM = 50.0
   private const val EARTH_RADIUS_KM = 6371.0
@@ -126,6 +128,7 @@ object RideMatcherAlgorithm {
     userReferencePoint: GeoPointData,
     vehicleTypeFilter: VehicleType? = null,
     corridorRadiusKm: Double = DEFAULT_CORRIDOR_RADIUS_KM,
+    maxBackwardKm: Double = MAX_BACKWARD_MATCH_KM,
   ): List<MatchedRide> {
     val vehicleFiltered =
       if (vehicleTypeFilter == null) rides
@@ -189,7 +192,20 @@ object RideMatcherAlgorithm {
           }
         val effectiveDropDistKm = if (dropFilter != null) minOf(dropProj.distanceKm, nearestStopDrop) else 0.0
 
-        val passesPickup = pickupFilter == null || effectivePickupDistKm <= corridorRadiusKm
+        val withinDriverReach =
+          if (pickupFilter != null) {
+            isWithinDriverReachBackward(
+              corridorPoints = corridorPoints,
+              driverLivePoint = ride.liveDriverPoint(),
+              pickupProj = pickupProj,
+              maxBackwardKm = maxBackwardKm,
+            )
+          } else {
+            true
+          }
+
+        val passesPickup =
+          pickupFilter == null || (effectivePickupDistKm <= corridorRadiusKm && withinDriverReach)
         val passesDrop =
           if (dropFilter == null) {
             true
@@ -479,6 +495,7 @@ object RideMatcherAlgorithm {
     skippedRequestIds: Set<String> = emptySet(),
     maxIdlePickupRadiusKm: Double = DEFAULT_IDLE_DISPATCH_RADIUS_KM,
     corridorRadiusKm: Double = DEFAULT_CORRIDOR_RADIUS_KM,
+    maxBackwardKm: Double = MAX_BACKWARD_MATCH_KM,
     nowMs: Long = System.currentTimeMillis(),
   ): List<CorridorRequestMatch> {
     if (activeRide != null && activeRide.availableSeats <= 0) {
@@ -528,7 +545,21 @@ object RideMatcherAlgorithm {
               rideDrop = activeRide.dropLocation,
             )
 
-          if (effPickupDist <= corridorRadiusKm && effDropDist <= corridorRadiusKm && forwardOk) {
+          val liveDriverPt = driverLocation ?: activeRide.liveDriverPoint()
+          val withinDriverReach =
+            isWithinDriverReachBackward(
+              corridorPoints = corridorPoints,
+              driverLivePoint = liveDriverPt,
+              pickupProj = pickupProj,
+              maxBackwardKm = maxBackwardKm,
+            )
+
+          if (
+            effPickupDist <= corridorRadiusKm &&
+              effDropDist <= corridorRadiusKm &&
+              forwardOk &&
+              withinDriverReach
+          ) {
             val driverDistKm = haversineKm(refLat, refLng, req.fromLat, req.fromLng)
             CorridorRequestMatch(
               request = req,
@@ -628,6 +659,53 @@ object RideMatcherAlgorithm {
       }
     }
     return CorridorProjection(distanceKm = bestDistance, progress = bestProgress)
+  }
+
+  /**
+   * Cumulative distance in km along [points] from the route start up to fractional [progress].
+   */
+  fun distanceAlongCorridorKm(
+    points: List<GeoPointData>,
+    progress: Double,
+  ): Double {
+    if (points.size < 2 || progress <= 0.0) return 0.0
+    val maxIdx = points.lastIndex
+    val clampedProgress = progress.coerceIn(0.0, maxIdx.toDouble())
+    val fullSegments = clampedProgress.toInt().coerceAtMost(maxIdx - 1)
+    val frac = clampedProgress - fullSegments
+    var total = 0.0
+    for (i in 0 until fullSegments) {
+      total +=
+        haversineKm(
+          points[i].latitude,
+          points[i].longitude,
+          points[i + 1].latitude,
+          points[i + 1].longitude,
+        )
+    }
+    val segA = points[fullSegments]
+    val segB = points[fullSegments + 1]
+    total += haversineKm(segA.latitude, segA.longitude, segB.latitude, segB.longitude) * frac
+    return total
+  }
+
+  /**
+   * Returns true if a rider pickup projected at [pickupProj] lies anywhere ahead of the driver
+   * along the route, OR at most [maxBackwardKm] (default 1.0 km) behind the driver's live point.
+   */
+  fun isWithinDriverReachBackward(
+    corridorPoints: List<GeoPointData>,
+    driverLivePoint: GeoPointData?,
+    pickupProj: CorridorProjection,
+    maxBackwardKm: Double = MAX_BACKWARD_MATCH_KM,
+  ): Boolean {
+    if (driverLivePoint == null || corridorPoints.size < 2) return true
+    val driverProj =
+      projectPointOntoCorridor(corridorPoints, driverLivePoint.latitude, driverLivePoint.longitude)
+    if (driverProj.distanceKm > DEFAULT_CORRIDOR_RADIUS_KM) return true
+    val driverKm = distanceAlongCorridorKm(corridorPoints, driverProj.progress)
+    val pickupKm = distanceAlongCorridorKm(corridorPoints, pickupProj.progress)
+    return pickupKm >= (driverKm - maxBackwardKm)
   }
 
   private fun isForwardAlongCorridor(

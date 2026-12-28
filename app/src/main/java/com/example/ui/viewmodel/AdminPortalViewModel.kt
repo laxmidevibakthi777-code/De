@@ -4,11 +4,16 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.model.ComplaintDoc
+import com.example.data.model.ComplaintSeverity
+import com.example.data.model.ComplaintStatus
 import com.example.data.model.RideDoc
 import com.example.data.model.RideLifecycleStatus
 import com.example.data.repository.AdminPortalGateway
 import com.example.data.repository.AdminPortalRepository
 import com.example.data.repository.AdminUserDoc
+import com.example.data.repository.ComplaintGateway
+import com.example.data.repository.ComplaintRepository
 import com.example.util.NetworkHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -26,6 +31,15 @@ enum class AdminPortalTab {
   KYC,
   RIDES,
   USERS,
+  COMPLAINTS,
+}
+
+enum class AdminComplaintFilter {
+  ALL,
+  OPEN,
+  URGENT,
+  REVIEWING,
+  RESOLVED,
 }
 
 enum class AdminUserFilter {
@@ -51,6 +65,11 @@ data class AdminPortalUiState(
   val isLoadingRides: Boolean = false,
   val users: List<AdminUserDoc> = emptyList(),
   val rides: List<RideDoc> = emptyList(),
+  val complaints: List<ComplaintDoc> = emptyList(),
+  val isLoadingComplaints: Boolean = false,
+  val complaintFilter: AdminComplaintFilter = AdminComplaintFilter.ALL,
+  val complaintSearchQuery: String = "",
+  val busyComplaintId: String? = null,
   val userFilter: AdminUserFilter = AdminUserFilter.ALL,
   val userSearchQuery: String = "",
   val rideFilter: AdminRideFilter = AdminRideFilter.ALL,
@@ -60,6 +79,39 @@ data class AdminPortalUiState(
   val statusMessage: String? = null,
   val errorMessage: String? = null,
 ) {
+  val openComplaintsCount: Int
+    get() = complaints.count { it.resolvedStatus() == ComplaintStatus.OPEN || it.resolvedStatus() == ComplaintStatus.REVIEWING }
+  val urgentComplaintsCount: Int
+    get() = complaints.count {
+      it.resolvedSeverity() == ComplaintSeverity.URGENT &&
+        (it.resolvedStatus() == ComplaintStatus.OPEN || it.resolvedStatus() == ComplaintStatus.REVIEWING)
+    }
+  val filteredComplaints: List<ComplaintDoc>
+    get() {
+      val q = complaintSearchQuery.trim().lowercase()
+      return complaints.filter { c ->
+        val st = c.resolvedStatus()
+        val matchesFilter =
+          when (complaintFilter) {
+            AdminComplaintFilter.ALL -> true
+            AdminComplaintFilter.OPEN -> st == ComplaintStatus.OPEN
+            AdminComplaintFilter.URGENT -> c.resolvedSeverity() == ComplaintSeverity.URGENT && st != ComplaintStatus.RESOLVED && st != ComplaintStatus.DISMISSED
+            AdminComplaintFilter.REVIEWING -> st == ComplaintStatus.REVIEWING
+            AdminComplaintFilter.RESOLVED -> st == ComplaintStatus.RESOLVED || st == ComplaintStatus.DISMISSED
+          }
+        val matchesQuery =
+          q.isBlank() ||
+            c.reporterName.lowercase().contains(q) ||
+            c.reporterPhone.lowercase().contains(q) ||
+            c.againstName.lowercase().contains(q) ||
+            c.againstPhone.lowercase().contains(q) ||
+            c.rideSummary.lowercase().contains(q) ||
+            c.vehicleNumber.lowercase().contains(q) ||
+            c.description.lowercase().contains(q) ||
+            c.complaintId.lowercase().contains(q)
+        matchesFilter && matchesQuery
+      }
+    }
   val totalDrivers: Int get() = users.count { it.role == "driver" }
   val totalRiders: Int get() = users.count { it.role == "rider" }
   val blockedUsersCount: Int get() = users.count { it.isAccountBlocked() }
@@ -119,6 +171,7 @@ data class AdminPortalUiState(
 
 class AdminPortalViewModel(
   private val repository: AdminPortalGateway?,
+  private val complaintRepository: ComplaintGateway? = null,
   private val onlineChecker: (Context) -> Boolean = { NetworkHelper.isOnline(it) },
   private val currentAdminUidProvider: () -> String? = {
     runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
@@ -130,6 +183,7 @@ class AdminPortalViewModel(
 
   private var usersJob: Job? = null
   private var ridesJob: Job? = null
+  private var complaintsJob: Job? = null
 
   /**
    * Secret entry trigger. Only opens the vault re-auth gate when the signed-in
@@ -173,8 +227,10 @@ class AdminPortalViewModel(
   fun closeAndLock() {
     usersJob?.cancel()
     ridesJob?.cancel()
+    complaintsJob?.cancel()
     usersJob = null
     ridesJob = null
+    complaintsJob = null
     _uiState.update {
       AdminPortalUiState(
         isVisible = false,
@@ -203,6 +259,14 @@ class AdminPortalViewModel(
     _uiState.update { it.copy(rideSearchQuery = query) }
   }
 
+  fun setComplaintFilter(filter: AdminComplaintFilter) {
+    _uiState.update { it.copy(complaintFilter = filter) }
+  }
+
+  fun onComplaintSearchChanged(query: String) {
+    _uiState.update { it.copy(complaintSearchQuery = query) }
+  }
+
   fun clearMessages() {
     _uiState.update { it.copy(statusMessage = null, errorMessage = null) }
   }
@@ -216,8 +280,16 @@ class AdminPortalViewModel(
     val repo = repository ?: return
     usersJob?.cancel()
     ridesJob?.cancel()
+    complaintsJob?.cancel()
 
-    _uiState.update { it.copy(isLoadingUsers = true, isLoadingRides = true, errorMessage = null) }
+    _uiState.update {
+      it.copy(
+        isLoadingUsers = true,
+        isLoadingRides = true,
+        isLoadingComplaints = complaintRepository != null,
+        errorMessage = null,
+      )
+    }
 
     usersJob =
       viewModelScope.launch {
@@ -252,6 +324,25 @@ class AdminPortalViewModel(
             _uiState.update { it.copy(rides = rides, isLoadingRides = false) }
           }
       }
+
+    complaintRepository?.let { cRepo ->
+      complaintsJob =
+        viewModelScope.launch {
+          cRepo.observeAllComplaints()
+            .catch { error ->
+              if (error is CancellationException) throw error
+              _uiState.update {
+                it.copy(
+                  isLoadingComplaints = false,
+                  errorMessage = error.localizedMessage ?: "Failed to load complaints.",
+                )
+              }
+            }
+            .collect { docs ->
+              _uiState.update { it.copy(complaints = docs, isLoadingComplaints = false) }
+            }
+        }
+    }
   }
 
   fun updateUserRole(
@@ -350,9 +441,40 @@ class AdminPortalViewModel(
     }
   }
 
+  fun updateComplaintStatus(
+    context: Context,
+    complaintId: String,
+    newStatus: ComplaintStatus,
+    adminNote: String,
+    successNotice: String,
+  ) {
+    val repo = complaintRepository ?: return
+    if (!onlineChecker(context)) {
+      _uiState.update { it.copy(errorMessage = "Offline — please reconnect to update complaints.") }
+      return
+    }
+    viewModelScope.launch {
+      _uiState.update { it.copy(busyComplaintId = complaintId, errorMessage = null, statusMessage = null) }
+      val result = repo.updateComplaintStatus(complaintId, newStatus, adminNote)
+      result
+        .onSuccess {
+          _uiState.update { it.copy(busyComplaintId = null, statusMessage = successNotice) }
+        }
+        .onFailure { err ->
+          _uiState.update {
+            it.copy(
+              busyComplaintId = null,
+              errorMessage = err.localizedMessage ?: "Could not update complaint.",
+            )
+          }
+        }
+    }
+  }
+
   override fun onCleared() {
     usersJob?.cancel()
     ridesJob?.cancel()
+    complaintsJob?.cancel()
     super.onCleared()
   }
 
@@ -363,6 +485,7 @@ class AdminPortalViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
           return AdminPortalViewModel(
             repository = AdminPortalRepository(context.applicationContext),
+            complaintRepository = ComplaintRepository(context.applicationContext),
           ) as T
         }
       }

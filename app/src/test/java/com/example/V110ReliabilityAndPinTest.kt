@@ -302,7 +302,7 @@ class V110ReliabilityAndPinTest {
       }
     }
     composeTestRule.onNodeWithTag("already_booked_summary_banner").assertIsDisplayed()
-    composeTestRule.onNodeWithText("You already booked 2 seat(s) • 2 more open").assertIsDisplayed()
+    composeTestRule.onNodeWithText(copy.alreadyBookedSummary(2, 2)).assertIsDisplayed()
   }
 
   @Test

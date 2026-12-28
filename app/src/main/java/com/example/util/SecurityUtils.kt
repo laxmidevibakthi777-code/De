@@ -28,6 +28,8 @@ object SecureRandomIds {
   fun generateRequestId(): String = "req_${System.currentTimeMillis()}_${generateTokenHex(4)}"
 
   fun generateConsentId(): String = "cns_${System.currentTimeMillis()}_${generateTokenHex(6)}"
+
+  fun generateComplaintId(): String = "cmp_${System.currentTimeMillis()}_${generateTokenHex(4)}"
 }
 
 /**

@@ -25,7 +25,11 @@ import kotlinx.coroutines.tasks.await
 interface DriverRideGateway {
   fun observeActiveDriverRide(driverUserId: String): Flow<RideDoc?>
 
+  fun observeDriverRideHistory(driverUserId: String): Flow<List<RideDoc>> = kotlinx.coroutines.flow.emptyFlow()
+
   fun observeRideBookings(rideId: String, driverUserId: String): Flow<List<RideBookingDoc>>
+
+  suspend fun fetchRideBookingsOnce(rideId: String, driverUserId: String): List<RideBookingDoc> = emptyList()
 
   suspend fun publishRide(draft: PostRideDraft): Result<RideDoc>
 
@@ -125,6 +129,74 @@ class DriverRideRepository(
 
       awaitClose { registration.remove() }
     }
+
+  override fun observeDriverRideHistory(driverUserId: String): Flow<List<RideDoc>> =
+    callbackFlow {
+      if (driverUserId.isBlank()) {
+        trySend(emptyList())
+        close()
+        return@callbackFlow
+      }
+
+      val query = db.collection(COLLECTION_RIDES).whereEqualTo("userId", driverUserId)
+      val registration =
+        query.addSnapshotListener { snapshot, error ->
+          if (error != null) {
+            if (auth.currentUser?.uid == driverUserId) {
+              handleFirestoreError(error, OperationType.LIST, COLLECTION_RIDES)
+            }
+            close(error)
+            return@addSnapshotListener
+          }
+
+          val rides =
+            snapshot?.documents
+              ?.mapNotNull { doc ->
+                runCatching {
+                  doc.toObject(
+                    RideDoc::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                  )
+                }.getOrNull()
+                  ?.let { if (it.rideId.isBlank()) it.copy(rideId = doc.id) else it }
+              }
+              ?.sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: (it.departureTimestamp / 1000L) }
+              ?.take(30)
+              .orEmpty()
+
+          trySend(rides)
+        }
+
+      awaitClose { registration.remove() }
+    }
+
+  override suspend fun fetchRideBookingsOnce(
+    rideId: String,
+    driverUserId: String,
+  ): List<RideBookingDoc> {
+    if (rideId.isBlank() || driverUserId.isBlank()) return emptyList()
+    val path = "$COLLECTION_RIDES/$rideId/$SUBCOLLECTION_BOOKINGS"
+    return try {
+      db.collection(path)
+        .whereEqualTo("driverUserId", driverUserId)
+        .get()
+        .await()
+        .documents
+        .mapNotNull { doc ->
+          runCatching {
+            doc.toObject(
+              RideBookingDoc::class.java,
+              DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            )
+          }.getOrNull()
+        }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.LIST, path)
+      emptyList()
+    }
+  }
 
   override fun observeRideBookings(
     rideId: String,

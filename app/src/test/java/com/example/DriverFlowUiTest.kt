@@ -114,7 +114,9 @@ class DriverFlowUiTest {
     val context = RuntimeEnvironment.getApplication()
     val fakeGateway = FakeDriverKycGateway()
     val viewModel = DriverViewModel(repository = fakeGateway, onlineChecker = { true })
-    val sampleBmp = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
+    val sampleSelfie = createSharpTexturedBitmap(seed = 1)
+    val samplePlate = createSharpTexturedBitmap(seed = 2)
+    val sampleId = createSharpTexturedBitmap(seed = 3)
 
     composeTestRule.setContent {
       DesiRideTheme {
@@ -169,10 +171,36 @@ class DriverFlowUiTest {
     composeTestRule.onNodeWithTag("kyc_vehicle_number_input").performTextInput("BR-32 PA 4108")
     composeTestRule.onNodeWithTag("kyc_license_number_input").performTextInput("BR3220210004567")
 
-    // Attach 3 photos
-    viewModel.attachPhotoFromBitmap(KycPhotoSlot.SELFIE, sampleBmp)
-    viewModel.attachPhotoFromBitmap(KycPhotoSlot.VEHICLE_PLATE, sampleBmp)
-    viewModel.attachPhotoFromBitmap(KycPhotoSlot.ID_CARD, sampleBmp)
+    // Example photo guides visible for all 3 slots
+    composeTestRule.onNodeWithTag("kyc_example_selfie").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("kyc_example_vehicle_plate").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("kyc_example_id_card").performScrollTo().assertIsDisplayed()
+
+    // Attach 3 distinct sharp photos sequentially (mirrors real user picking one slot at a time)
+    listOf(
+      KycPhotoSlot.SELFIE to sampleSelfie,
+      KycPhotoSlot.VEHICLE_PLATE to samplePlate,
+      KycPhotoSlot.ID_CARD to sampleId,
+    ).forEachIndexed { idx, (slot, bmp) ->
+      viewModel.attachPhotoFromBitmap(slot, bmp)
+      val deadline = System.currentTimeMillis() + 5_000
+      while (System.currentTimeMillis() < deadline) {
+        val s = viewModel.uiState.value
+        if (s.uploadedPhotoCount == idx + 1 || s.selfiePhotoIssue != null ||
+          s.vehiclePlatePhotoIssue != null || s.idCardPhotoIssue != null
+        ) {
+          break
+        }
+        Thread.sleep(25)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+      }
+      val s = viewModel.uiState.value
+      assertEquals(
+        "Photo $slot rejected: selfie=${s.selfiePhotoIssue}, plate=${s.vehiclePlatePhotoIssue}, id=${s.idCardPhotoIssue}",
+        idx + 1,
+        s.uploadedPhotoCount,
+      )
+    }
     composeTestRule.waitForIdle()
 
     // Thumbnails & "Retake / बदलें" buttons visible for all 3 slots
@@ -193,6 +221,25 @@ class DriverFlowUiTest {
 
     assertEquals("BR-32 PA 4108", fakeGateway.lastSubmitted?.vehicleNumber)
     assertEquals(DriverSubRoute.GATE, viewModel.uiState.value.subRoute)
+  }
+
+  private fun createSharpTexturedBitmap(seed: Int): Bitmap {
+    val w = 400
+    val h = 300
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val pixels = IntArray(w * h)
+    for (y in 0 until h) {
+      for (x in 0 until w) {
+        val checker = ((x / (8 + seed * 2)) + (y / (8 + seed * 3))) % 2
+        val stripe = ((x * 3 + y * (seed + 2)) * 17) % 90
+        val r = if (checker == 0) 40 + stripe else 190 - (stripe / 2)
+        val g = if (checker == 0) 55 + ((seed * 37 + x) % 100) else 210 - ((y + seed * 19) % 80)
+        val b = if (checker == 0) 80 + ((y * 5 + seed * 23) % 110) else 220 - ((x * 3) % 90)
+        pixels[y * w + x] = Color.rgb(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
+      }
+    }
+    bmp.setPixels(pixels, 0, w, 0, 0, w, h)
+    return bmp
   }
 
   @Test

@@ -82,6 +82,23 @@ class SecurityAndConsentTest {
   private val testDispatcher = StandardTestDispatcher()
   private lateinit var context: Context
 
+  private fun texturedBitmap(seed: Int, width: Int = 300, height: Int = 300): Bitmap {
+    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val pixels = IntArray(width * height)
+    for (y in 0 until height) {
+      for (x in 0 until width) {
+        val checker = ((x / (7 + seed * 2)) + (y / (7 + seed * 3))) % 2
+        val noise = ((x * 13 + y * (seed + 5)) * 19) % 100
+        val r = if (checker == 0) 35 + noise else 210 - (noise / 2)
+        val g = if (checker == 0) 50 + ((seed * 31 + x) % 100) else 220 - ((y + seed * 17) % 85)
+        val b = if (checker == 0) 70 + ((y * 3 + seed * 29) % 120) else 230 - ((x * 5) % 95)
+        pixels[y * width + x] = android.graphics.Color.rgb(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
+      }
+    }
+    bmp.setPixels(pixels, 0, width, 0, 0, width, height)
+    return bmp
+  }
+
   @Before
   fun setUp() {
     Dispatchers.setMain(testDispatcher)
@@ -270,12 +287,13 @@ class SecurityAndConsentTest {
       advanceUntilIdle()
       regVm.onFullNameChanged("Raju Yadav")
       regVm.onSetupPinChanged("2580")
-      val bmp = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
-      regVm.onSelfieBitmapCaptured(bmp)
+      val regBmp = texturedBitmap(seed = 5, width = 300, height = 300)
+      regVm.onSelfieBitmapCaptured(regBmp)
       var tries = 0
-      while (regVm.uiState.value.selfieBase64.isBlank() && tries < 25) {
-        Thread.sleep(40)
+      while (regVm.uiState.value.selfieBase64.isBlank() && tries < 35) {
+        Thread.sleep(30)
         advanceUntilIdle()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         tries++
       }
 
@@ -320,8 +338,8 @@ class SecurityAndConsentTest {
       val driverVm =
         DriverViewModel(
           repository = kycRepo,
-          consentRepository = consentGateway,
           onlineChecker = { true },
+          consentRepository = consentGateway,
         )
       driverVm.openKycForm()
       driverVm.onDriverNameChanged("Ramesh")
@@ -329,9 +347,12 @@ class SecurityAndConsentTest {
       driverVm.onVehicleTypeSelected(VehicleType.AUTO)
       driverVm.onVehicleNumberChanged("BR-32 PA 4108")
       driverVm.onLicenseNumberChanged("BR3220210004567")
-      driverVm.attachPhotoFromBitmap(KycPhotoSlot.SELFIE, bmp)
-      driverVm.attachPhotoFromBitmap(KycPhotoSlot.VEHICLE_PLATE, bmp)
-      driverVm.attachPhotoFromBitmap(KycPhotoSlot.ID_CARD, bmp)
+      val bmp1 = texturedBitmap(seed = 10, width = 300, height = 300)
+      val bmp2 = texturedBitmap(seed = 20, width = 300, height = 300)
+      val bmp3 = texturedBitmap(seed = 30, width = 300, height = 300)
+      driverVm.attachPhotoFromBitmap(KycPhotoSlot.SELFIE, bmp1)
+      driverVm.attachPhotoFromBitmap(KycPhotoSlot.VEHICLE_PLATE, bmp2)
+      driverVm.attachPhotoFromBitmap(KycPhotoSlot.ID_CARD, bmp3)
       var photoTries = 0
       while (
         (driverVm.uiState.value.encodingSlot != null ||

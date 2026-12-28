@@ -14,6 +14,9 @@ const ADMIN_UID = "admin_uid_999";
 const VALID_TOKEN = "482910";
 const ALICE_PHONE = "+919835012345";
 const SAMPLE_JPEG_B64 = "/9j/4AAQSkZJRgABAQAAAQABAAD/";
+const SAMPLE_JPEG_SELFIE_B64 = "/9j/4AAQSkZJRgABAQAAAQABAAD/" + "A".repeat(1600);
+const SAMPLE_JPEG_PLATE_B64 = "/9j/4AAQSkZJRgABAQAAAQABAAD/" + "B".repeat(1600);
+const SAMPLE_JPEG_ID_B64 = "/9j/4AAQSkZJRgABAQAAAQABAAD/" + "C".repeat(1600);
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -165,12 +168,12 @@ test("Driver KYC submission, non-admin escalation denial, and verified-email adm
       verifiedPhoneNumber: ALICE_PHONE,
       driverName: "Ramesh Thakur",
       villageName: "Rahika",
-      vehicleType: "E_RICKSHAW",
+      vehicleType: "AUTO",
       vehicleNumber: "BR-32 ER 4108",
-      licenseNumber: "BR32-2024-9911",
-      selfiePhotoData: SAMPLE_JPEG_B64,
-      vehiclePlatePhotoData: SAMPLE_JPEG_B64,
-      idCardPhotoData: SAMPLE_JPEG_B64,
+      licenseNumber: "BR3220240009911",
+      selfiePhotoData: SAMPLE_JPEG_SELFIE_B64,
+      vehiclePlatePhotoData: SAMPLE_JPEG_PLATE_B64,
+      idCardPhotoData: SAMPLE_JPEG_ID_B64,
       status: "pending",
       createdAt,
       updatedAt: createdAt,
@@ -251,7 +254,7 @@ test("Approved driver can publish Pan-India ride with 9-char geohashes, manage l
     driverPhotoUrl: SAMPLE_JPEG_B64,
     driverVillage: "Rahika",
     isVerified: true,
-    vehicleType: "E_RICKSHAW",
+    vehicleType: "AUTO",
     vehicleNumber: "BR-32 ER 4108",
     fromName: "Madhubani Railway Station",
     fromLat: 26.3537,
@@ -291,12 +294,12 @@ test("Approved driver can publish Pan-India ride with 9-char geohashes, manage l
       verifiedPhoneNumber: ALICE_PHONE,
       driverName: "Ramesh Thakur",
       villageName: "Rahika",
-      vehicleType: "E_RICKSHAW",
+      vehicleType: "AUTO",
       vehicleNumber: "BR-32 ER 4108",
-      licenseNumber: "BR32-2024-9911",
-      selfiePhotoData: SAMPLE_JPEG_B64,
-      vehiclePlatePhotoData: SAMPLE_JPEG_B64,
-      idCardPhotoData: SAMPLE_JPEG_B64,
+      licenseNumber: "BR3220240009911",
+      selfiePhotoData: SAMPLE_JPEG_SELFIE_B64,
+      vehiclePlatePhotoData: SAMPLE_JPEG_PLATE_B64,
+      idCardPhotoData: SAMPLE_JPEG_ID_B64,
       status: "pending",
       createdAt,
       updatedAt: createdAt,
@@ -519,10 +522,10 @@ test("Phase 6: FCM token save, atomic seat booking dual-write, geohash query, cr
       villageName: "Rahika",
       vehicleType: "AUTO",
       vehicleNumber: "BR-32 AU 2201",
-      licenseNumber: "BR32-2024-8822",
-      selfiePhotoData: SAMPLE_JPEG_B64,
-      vehiclePlatePhotoData: SAMPLE_JPEG_B64,
-      idCardPhotoData: SAMPLE_JPEG_B64,
+      licenseNumber: "BR3220240008822",
+      selfiePhotoData: SAMPLE_JPEG_SELFIE_B64,
+      vehiclePlatePhotoData: SAMPLE_JPEG_PLATE_B64,
+      idCardPhotoData: SAMPLE_JPEG_ID_B64,
       status: "pending",
       createdAt,
       updatedAt: createdAt,
@@ -706,10 +709,10 @@ test("v1.1.0: multi-seat remaining bookings, exact pickup pin, phoneVerifiedViaH
       villageName: "Rahika",
       vehicleType: "AUTO",
       vehicleNumber: "BR-32 AU 6001",
-      licenseNumber: "BR32-2024-6001",
-      selfiePhotoData: SAMPLE_JPEG_B64,
-      vehiclePlatePhotoData: SAMPLE_JPEG_B64,
-      idCardPhotoData: SAMPLE_JPEG_B64,
+      licenseNumber: "BR3220240006001",
+      selfiePhotoData: SAMPLE_JPEG_SELFIE_B64,
+      vehiclePlatePhotoData: SAMPLE_JPEG_PLATE_B64,
+      idCardPhotoData: SAMPLE_JPEG_ID_B64,
       status: "pending",
       createdAt,
       updatedAt: createdAt,
@@ -943,10 +946,10 @@ test("Admin can block and unblock users/drivers; blocked accounts can read statu
       villageName: "Rahika",
       vehicleType: "AUTO",
       vehicleNumber: "BR-32 AU 1111",
-      licenseNumber: "BR32-2024-1111",
-      selfiePhotoData: SAMPLE_JPEG_B64,
-      vehiclePlatePhotoData: SAMPLE_JPEG_B64,
-      idCardPhotoData: SAMPLE_JPEG_B64,
+      licenseNumber: "BR3220240001111",
+      selfiePhotoData: SAMPLE_JPEG_SELFIE_B64,
+      vehiclePlatePhotoData: SAMPLE_JPEG_PLATE_B64,
+      idCardPhotoData: SAMPLE_JPEG_ID_B64,
       status: "pending",
       createdAt,
       updatedAt: createdAt,
@@ -1166,10 +1169,10 @@ test("Rapido/Uber/Ola instant dispatch: ride_requests lifecycle, atomic driver a
       villageName: "Rahika",
       vehicleType: "AUTO",
       vehicleNumber: "BR-32 AU 4411",
-      licenseNumber: "BR32-2024-4411",
-      selfiePhotoData: SAMPLE_JPEG_B64,
-      vehiclePlatePhotoData: SAMPLE_JPEG_B64,
-      idCardPhotoData: SAMPLE_JPEG_B64,
+      licenseNumber: "BR3220240004411",
+      selfiePhotoData: SAMPLE_JPEG_SELFIE_B64,
+      vehiclePlatePhotoData: SAMPLE_JPEG_PLATE_B64,
+      idCardPhotoData: SAMPLE_JPEG_ID_B64,
       status: "pending",
       createdAt,
       updatedAt: createdAt,
@@ -1183,10 +1186,10 @@ test("Rapido/Uber/Ola instant dispatch: ride_requests lifecycle, atomic driver a
       villageName: "Benipatti",
       vehicleType: "AUTO",
       vehicleNumber: "BR-32 AU 9988",
-      licenseNumber: "BR32-2024-9988",
-      selfiePhotoData: SAMPLE_JPEG_B64,
-      vehiclePlatePhotoData: SAMPLE_JPEG_B64,
-      idCardPhotoData: SAMPLE_JPEG_B64,
+      licenseNumber: "BR3220240009988",
+      selfiePhotoData: SAMPLE_JPEG_SELFIE_B64,
+      vehiclePlatePhotoData: SAMPLE_JPEG_PLATE_B64,
+      idCardPhotoData: SAMPLE_JPEG_ID_B64,
       status: "pending",
       createdAt,
       updatedAt: createdAt,
@@ -1441,9 +1444,9 @@ test("Smart Shared Rides: in_progress open seats remain bookable, 12 auto-detect
       vehicleType: "AUTO",
       vehicleNumber: "BR32AA1111",
       licenseNumber: "BR3220260001234",
-      selfiePhotoData: "data:image/jpeg;base64,/9j/4AAQ",
-      vehiclePlatePhotoData: "data:image/jpeg;base64,/9j/4AAQ",
-      idCardPhotoData: "data:image/jpeg;base64,/9j/4AAQ",
+      selfiePhotoData: SAMPLE_JPEG_SELFIE_B64,
+      vehiclePlatePhotoData: SAMPLE_JPEG_PLATE_B64,
+      idCardPhotoData: SAMPLE_JPEG_ID_B64,
       status: "approved",
       createdAt: new Date(Date.now() - 86400000),
       updatedAt: new Date(Date.now() - 86400000),
@@ -1562,9 +1565,9 @@ test("Driver accept timer & auto-reassign booking fields enforce validation and 
       vehicleType: "AUTO",
       vehicleNumber: "BR32AA1111",
       licenseNumber: "BR3220260001234",
-      selfiePhotoData: "data:image/jpeg;base64,/9j/4AAQ",
-      vehiclePlatePhotoData: "data:image/jpeg;base64,/9j/4AAQ",
-      idCardPhotoData: "data:image/jpeg;base64,/9j/4AAQ",
+      selfiePhotoData: SAMPLE_JPEG_SELFIE_B64,
+      vehiclePlatePhotoData: SAMPLE_JPEG_PLATE_B64,
+      idCardPhotoData: SAMPLE_JPEG_ID_B64,
       status: "approved",
       createdAt: new Date(Date.now() - 86400000),
       updatedAt: new Date(Date.now() - 86400000),
@@ -1729,5 +1732,406 @@ test("Driver accept timer & auto-reassign booking fields enforce validation and 
   );
 });
 
+test("approved_drivers and driver_presence enforce KYC approval, privacy, and online-only list queries", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const driverDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const riderDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
 
+  // Unauthenticated cannot read or write presence
+  await assertFails(unauthDb.collection("driver_presence").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("approved_drivers").doc(ALICE_UID).get());
+
+  // Unapproved rider cannot self-register as approved driver or publish presence
+  await assertFails(
+    riderDb.collection("approved_drivers").doc(BOB_UID).set({
+      userId: BOB_UID,
+      verifiedPhoneNumber: "+919800011122",
+      createdAt: now,
+    })
+  );
+  await assertFails(
+    riderDb.collection("driver_presence").doc(BOB_UID).set({
+      userId: BOB_UID,
+      driverName: "Bob Rider",
+      vehicleType: "AUTO",
+      vehicleNumber: "BR32AA9999",
+      isOnline: true,
+      latitude: 26.35,
+      longitude: 86.07,
+      updatedAt: now,
+    })
+  );
+
+  // Seed approved KYC doc for ALICE
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("driver_kyc_applications").doc(ALICE_PHONE).set({
+      userId: ALICE_UID,
+      verifiedPhoneNumber: ALICE_PHONE,
+      driverName: "Alice Driver",
+      villageName: "Madhubani",
+      vehicleType: "AUTO",
+      vehicleNumber: "BR32AA1111",
+      licenseNumber: "BR32001234",
+      selfiePhotoData: SAMPLE_JPEG_B64,
+      vehiclePlatePhotoData: SAMPLE_JPEG_B64,
+      idCardPhotoData: SAMPLE_JPEG_B64,
+      status: "approved",
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  // Approved driver can self-register private approved_drivers/{uid}
+  await assertSucceeds(
+    driverDb.collection("approved_drivers").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      verifiedPhoneNumber: ALICE_PHONE,
+      createdAt: now,
+    })
+  );
+  // Private: rider cannot read driver's approved_drivers record
+  await assertFails(riderDb.collection("approved_drivers").doc(ALICE_UID).get());
+  // Nobody can list approved_drivers
+  await assertFails(riderDb.collection("approved_drivers").get());
+
+  // Phone number field must NOT be allowed inside public driver_presence
+  await assertFails(
+    driverDb.collection("driver_presence").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      driverName: "Alice Driver",
+      driverPhone: ALICE_PHONE,
+      vehicleType: "AUTO",
+      vehicleNumber: "BR32AA1111",
+      isOnline: true,
+      latitude: 26.35,
+      longitude: 86.07,
+      updatedAt: now,
+    })
+  );
+
+  // Valid online presence succeeds
+  await assertSucceeds(
+    driverDb.collection("driver_presence").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      driverName: "Alice Driver",
+      vehicleType: "AUTO",
+      vehicleNumber: "BR32AA1111",
+      isOnline: true,
+      latitude: 26.3512,
+      longitude: 86.0721,
+      speedKmh: 12.5,
+      updatedAt: now,
+    })
+  );
+
+  // Rider can list online drivers and read online doc
+  await assertSucceeds(
+    riderDb.collection("driver_presence").where("isOnline", "==", true).get()
+  );
+  await assertSucceeds(riderDb.collection("driver_presence").doc(ALICE_UID).get());
+
+  // Rider cannot spoof driver presence
+  await assertFails(
+    riderDb.collection("driver_presence").doc(ALICE_UID).update({
+      isOnline: false,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Driver can switch offline; then rider cannot read or list offline presence
+  await assertSucceeds(
+    driverDb.collection("driver_presence").doc(ALICE_UID).update({
+      userId: ALICE_UID,
+      driverName: "Alice Driver",
+      vehicleType: "AUTO",
+      vehicleNumber: "BR32AA1111",
+      isOnline: false,
+      latitude: 26.3512,
+      longitude: 86.0721,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(riderDb.collection("driver_presence").doc(ALICE_UID).get());
+  await assertFails(
+    riderDb.collection("driver_presence").where("isOnline", "==", false).get()
+  );
+});
+
+test("Strict Driver KYC rules reject invalid names, fake plates, short DLs, unsupported vehicle types, non-JPEGs, and duplicate photos", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const createdAt = new Date(Date.now() - 5000);
+  const validPayload = {
+    userId: ALICE_UID,
+    verifiedPhoneNumber: ALICE_PHONE,
+    driverName: "Ramesh Kumar Yadav",
+    villageName: "Rahika Chowk",
+    vehicleType: "AUTO",
+    vehicleNumber: "BR-32 AB 1234",
+    licenseNumber: "BR32 20200012345",
+    selfiePhotoData: SAMPLE_JPEG_SELFIE_B64,
+    vehiclePlatePhotoData: SAMPLE_JPEG_PLATE_B64,
+    idCardPhotoData: SAMPLE_JPEG_ID_B64,
+    status: "pending",
+    createdAt,
+    updatedAt: createdAt,
+  };
+
+  // Numeric/symbol driver name rejected
+  await assertFails(
+    aliceDb.collection("driver_kyc_applications").doc(ALICE_PHONE).set({
+      ...validPayload,
+      driverName: "Driver123",
+    })
+  );
+  // Pure numeric village rejected
+  await assertFails(
+    aliceDb.collection("driver_kyc_applications").doc(ALICE_PHONE).set({
+      ...validPayload,
+      villageName: "847211",
+    })
+  );
+  // Deprecated vehicle type rejected
+  await assertFails(
+    aliceDb.collection("driver_kyc_applications").doc(ALICE_PHONE).set({
+      ...validPayload,
+      vehicleType: "E_RICKSHAW",
+    })
+  );
+  // Bogus vehicle plate rejected (e.g. BR529259227)
+  await assertFails(
+    aliceDb.collection("driver_kyc_applications").doc(ALICE_PHONE).set({
+      ...validPayload,
+      vehicleNumber: "BR529259227",
+    })
+  );
+  // Plate ending in 0000 rejected
+  await assertFails(
+    aliceDb.collection("driver_kyc_applications").doc(ALICE_PHONE).set({
+      ...validPayload,
+      vehicleNumber: "BR-32 AB 0000",
+    })
+  );
+  // Short / fake Driving Licence rejected
+  await assertFails(
+    aliceDb.collection("driver_kyc_applications").doc(ALICE_PHONE).set({
+      ...validPayload,
+      licenseNumber: "BR32-2024-9911",
+    })
+  );
+  // Tiny non-JPEG photo string rejected
+  await assertFails(
+    aliceDb.collection("driver_kyc_applications").doc(ALICE_PHONE).set({
+      ...validPayload,
+      selfiePhotoData: "not_a_real_photo_at_all",
+    })
+  );
+  // Too-small JPEG payload (<1500 chars) rejected
+  await assertFails(
+    aliceDb.collection("driver_kyc_applications").doc(ALICE_PHONE).set({
+      ...validPayload,
+      vehiclePlatePhotoData: SAMPLE_JPEG_B64,
+    })
+  );
+  // Duplicate photo across two slots rejected
+  await assertFails(
+    aliceDb.collection("driver_kyc_applications").doc(ALICE_PHONE).set({
+      ...validPayload,
+      idCardPhotoData: SAMPLE_JPEG_SELFIE_B64,
+    })
+  );
+  // Hindi Devanagari name + valid BH plate + valid DL + 3 distinct JPEGs accepted
+  await assertSucceeds(
+    aliceDb.collection("driver_kyc_applications").doc(ALICE_PHONE).set({
+      ...validPayload,
+      driverName: "रमेश कुमार यादव",
+      villageName: "रहिखा चौक",
+      vehicleType: "BIKE",
+      vehicleNumber: "22-BH-1234-AA",
+      licenseNumber: "BR3220200012345",
+    })
+  );
+});
+
+test("Complaints collection enforces zero-trust privacy, strict validation, blocked denial, admin-only review, and immutability", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const riderDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const driverDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const carolDb = testEnv.authenticatedContext("carol_uid_789").firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, {
+      email: "laxmirasoi56@gmail.com",
+      email_verified: true,
+    })
+    .firestore();
+
+  const now = new Date(Date.now() - 3000);
+  const bobPhone = "+919801122334";
+  const riderComplaintId = "cmp_1735300000001_ab12cd34";
+  const driverComplaintId = "cmp_1735300000002_ef56ab78";
+
+  const riderComplaint = {
+    complaintId: riderComplaintId,
+    reporterUserId: BOB_UID,
+    reporterRole: "rider",
+    reporterName: "Bob Kumar",
+    reporterPhone: bobPhone,
+    targetType: "current_ride",
+    rideId: "ride_live_001",
+    bookingId: "bkg_live_001",
+    rideSummary: "Madhubani Station -> Rahika Chowk",
+    rideStatusSnapshot: "onboard",
+    vehicleNumber: "BR-32 AU 1234",
+    againstUserId: ALICE_UID,
+    againstName: "Alice Driver",
+    againstPhone: ALICE_PHONE,
+    againstRole: "driver",
+    category: "fight_assault",
+    severity: "urgent",
+    description: "Driver started arguing aggressively and stopped the auto in the middle of the road.",
+    incidentLat: 26.3537,
+    incidentLng: 86.0717,
+    incidentTimeMs: Date.now() - 1000,
+    status: "open",
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const driverComplaint = {
+    complaintId: driverComplaintId,
+    reporterUserId: ALICE_UID,
+    reporterRole: "driver",
+    reporterName: "Alice Driver",
+    reporterPhone: ALICE_PHONE,
+    targetType: "previous_ride",
+    rideId: "ride_past_001",
+    bookingId: "bkg_past_001",
+    rideSummary: "Benipatti -> Madhubani",
+    rideStatusSnapshot: "completed",
+    vehicleNumber: "BR-32 AU 1234",
+    againstUserId: BOB_UID,
+    againstName: "Bob Kumar",
+    againstPhone: bobPhone,
+    againstRole: "rider",
+    category: "misbehavior",
+    severity: "high",
+    description: "Passenger refused to pay full agreed fare and used abusive language after drop.",
+    incidentTimeMs: Date.now() - 60000,
+    status: "open",
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Unauthenticated cannot create or read
+  await assertFails(unauthDb.collection("complaints").doc(riderComplaintId).set(riderComplaint));
+  await assertFails(unauthDb.collection("complaints").doc(riderComplaintId).get());
+
+  // Spoofed reporterUserId or non-open initial status rejected
+  await assertFails(
+    riderDb.collection("complaints").doc(riderComplaintId).set({
+      ...riderComplaint,
+      reporterUserId: ALICE_UID,
+    })
+  );
+  await assertFails(
+    riderDb.collection("complaints").doc(riderComplaintId).set({
+      ...riderComplaint,
+      status: "resolved",
+    })
+  );
+
+  // Too-short description (<10 chars), invalid category, invalid severity, extra fields rejected
+  await assertFails(
+    riderDb.collection("complaints").doc(riderComplaintId).set({
+      ...riderComplaint,
+      description: "bad ride",
+    })
+  );
+  await assertFails(
+    riderDb.collection("complaints").doc(riderComplaintId).set({
+      ...riderComplaint,
+      category: "invalid_cat",
+    })
+  );
+  await assertFails(
+    riderDb.collection("complaints").doc(riderComplaintId).set({
+      ...riderComplaint,
+      severity: "critical",
+    })
+  );
+  await assertFails(
+    riderDb.collection("complaints").doc(riderComplaintId).set({
+      ...riderComplaint,
+      adminNote: "Trying to spoof admin note on create",
+    })
+  );
+
+  // Valid rider complaint (current ride) and valid driver complaint (previous ride) succeed
+  await assertSucceeds(riderDb.collection("complaints").doc(riderComplaintId).set(riderComplaint));
+  await assertSucceeds(driverDb.collection("complaints").doc(driverComplaintId).set(driverComplaint));
+
+  // Cross-user get/list denied; owner get & scoped list succeed; admin get & full list succeed
+  await assertFails(carolDb.collection("complaints").doc(riderComplaintId).get());
+  await assertFails(driverDb.collection("complaints").doc(riderComplaintId).get());
+  await assertFails(riderDb.collection("complaints").get());
+  await assertSucceeds(riderDb.collection("complaints").doc(riderComplaintId).get());
+  await assertSucceeds(
+    riderDb.collection("complaints").where("reporterUserId", "==", BOB_UID).get()
+  );
+  await assertSucceeds(adminDb.collection("complaints").get());
+
+  // Non-admin update denied
+  await assertFails(
+    riderDb.collection("complaints").doc(riderComplaintId).update({
+      status: "resolved",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Admin can update status, adminNote, reviewedBy, updatedAt
+  await assertSucceeds(
+    adminDb.collection("complaints").doc(riderComplaintId).update({
+      status: "reviewing",
+      adminNote: "Called both parties and escalated to local support team.",
+      reviewedBy: "laxmirasoi56@gmail.com",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Admin cannot mutate immutable report fields (description / reporterUserId)
+  await assertFails(
+    adminDb.collection("complaints").doc(riderComplaintId).update({
+      description: "Tampered complaint description text.",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    adminDb.collection("complaints").doc(riderComplaintId).update({
+      reporterUserId: ALICE_UID,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Delete is always denied even for admin and owner
+  await assertFails(riderDb.collection("complaints").doc(riderComplaintId).delete());
+  await assertFails(adminDb.collection("complaints").doc(riderComplaintId).delete());
+
+  // Blocked user cannot create new complaints
+  await assertSucceeds(
+    adminDb.collection("blocked_users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      verifiedPhoneNumber: bobPhone,
+      reason: "Abuse",
+      blockedBy: "laxmirasoi56@gmail.com",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    riderDb.collection("complaints").doc("cmp_1735300000003_1234abcd").set({
+      ...riderComplaint,
+      complaintId: "cmp_1735300000003_1234abcd",
+    })
+  );
+});
 

@@ -125,6 +125,8 @@ data class DriverRideUiState(
   val lastBroadcastLocation: GeoPointData? = null,
   val lastBroadcastTimestampMs: Long = 0L,
   // Instant ride request radar & Google Maps return-to-app prompt
+  val isDutyOnline: Boolean = false,
+  val isTogglingDuty: Boolean = false,
   val incomingRequests: List<RideRequestDoc> = emptyList(),
   val skippedRequestIds: Set<String> = emptySet(),
   val acceptingRequestId: String? = null,
@@ -168,6 +170,7 @@ data class DriverRideUiState(
     driverUserId: String?,
     vehicleType: VehicleType?,
   ): List<CorridorRequestMatch> {
+    if (!isDutyOnline) return emptyList()
     val activePost = activeRide?.toRidePost()
     val driverPt =
       activeRide?.liveDriverPoint()
@@ -179,6 +182,7 @@ data class DriverRideUiState(
       activeRide = activePost,
       vehicleType = vehicleType,
       skippedRequestIds = skippedRequestIds,
+      maxIdlePickupRadiusKm = RideMatcherAlgorithm.DEFAULT_IDLE_DISPATCH_RADIUS_KM,
     )
   }
 }
@@ -186,6 +190,8 @@ data class DriverRideUiState(
 class DriverRideViewModel(
   private val repository: DriverRideGateway?,
   private val rideRequestGateway: RideRequestGateway? = null,
+  private val presenceGateway: com.example.data.repository.DriverPresenceGateway? = null,
+  private val dutyPrefsStore: com.example.data.local.DriverDutyPreferencesStore? = null,
   private val geocodingService: GeocodingGateway = GeocodingService,
   private val routingService: RoutingGateway = OsrmRoutingService,
   private val onlineChecker: (Context) -> Boolean = { NetworkHelper.isOnline(it) },
@@ -205,6 +211,8 @@ class DriverRideViewModel(
   private var bookingsJob: Job? = null
   private var bookingExpiryJob: Job? = null
   private var searchingRequestsJob: Job? = null
+  private var dutyPrefJob: Job? = null
+  private var idlePresenceJob: Job? = null
   private var searchDebounceJob: Job? = null
   private var reverseGeocodeJob: Job? = null
   private var routeJob: Job? = null
@@ -212,10 +220,13 @@ class DriverRideViewModel(
   private var liveBroadcastJob: Job? = null
   private var broadcastingRideId: String? = null
   private var broadcastAppContext: Context? = null
+  private var approvedDriverKyc: com.example.data.repository.DriverKycApplicationDoc? = null
   private var isAppForegrounded: Boolean = true
   private var lastPushedPoint: GeoPointData? = null
   private var lastPushedAccuracyMeters: Float = Float.MAX_VALUE
   private var lastPushedTimestampMs: Long = 0L
+  private var lastIdlePresencePoint: GeoPointData? = null
+  private var lastIdlePresenceTimestampMs: Long = 0L
   private var observedDriverUid: String? = null
   private var observedBookingsRideId: String? = null
   private var initializedVehicleSeats: Boolean = false
@@ -268,7 +279,171 @@ class DriverRideViewModel(
               _uiState.update { it.copy(bookings = emptyList()) }
             }
             syncLiveBroadcastLoop()
+            syncIdlePresenceLoop()
           }
+      }
+
+    dutyPrefJob?.cancel()
+    dutyPrefsStore?.let { store ->
+      dutyPrefJob =
+        viewModelScope.launch {
+          store.observeDutyOnline(driverUserId).collect { savedOnline ->
+            _uiState.update { it.copy(isDutyOnline = savedOnline) }
+            if (savedOnline) {
+              startObservingSearchingRequests()
+            } else {
+              stopObservingSearchingRequests()
+            }
+            syncIdlePresenceLoop()
+          }
+        }
+    }
+  }
+
+  fun syncApprovedDriverKyc(kyc: com.example.data.repository.DriverKycApplicationDoc?) {
+    approvedDriverKyc = kyc
+    syncIdlePresenceLoop()
+  }
+
+  fun setDutyOnline(
+    context: Context,
+    online: Boolean,
+    driverKyc: com.example.data.repository.DriverKycApplicationDoc?,
+  ) {
+    broadcastAppContext = context.applicationContext
+    if (driverKyc != null) {
+      approvedDriverKyc = driverKyc
+    }
+    val uid = observedDriverUid ?: driverKyc?.userId.orEmpty()
+    _uiState.update { it.copy(isDutyOnline = online, isTogglingDuty = true, errorMessage = null) }
+
+    viewModelScope.launch {
+      try {
+        if (uid.isNotBlank()) {
+          dutyPrefsStore?.setDutyOnline(uid, online)
+        }
+        if (online) {
+          startObservingSearchingRequests()
+          syncIdlePresenceLoop(forceImmediate = true)
+        } else {
+          stopObservingSearchingRequests()
+          syncIdlePresenceLoop()
+          val kyc = approvedDriverKyc
+          val pt =
+            if (_uiState.value.hasRealGpsFix) _uiState.value.userGpsLocation
+            else lastIdlePresencePoint
+          if (kyc != null && pt != null && onlineChecker(context)) {
+            presenceGateway?.setOffline(
+              userId = kyc.userId,
+              driverName = kyc.driverName,
+              vehicleType = kyc.resolvedVehicleType(),
+              vehicleNumber = kyc.vehicleNumber,
+              latitude = pt.latitude,
+              longitude = pt.longitude,
+            )
+          }
+        }
+      } finally {
+        _uiState.update { it.copy(isTogglingDuty = false) }
+      }
+    }
+  }
+
+  private fun stopObservingSearchingRequests() {
+    searchingRequestsJob?.cancel()
+    searchingRequestsJob = null
+    _uiState.update { it.copy(incomingRequests = emptyList()) }
+  }
+
+  private fun syncIdlePresenceLoop(forceImmediate: Boolean = false) {
+    val state = _uiState.value
+    val kyc = approvedDriverKyc
+    val gateway = presenceGateway
+    val shouldBroadcastIdle =
+      gateway != null &&
+        kyc != null &&
+        kyc.status == "approved" &&
+        broadcastAppContext != null &&
+        isAppForegrounded &&
+        state.isDutyOnline &&
+        state.activeRide == null
+
+    if (!shouldBroadcastIdle) {
+      idlePresenceJob?.cancel()
+      idlePresenceJob = null
+      return
+    }
+    if (idlePresenceJob?.isActive == true && !forceImmediate) return
+    if (forceImmediate) {
+      lastIdlePresencePoint = null
+      lastIdlePresenceTimestampMs = 0L
+      idlePresenceJob?.cancel()
+    }
+
+    idlePresenceJob =
+      viewModelScope.launch {
+        try {
+          while (true) {
+            val cur = _uiState.value
+            val curKyc = approvedDriverKyc
+            val ctx = broadcastAppContext
+            if (
+              !isAppForegrounded ||
+                !cur.isDutyOnline ||
+                cur.activeRide != null ||
+                curKyc == null ||
+                curKyc.status != "approved"
+            ) {
+              break
+            }
+            if (ctx != null && onlineChecker(ctx)) {
+              when (val locResult = locationFetcher(ctx)) {
+                is LocationFetchResult.Success -> {
+                  val pt = locResult.point
+                  val nowMs = clockMs().coerceAtLeast(1L)
+                  _uiState.update {
+                    it.copy(
+                      userGpsLocation = pt,
+                      userGpsAccuracyMeters = locResult.accuracyMeters,
+                      hasRealGpsFix = true,
+                    )
+                  }
+                  val prev = lastIdlePresencePoint
+                  val movedMeters =
+                    if (prev == null) Double.MAX_VALUE
+                    else DriverRideUtils.haversineKm(prev.latitude, prev.longitude, pt.latitude, pt.longitude) * 1000.0
+                  val elapsedMs = nowMs - lastIdlePresenceTimestampMs
+                  if (prev == null || movedMeters >= 25.0 || elapsedMs >= 25_000L) {
+                    val speedKmh =
+                      if (prev != null && elapsedMs > 1_000L && movedMeters >= 5.0) {
+                        ((movedMeters / 1000.0) / (elapsedMs / 3_600_000.0)).coerceIn(0.0, 120.0)
+                      } else if (prev != null && elapsedMs >= 25_000L && movedMeters < 5.0) {
+                        0.0
+                      } else {
+                        null
+                      }
+                    val res =
+                      gateway.upsertPresence(
+                        driverKyc = curKyc,
+                        isOnline = true,
+                        latitude = pt.latitude,
+                        longitude = pt.longitude,
+                        speedKmh = speedKmh,
+                      )
+                    if (res.isSuccess) {
+                      lastIdlePresencePoint = pt
+                      lastIdlePresenceTimestampMs = nowMs
+                    }
+                  }
+                }
+                else -> Unit
+              }
+            }
+            kotlinx.coroutines.delay(liveBroadcastPollIntervalMs.coerceAtLeast(5_000L))
+          }
+        } catch (ce: CancellationException) {
+          throw ce
+        }
       }
   }
 
@@ -390,6 +565,7 @@ class DriverRideViewModel(
     broadcastAppContext = context.applicationContext
     isAppForegrounded = isForeground
     syncLiveBroadcastLoop()
+    syncIdlePresenceLoop()
   }
 
   fun toggleLiveLocationSharing(context: Context? = null) {
@@ -1741,6 +1917,8 @@ class DriverRideViewModel(
     bookingsJob?.cancel()
     bookingExpiryJob?.cancel()
     searchingRequestsJob?.cancel()
+    dutyPrefJob?.cancel()
+    idlePresenceJob?.cancel()
     searchDebounceJob?.cancel()
     reverseGeocodeJob?.cancel()
     routeJob?.cancel()
@@ -1758,6 +1936,8 @@ class DriverRideViewModel(
           return DriverRideViewModel(
             repository = DriverRideRepository(appContext),
             rideRequestGateway = RideRequestRepository(appContext, PendingDispatchPinStore(appContext)),
+            presenceGateway = com.example.data.repository.DriverPresenceRepository(appContext),
+            dutyPrefsStore = com.example.data.local.DataStoreDriverDutyPreferencesStore(appContext),
             freshLocationFetcher = { ctx, forceFresh ->
               LocationHelper.fetchCurrentLocationResult(ctx, forceFresh = forceFresh)
             },

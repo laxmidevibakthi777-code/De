@@ -14,6 +14,7 @@
     <string name="cd_sim_security">SIM verification security</string>
     <string name="cd_zero_commission">Zero commission direct cash or UPI payment</string>
     <string name="cd_kyc_photo_preview">KYC document photo preview</string>
+    <string name="cd_kyc_example_photo">Example reference photo for KYC verification</string>
     <string name="cd_close_preview">Close full-screen photo preview</string>
     <string name="cd_zoom_in">Zoom in photo</string>
     <string name="cd_zoom_out">Zoom out photo</string>

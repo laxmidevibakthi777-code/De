@@ -82,6 +82,7 @@ fun OsmdroidMapView(
   trackedDriverTitle: String? = null,
   trackedDriverSnippet: String? = null,
   intermediateStops: List<PlaceLocation> = emptyList(),
+  onlineDrivers: List<com.example.data.repository.DriverPresenceDoc> = emptyList(),
   isDarkTheme: Boolean = false,
 ) {
   val context = LocalContext.current
@@ -325,6 +326,43 @@ fun OsmdroidMapView(
           }
         map.overlays.add(rideMarker)
       }
+
+      // 2b. Live online idle drivers (within 30 km, phone-free presence markers)
+      val activeRideDriverIds = matchedRides.map { it.ride.driverUserId }.toSet()
+      onlineDrivers
+        .filter { it.userId !in activeRideDriverIds }
+        .take(20)
+        .forEach { driver ->
+          val pt = driver.point() ?: return@forEach
+          val distKm =
+            com.example.domain.RideMatcherAlgorithm.haversineKm(
+              userGpsLocation.latitude,
+              userGpsLocation.longitude,
+              pt.latitude,
+              pt.longitude,
+            )
+          val distText =
+            if (distKm < 1.0) "${(distKm * 1000).toInt()} m"
+            else "${"%.1f".format(distKm)} km"
+          val marker =
+            Marker(map).apply {
+              position = GeoPoint(pt.latitude, pt.longitude)
+              title = "${driver.resolvedVehicleType().shortChipLabel(language)} • $distText"
+              snippet = "${driver.driverName} • ${driver.vehicleNumber}"
+              icon =
+                createVehicleBadgeDrawable(
+                  context = context,
+                  vehicleType = driver.resolvedVehicleType(),
+                  isSelected = false,
+                )
+              setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+              setOnMarkerClickListener { m, _ ->
+                m.showInfoWindow()
+                true
+              }
+            }
+          map.overlays.add(marker)
+        }
 
       // 3. Rider/Driver live GPS accuracy halo + animated pulsing beacon
       if (hasRealGpsFix) {

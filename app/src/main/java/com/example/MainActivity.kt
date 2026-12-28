@@ -36,6 +36,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +64,7 @@ import com.example.ui.auth.SimBindingViewModel
 import com.example.ui.auth.UnlockScreen
 import com.example.ui.auth.signOutFromGoogle
 import com.example.ui.components.DesiRideBottomBar
+import com.example.ui.components.DesiRideSplashAnimation
 import com.example.ui.components.DesiRideTopAppBar
 import com.example.ui.components.SeatBookingBottomSheet
 import com.example.ui.components.UpdatePromptDialog
@@ -72,6 +74,7 @@ import com.example.ui.rider.MyBookingsScreen
 import com.example.ui.screens.AdminApprovalScreen
 import com.example.ui.screens.AdminPortalScreen
 import com.example.ui.screens.AdminVaultGateScreen
+import com.example.ui.screens.ComplaintsFullScreenDialog
 import com.example.ui.screens.DriverGateScreen
 import com.example.ui.screens.DriverKycScreen
 import com.example.ui.screens.RiderHomeScreen
@@ -80,6 +83,7 @@ import com.example.ui.theme.DesiRideTheme
 import com.example.ui.theme.PrimaryGreen
 import com.example.ui.viewmodel.AdminPortalViewModel
 import com.example.ui.viewmodel.AutoReassignNotice
+import com.example.ui.viewmodel.ComplaintViewModel
 import com.example.ui.viewmodel.DriverRideToastType
 import com.example.ui.viewmodel.DriverRideViewModel
 import com.example.ui.viewmodel.DriverSubRoute
@@ -113,43 +117,79 @@ class MainActivity : FragmentActivity() {
       FirestoreProvider.getDatabase(applicationContext)
     }
     enableEdgeToEdge(
-      statusBarStyle = SystemBarStyle.dark(PrimaryGreen.toArgb()),
+      statusBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
+      navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
     )
     setContent {
+      var showSplash by rememberSaveable { mutableStateOf(true) }
       if (!isFirebaseReady) {
         val prefsStore = remember { DataStoreNotificationPreferencesStore(applicationContext) }
         val prefs by prefsStore.prefsFlow.collectAsStateWithLifecycle(initialValue = NotificationPrefs())
         val fallbackScope = rememberCoroutineScope()
+        LaunchedEffect(showSplash, prefs.isDarkTheme) {
+          if (showSplash) {
+            enableEdgeToEdge(
+              statusBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
+              navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
+            )
+          } else {
+            enableEdgeToEdge(
+              statusBarStyle =
+                if (prefs.isDarkTheme) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                else SystemBarStyle.dark(PrimaryGreen.toArgb()),
+              navigationBarStyle =
+                if (prefs.isDarkTheme) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                else SystemBarStyle.light(
+                  android.graphics.Color.TRANSPARENT,
+                  android.graphics.Color.TRANSPARENT,
+                ),
+            )
+          }
+        }
         DesiRideTheme(darkTheme = prefs.isDarkTheme) {
-          FirebaseConfigMissingScreen(
-            language = prefs.selectedLanguage,
-            onToggleLanguage = {
-              val next =
-                if (prefs.selectedLanguage == AppLanguage.HINDI) AppLanguage.ENGLISH
-                else AppLanguage.HINDI
-              fallbackScope.launch { prefsStore.setSelectedLanguage(next) }
-            },
-          )
+          if (showSplash) {
+            DesiRideSplashAnimation(onAnimationFinished = { showSplash = false })
+          } else {
+            FirebaseConfigMissingScreen(
+              language = prefs.selectedLanguage,
+              onToggleLanguage = {
+                val next =
+                  if (prefs.selectedLanguage == AppLanguage.HINDI) AppLanguage.ENGLISH
+                  else AppLanguage.HINDI
+                fallbackScope.launch { prefsStore.setSelectedLanguage(next) }
+              },
+            )
+          }
         }
       } else {
         val mainViewModel: MainViewModel = viewModel(factory = MainViewModel.factory(applicationContext))
         val mainUiState by mainViewModel.uiState.collectAsStateWithLifecycle()
         val isDark = mainUiState.isDarkTheme
-        LaunchedEffect(isDark) {
-          enableEdgeToEdge(
-            statusBarStyle =
-              if (isDark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-              else SystemBarStyle.dark(PrimaryGreen.toArgb()),
-            navigationBarStyle =
-              if (isDark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-              else SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT,
-              ),
-          )
+        LaunchedEffect(isDark, showSplash) {
+          if (showSplash) {
+            enableEdgeToEdge(
+              statusBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
+              navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
+            )
+          } else {
+            enableEdgeToEdge(
+              statusBarStyle =
+                if (isDark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                else SystemBarStyle.dark(PrimaryGreen.toArgb()),
+              navigationBarStyle =
+                if (isDark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                else SystemBarStyle.light(
+                  android.graphics.Color.TRANSPARENT,
+                  android.graphics.Color.TRANSPARENT,
+                ),
+            )
+          }
         }
         DesiRideTheme(darkTheme = isDark) {
-          DesiRideRoot()
+          DesiRideRoot(
+            showSplash = showSplash,
+            onSplashFinished = { showSplash = false },
+          )
         }
       }
     }
@@ -157,7 +197,10 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
-fun DesiRideRoot() {
+fun DesiRideRoot(
+  showSplash: Boolean = false,
+  onSplashFinished: () -> Unit = {},
+) {
   val context = LocalContext.current
   val mainViewModel: MainViewModel = viewModel(factory = MainViewModel.factory(context))
   val scope = rememberCoroutineScope()
@@ -175,6 +218,13 @@ fun DesiRideRoot() {
           currentVersionCode = BuildConfig.VERSION_CODE,
         )
     }
+  }
+
+  if (showSplash) {
+    DesiRideSplashAnimation(
+      onAnimationFinished = onSplashFinished,
+    )
+    return
   }
 
   availableUpdate?.let { update ->
@@ -228,6 +278,8 @@ fun DesiRideRoot() {
         viewModel(key = "driver_ride_$uid", factory = DriverRideViewModel.factory(context))
       val adminPortalViewModel: AdminPortalViewModel =
         viewModel(key = "admin_portal_$uid", factory = AdminPortalViewModel.factory(context))
+      val complaintViewModel: ComplaintViewModel =
+        viewModel(key = "complaints_$uid", factory = ComplaintViewModel.factory(context))
       val simUiState by simBindingViewModel.uiState.collectAsStateWithLifecycle()
       val driverUiState by driverViewModel.uiState.collectAsStateWithLifecycle()
       val authRepository = remember(context) { AuthRepository(context.applicationContext) }
@@ -262,6 +314,7 @@ fun DesiRideRoot() {
           if (simUiState.boundRecord?.role != "driver" || isAdmin) {
             val gps = mainUiState.userGpsLocation
             mainViewModel.startObservingLiveRides(gps.latitude, gps.longitude)
+            mainViewModel.startObservingOnlineDrivers()
             val boundPhone = simUiState.boundRecord?.phoneNumber.orEmpty()
             val boundName = simUiState.boundRecord?.fullName.orEmpty()
             if (boundPhone.isNotBlank()) {
@@ -299,6 +352,7 @@ fun DesiRideRoot() {
         val approvedApp = driverUiState.myApplication?.takeIf { it.status == "approved" }
         val isDriverOrAdmin = simUiState.boundRecord?.role == "driver" || isAdmin
         if (!isAccountBlocked && simUiState.stage == AuthLockStage.UNLOCKED_MAIN_APP && approvedApp != null && isDriverOrAdmin) {
+          driverRideViewModel.syncApprovedDriverKyc(approvedApp)
           driverRideViewModel.startObserving(
             driverUserId = uid,
             vehicleType = approvedApp.resolvedVehicleType(),
@@ -423,6 +477,7 @@ fun DesiRideRoot() {
             driverViewModel = driverViewModel,
             driverRideViewModel = driverRideViewModel,
             adminPortalViewModel = adminPortalViewModel,
+            complaintViewModel = complaintViewModel,
             userId = uid,
             adminEmail = user.email.orEmpty(),
             isAdmin = isAdmin,
@@ -455,6 +510,7 @@ fun DesiRideApp(
   driverViewModel: DriverViewModel = remember { DriverViewModel(repository = null) },
   driverRideViewModel: DriverRideViewModel = remember { DriverRideViewModel(repository = null) },
   adminPortalViewModel: AdminPortalViewModel = remember { AdminPortalViewModel(repository = null) },
+  complaintViewModel: ComplaintViewModel = remember { ComplaintViewModel(complaintRepository = null) },
   userId: String = "",
   adminEmail: String = "",
   isAdmin: Boolean = false,
@@ -472,7 +528,17 @@ fun DesiRideApp(
   val driverUiState by driverViewModel.uiState.collectAsStateWithLifecycle()
   val driverRideUiState by driverRideViewModel.uiState.collectAsStateWithLifecycle()
   val adminPortalUiState by adminPortalViewModel.uiState.collectAsStateWithLifecycle()
+  val complaintUiState by complaintViewModel.uiState.collectAsStateWithLifecycle()
   val copy = remember(uiState.selectedLanguage) { localizedCopy(uiState.selectedLanguage) }
+
+  LaunchedEffect(userId, boundRole) {
+    if (userId.isNotBlank()) {
+      complaintViewModel.startObservingMyComplaints(userId)
+      if (boundRole == "driver" || isAdmin) {
+        complaintViewModel.startObservingDriverHistory(userId)
+      }
+    }
+  }
 
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
     if (adminPortalUiState.isVisible) {
@@ -752,6 +818,15 @@ fun DesiRideApp(
           onSwitchGoogleAccount = onSwitchGoogleAccount,
           onUpgradeToDriver = onUpgradeToDriver,
           onSecretAdminTrigger = { adminPortalViewModel.openSecretVaultGate(isAdmin) },
+          onOpenComplaints = {
+            complaintViewModel.openComplaints(
+              reporterRole = if (uiState.activeTab == MainTab.DRIVER || boundRole == "driver") "driver" else "rider",
+              riderBookings = uiState.myBookings,
+              driverActiveRide = driverRideUiState.activeRide,
+              driverActiveBookings = driverRideUiState.bookings,
+              driverUserId = userId,
+            )
+          },
         )
       }
     },
@@ -794,6 +869,15 @@ fun DesiRideApp(
             onSwitchGoogleAccount = onSwitchGoogleAccount,
             onUpgradeToDriver = onUpgradeToDriver,
             onSecretAdminTrigger = { adminPortalViewModel.openSecretVaultGate(isAdmin) },
+            onOpenComplaints = {
+              complaintViewModel.openComplaints(
+                reporterRole = "rider",
+                riderBookings = uiState.myBookings,
+                driverActiveRide = driverRideUiState.activeRide,
+                driverActiveBookings = driverRideUiState.bookings,
+                driverUserId = userId,
+              )
+            },
             onRefreshGpsLocation = { recenter ->
               mainViewModel.refreshGpsLocation(context, recenterMap = recenter)
             },
@@ -961,7 +1045,7 @@ fun DesiRideApp(
                     vehicleNumber = approvedApp.vehicleNumber,
                     language = uiState.selectedLanguage,
                     copy = copy,
-                    onBackClick = driverViewModel::backToGate,
+                    onBackClick = { mainViewModel.selectTab(MainTab.RIDER) },
                     onOpenPostRide = driverViewModel::openPostRide,
                     onMapsNavigationLaunched = { rId, bId, phase, label ->
                       driverRideViewModel.recordMapsNavigationLaunch(
@@ -1007,6 +1091,44 @@ fun DesiRideApp(
                       coroutineScope.launch {
                         snackbarHostState.showSnackbar(copy.mapsAppUnavailableError)
                       }
+                    },
+                    driverUserId = userId,
+                    isAdmin = isAdmin,
+                    onOpenAdminApproval = driverViewModel::openAdminApproval,
+                    onSetDutyOnline = { online ->
+                      driverRideViewModel.setDutyOnline(
+                        context = context,
+                        online = online,
+                        driverKyc = approvedApp,
+                      )
+                    },
+                    onAcceptIncomingRequest = { req ->
+                      driverRideViewModel.acceptIncomingRequest(
+                        context = context,
+                        request = req,
+                        driverKyc = approvedApp,
+                      )
+                    },
+                    onSkipIncomingRequest = driverRideViewModel::skipIncomingRequest,
+                    onOpenComplaints = {
+                      complaintViewModel.openComplaints(
+                        reporterRole = "driver",
+                        riderBookings = uiState.myBookings,
+                        driverActiveRide = driverRideUiState.activeRide,
+                        driverActiveBookings = driverRideUiState.bookings,
+                        driverUserId = userId,
+                      )
+                    },
+                    onReportPassenger = { rideId, passengerUserId ->
+                      complaintViewModel.openComplaints(
+                        reporterRole = "driver",
+                        riderBookings = uiState.myBookings,
+                        driverActiveRide = driverRideUiState.activeRide,
+                        driverActiveBookings = driverRideUiState.bookings,
+                        driverUserId = userId,
+                        preselectRideId = rideId,
+                        preselectAgainstUserId = passengerUserId,
+                      )
                     },
                   )
                 } else {
@@ -1158,6 +1280,26 @@ fun DesiRideApp(
             isAutoReassigning = uiState.isAutoReassigning,
             autoReassignNotice = uiState.autoReassignNotice,
             onDismissAutoReassignNotice = mainViewModel::clearAutoReassignNotice,
+            onOpenComplaints = {
+              complaintViewModel.openComplaints(
+                reporterRole = "rider",
+                riderBookings = uiState.myBookings,
+                driverActiveRide = driverRideUiState.activeRide,
+                driverActiveBookings = driverRideUiState.bookings,
+                driverUserId = userId,
+              )
+            },
+            onReportBooking = { booking ->
+              complaintViewModel.openComplaints(
+                reporterRole = "rider",
+                riderBookings = uiState.myBookings,
+                driverActiveRide = driverRideUiState.activeRide,
+                driverActiveBookings = driverRideUiState.bookings,
+                driverUserId = userId,
+                preselectRideId = booking.rideId,
+                preselectBookingId = booking.bookingId,
+              )
+            },
           )
       }
     }
@@ -1310,7 +1452,85 @@ fun DesiRideApp(
             selfBlockNotice = copy.adminCannotBlockSelfError,
           )
         },
+        onComplaintFilterChange = adminPortalViewModel::setComplaintFilter,
+        onComplaintSearchChange = adminPortalViewModel::onComplaintSearchChanged,
+        onUpdateComplaintStatus = { complaint, status, note ->
+          adminPortalViewModel.updateComplaintStatus(
+            context = context,
+            complaintId = complaint.complaintId,
+            newStatus = status,
+            adminNote = note,
+            successNotice =
+              if (uiState.selectedLanguage == com.example.data.model.AppLanguage.HINDI) {
+                "शिकायत की स्थिति अपडेट हो गई।"
+              } else {
+                "Complaint status updated."
+              },
+          )
+        },
       )
     }
+  }
+
+  if (complaintUiState.isVisible) {
+    val activeGps =
+      if (complaintUiState.reporterRole == "driver" && driverRideUiState.hasRealGpsFix) {
+        driverRideUiState.userGpsLocation
+      } else {
+        uiState.userGpsLocation
+      }
+    val hasGps =
+      if (complaintUiState.reporterRole == "driver") {
+        driverRideUiState.hasRealGpsFix || uiState.hasRealGpsFix
+      } else {
+        uiState.hasRealGpsFix
+      }
+    ComplaintsFullScreenDialog(
+      uiState = complaintUiState,
+      language = uiState.selectedLanguage,
+      userGpsLocation = activeGps,
+      hasRealGpsFix = hasGps,
+      onSelectTab = complaintViewModel::selectTab,
+      onSelectRideOption = { key ->
+        complaintViewModel.selectRideOption(
+          key = key,
+          driverUserId = userId,
+          driverActiveRide = driverRideUiState.activeRide,
+          driverActiveBookings = driverRideUiState.bookings,
+        )
+      },
+      onSelectParticipant = complaintViewModel::selectParticipant,
+      onSelectCategory = complaintViewModel::selectCategory,
+      onSelectSeverity = complaintViewModel::selectSeverity,
+      onDescriptionChanged = complaintViewModel::onDescriptionChanged,
+      onToggleAttachLocation = complaintViewModel::setAttachLiveLocation,
+      onSubmit = {
+        complaintViewModel.submitComplaint(
+          context = context,
+          reporterName = boundFullName.orEmpty().trim().ifBlank {
+            if (complaintUiState.reporterRole == "driver") {
+              driverUiState.myApplication?.driverName.orEmpty()
+            } else {
+              "Desiride User"
+            }
+          },
+          reporterPhone = boundPhoneNumber.orEmpty(),
+          userGpsLocation = activeGps,
+          hasRealGpsFix = hasGps,
+          onSuccess = { saved ->
+            coroutineScope.launch {
+              snackbarHostState.showSnackbar(
+                if (uiState.selectedLanguage == com.example.data.model.AppLanguage.HINDI) {
+                  "शिकायत दर्ज हो गई (ID: ${saved.complaintId.take(16)})"
+                } else {
+                  "Complaint submitted (ID: ${saved.complaintId.take(16)})"
+                }
+              )
+            }
+          },
+        )
+      },
+      onDismiss = complaintViewModel::closeComplaints,
+    )
   }
 }

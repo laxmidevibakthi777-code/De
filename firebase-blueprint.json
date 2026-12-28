@@ -199,28 +199,28 @@
         },
         "vehicleType": {
           "type": "string",
-          "enum": ["E_RICKSHAW", "AUTO", "BIKE", "BOLERO"],
-          "description": "Vehicle category."
+          "enum": ["AUTO", "BIKE"],
+          "description": "Active vehicle category (AUTO or BIKE)."
         },
         "vehicleNumber": {
           "type": "string",
-          "description": "Registration plate number (e.g. BR-32-XX-1234)."
+          "description": "Valid Indian RTO or BH registration plate number (e.g. BR-32 AB 1234)."
         },
         "licenseNumber": {
           "type": "string",
-          "description": "Driving license or government ID number."
+          "description": "Valid Indian Driving Licence number in Sarathi/Parivahan format (e.g. BR32 20200012345)."
         },
         "selfiePhotoData": {
           "type": "string",
-          "description": "Compressed Base64 JPEG thumbnail of driver selfie."
+          "description": "Distinct compressed Base64 JPEG selfie photo (min 1500 chars, max 200000 chars)."
         },
         "vehiclePlatePhotoData": {
           "type": "string",
-          "description": "Compressed Base64 JPEG thumbnail of vehicle number plate."
+          "description": "Distinct compressed Base64 JPEG photo of vehicle number plate (min 1500 chars, max 200000 chars)."
         },
         "idCardPhotoData": {
           "type": "string",
-          "description": "Compressed Base64 JPEG thumbnail of driving license or ID card."
+          "description": "Distinct compressed Base64 JPEG photo of driving licence card (min 1500 chars, max 200000 chars)."
         },
         "status": {
           "type": "string",
@@ -490,6 +490,106 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ApprovedDriver": {
+      "title": "ApprovedDriver",
+      "description": "Private UID-keyed marker proving a driver has an approved KYC application so public driver_presence documents never need to expose phone numbers.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "verifiedPhoneNumber": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "verifiedPhoneNumber", "createdAt"]
+    },
+    "DriverPresence": {
+      "title": "DriverPresence",
+      "description": "Lightweight real-time online/offline presence and live GPS coordinates for verified idle drivers shown on the rider map (no phone number stored).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "driverName": { "type": "string" },
+        "vehicleType": { "type": "string", "enum": ["E_RICKSHAW", "AUTO", "BIKE", "BOLERO"] },
+        "vehicleNumber": { "type": "string" },
+        "isOnline": { "type": "boolean" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "speedKmh": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "driverName",
+        "vehicleType",
+        "vehicleNumber",
+        "isOnline",
+        "latitude",
+        "longitude",
+        "updatedAt"
+      ]
+    },
+    "Complaint": {
+      "title": "Complaint",
+      "description": "Safety, dispute, fare, or incident report filed by a rider or driver for a current ride, previous ride, or general issue.",
+      "type": "object",
+      "properties": {
+        "complaintId": { "type": "string" },
+        "reporterUserId": { "type": "string" },
+        "reporterRole": { "type": "string", "enum": ["rider", "driver"] },
+        "reporterName": { "type": "string" },
+        "reporterPhone": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["current_ride", "previous_ride", "general"] },
+        "rideId": { "type": "string" },
+        "bookingId": { "type": "string" },
+        "rideSummary": { "type": "string" },
+        "rideStatusSnapshot": { "type": "string" },
+        "vehicleNumber": { "type": "string" },
+        "againstUserId": { "type": "string" },
+        "againstName": { "type": "string" },
+        "againstPhone": { "type": "string" },
+        "againstRole": { "type": "string", "enum": ["driver", "rider", "none"] },
+        "category": {
+          "type": "string",
+          "enum": [
+            "fight_assault",
+            "harassment",
+            "reckless_driving",
+            "overcharging_fare",
+            "wrong_route",
+            "misbehavior",
+            "lost_item",
+            "other"
+          ]
+        },
+        "severity": { "type": "string", "enum": ["urgent", "high", "normal"] },
+        "description": { "type": "string" },
+        "incidentLat": { "type": "number" },
+        "incidentLng": { "type": "number" },
+        "incidentTimeMs": { "type": "integer" },
+        "status": { "type": "string", "enum": ["open", "reviewing", "resolved", "dismissed"] },
+        "adminNote": { "type": "string" },
+        "reviewedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "complaintId",
+        "reporterUserId",
+        "reporterRole",
+        "reporterName",
+        "reporterPhone",
+        "targetType",
+        "rideSummary",
+        "rideStatusSnapshot",
+        "againstRole",
+        "category",
+        "severity",
+        "description",
+        "incidentTimeMs",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -540,6 +640,24 @@
         "$ref": "#/entities/BlockedUser"
       },
       "description": "Admin-managed UID block markers enforced across Firestore writes and real-time client sessions."
+    },
+    "/approved_drivers/{uid}": {
+      "schema": {
+        "$ref": "#/entities/ApprovedDriver"
+      },
+      "description": "Private UID-keyed approved driver lookup record."
+    },
+    "/driver_presence/{userId}": {
+      "schema": {
+        "$ref": "#/entities/DriverPresence"
+      },
+      "description": "Phone-free real-time online driver presence shown on the rider map within 30 km."
+    },
+    "/complaints/{complaintId}": {
+      "schema": {
+        "$ref": "#/entities/Complaint"
+      },
+      "description": "Safety, dispute, and ride complaint reports filed by riders and drivers and reviewed by admins."
     }
   }
 }

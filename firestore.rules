@@ -98,33 +98,52 @@ service cloud.firestore {
              data.updatedAt <= request.time;
     }
 
+    function isValidIndianPlate(plate) {
+      return plate is string &&
+             plate.size() >= 7 &&
+             plate.size() <= 16 &&
+             plate.matches('^([A-Z]{2}[ -]?[0-9]{1,2}[ -]?[A-Z]{1,3}[ -]?[0-9]{4}|[0-9]{2}[ -]?BH[ -]?[0-9]{4}[ -]?[A-HJ-NP-Z]{1,2})$') &&
+             !plate.matches('.*0000$');
+    }
+
+    function isValidIndianDrivingLicense(dl) {
+      return dl is string &&
+             dl.size() >= 15 &&
+             dl.size() <= 20 &&
+             dl.matches('^[A-Z]{2}[ -]?[0-9]{2}[ -]?[0-9]{4}[ -]?[0-9]{7}$') &&
+             !dl.matches('.*0000000$');
+    }
+
+    function isValidKycJpegPhoto(photo) {
+      return photo is string &&
+             photo.size() >= 1500 &&
+             photo.size() <= 200000 &&
+             photo.matches('^(/9j/|data:image/jpeg;base64,/9j/).*');
+    }
+
     function isValidDriverKyc(data) {
       return data.userId is string &&
              data.userId.size() >= 1 &&
              data.userId.size() <= 128 &&
              isValidPhoneId(data.verifiedPhoneNumber) &&
              data.driverName is string &&
-             data.driverName.size() >= 2 &&
+             data.driverName.size() >= 3 &&
              data.driverName.size() <= 80 &&
+             !data.driverName.matches('.*[0-9@#$%^&*()_+=<>{}\\[\\]|~`!?;:"/\\\\].*') &&
              data.villageName is string &&
-             data.villageName.size() >= 2 &&
+             data.villageName.size() >= 3 &&
              data.villageName.size() <= 80 &&
-             data.vehicleType in ['E_RICKSHAW', 'AUTO', 'BIKE', 'BOLERO'] &&
-             data.vehicleNumber is string &&
-             data.vehicleNumber.size() >= 4 &&
-             data.vehicleNumber.size() <= 24 &&
-             data.licenseNumber is string &&
-             data.licenseNumber.size() >= 4 &&
-             data.licenseNumber.size() <= 32 &&
-             data.selfiePhotoData is string &&
-             data.selfiePhotoData.size() >= 10 &&
-             data.selfiePhotoData.size() <= 200000 &&
-             data.vehiclePlatePhotoData is string &&
-             data.vehiclePlatePhotoData.size() >= 10 &&
-             data.vehiclePlatePhotoData.size() <= 200000 &&
-             data.idCardPhotoData is string &&
-             data.idCardPhotoData.size() >= 10 &&
-             data.idCardPhotoData.size() <= 200000 &&
+             !data.villageName.matches('^[0-9 .,\\-]+$') &&
+             !data.villageName.matches('.*[@#$%^&*()_+=<>{}\\[\\]|~`!?;:"/\\\\].*') &&
+             data.vehicleType in ['AUTO', 'BIKE'] &&
+             isValidIndianPlate(data.vehicleNumber) &&
+             isValidIndianDrivingLicense(data.licenseNumber) &&
+             isValidKycJpegPhoto(data.selfiePhotoData) &&
+             isValidKycJpegPhoto(data.vehiclePlatePhotoData) &&
+             isValidKycJpegPhoto(data.idCardPhotoData) &&
+             data.selfiePhotoData != data.vehiclePlatePhotoData &&
+             data.selfiePhotoData != data.idCardPhotoData &&
+             data.vehiclePlatePhotoData != data.idCardPhotoData &&
              data.status in ['pending', 'approved', 'rejected'] &&
              (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
              (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() >= 1 && data.reviewedBy.size() <= 128)) &&
@@ -749,6 +768,174 @@ service cloud.firestore {
                             'acceptedRideId', 'updatedAt'
                           ]))
                        );
+
+      allow delete: if false;
+    }
+
+    function isApprovedDriverByUid(uid) {
+      return isAdmin() || exists(/databases/$(database)/documents/approved_drivers/$(uid));
+    }
+
+    function isValidDriverPresence(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.driverName is string &&
+             data.driverName.size() >= 2 &&
+             data.driverName.size() <= 80 &&
+             data.vehicleType in ['E_RICKSHAW', 'AUTO', 'BIKE', 'BOLERO'] &&
+             data.vehicleNumber is string &&
+             data.vehicleNumber.size() >= 4 &&
+             data.vehicleNumber.size() <= 24 &&
+             data.isOnline is bool &&
+             data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+             data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+             (!('speedKmh' in data) || (data.speedKmh is number && data.speedKmh >= 0 && data.speedKmh <= 180)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /approved_drivers/{uid} {
+      allow get: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list, update, delete: if false;
+      allow create: if isSignedIn() &&
+                       !isBlockedUser() &&
+                       request.auth.uid == uid &&
+                       incoming().userId == uid &&
+                       incoming().keys().hasAll(['userId', 'verifiedPhoneNumber', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'verifiedPhoneNumber', 'createdAt']) &&
+                       isValidPhoneId(incoming().verifiedPhoneNumber) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isApprovedDriverDocForPhone(incoming().verifiedPhoneNumber);
+    }
+
+    match /driver_presence/{userId} {
+      allow get: if isSignedIn() && (
+        resource == null ||
+        existing().isOnline == true ||
+        existing().userId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().isOnline == true ||
+        existing().userId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() &&
+                       !isBlockedUser() &&
+                       request.auth.uid == userId &&
+                       incoming().userId == userId &&
+                       isApprovedDriverByUid(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'driverName', 'vehicleType', 'vehicleNumber',
+                         'isOnline', 'latitude', 'longitude', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'driverName', 'vehicleType', 'vehicleNumber',
+                         'isOnline', 'latitude', 'longitude', 'speedKmh', 'updatedAt'
+                       ]) &&
+                       isValidDriverPresence(incoming());
+
+      allow update: if isSignedIn() &&
+                       !isBlockedUser() &&
+                       resource != null &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       isApprovedDriverByUid(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'driverName', 'vehicleType', 'vehicleNumber',
+                         'isOnline', 'latitude', 'longitude', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'driverName', 'vehicleType', 'vehicleNumber',
+                         'isOnline', 'latitude', 'longitude', 'speedKmh', 'updatedAt'
+                       ]) &&
+                       isValidDriverPresence(incoming());
+
+      allow delete: if false;
+    }
+
+    function isValidComplaintId(id) {
+      return id is string && id.size() >= 6 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidComplaint(data) {
+      return isValidComplaintId(data.complaintId) &&
+             data.reporterUserId is string && data.reporterUserId.size() >= 1 && data.reporterUserId.size() <= 128 &&
+             data.reporterRole in ['rider', 'driver'] &&
+             data.reporterName is string && data.reporterName.size() >= 2 && data.reporterName.size() <= 80 &&
+             isValidPhoneId(data.reporterPhone) &&
+             data.targetType in ['current_ride', 'previous_ride', 'general'] &&
+             (!('rideId' in data) || isValidRideId(data.rideId)) &&
+             (!('bookingId' in data) || isValidRideId(data.bookingId)) &&
+             data.rideSummary is string && data.rideSummary.size() >= 2 && data.rideSummary.size() <= 200 &&
+             data.rideStatusSnapshot is string && data.rideStatusSnapshot.size() >= 1 && data.rideStatusSnapshot.size() <= 40 &&
+             (!('vehicleNumber' in data) || (data.vehicleNumber is string && data.vehicleNumber.size() <= 24)) &&
+             (!('againstUserId' in data) || (data.againstUserId is string && data.againstUserId.size() <= 128)) &&
+             (!('againstName' in data) || (data.againstName is string && data.againstName.size() <= 80)) &&
+             (!('againstPhone' in data) || data.againstPhone == '' || isValidPhoneId(data.againstPhone)) &&
+             data.againstRole in ['driver', 'rider', 'none'] &&
+             data.category in [
+               'fight_assault', 'harassment', 'reckless_driving',
+               'overcharging_fare', 'wrong_route', 'misbehavior',
+               'lost_item', 'other'
+             ] &&
+             data.severity in ['urgent', 'high', 'normal'] &&
+             data.description is string && data.description.size() >= 10 && data.description.size() <= 1000 &&
+             (!('incidentLat' in data) || (data.incidentLat is number && data.incidentLat >= -90 && data.incidentLat <= 90)) &&
+             (!('incidentLng' in data) || (data.incidentLng is number && data.incidentLng >= -180 && data.incidentLng <= 180)) &&
+             data.incidentTimeMs is int && data.incidentTimeMs > 0 &&
+             data.status in ['open', 'reviewing', 'resolved', 'dismissed'] &&
+             (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 500)) &&
+             (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /complaints/{complaintId} {
+      allow get: if isSignedIn() && isValidComplaintId(complaintId) && (
+        isAdmin() ||
+        (resource != null && existing().reporterUserId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        existing().reporterUserId == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+                       !isBlockedUser() &&
+                       isValidComplaintId(complaintId) &&
+                       incoming().complaintId == complaintId &&
+                       incoming().reporterUserId == request.auth.uid &&
+                       incoming().status == 'open' &&
+                       incoming().keys().hasAll([
+                         'complaintId', 'reporterUserId', 'reporterRole', 'reporterName', 'reporterPhone',
+                         'targetType', 'rideSummary', 'rideStatusSnapshot', 'againstRole',
+                         'category', 'severity', 'description', 'incidentTimeMs', 'status',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'complaintId', 'reporterUserId', 'reporterRole', 'reporterName', 'reporterPhone',
+                         'targetType', 'rideId', 'bookingId', 'rideSummary', 'rideStatusSnapshot',
+                         'vehicleNumber', 'againstUserId', 'againstName', 'againstPhone', 'againstRole',
+                         'category', 'severity', 'description', 'incidentLat', 'incidentLng',
+                         'incidentTimeMs', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidComplaint(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidComplaintId(complaintId) &&
+                       resource != null &&
+                       incoming().complaintId == existing().complaintId &&
+                       incoming().reporterUserId == existing().reporterUserId &&
+                       incoming().reporterRole == existing().reporterRole &&
+                       incoming().reporterPhone == existing().reporterPhone &&
+                       incoming().category == existing().category &&
+                       incoming().description == existing().description &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'reviewedBy', 'updatedAt']) &&
+                       isValidComplaint(incoming());
 
       allow delete: if false;
     }

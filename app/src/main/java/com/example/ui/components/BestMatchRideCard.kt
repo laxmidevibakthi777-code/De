@@ -22,7 +22,6 @@ import androidx.compose.material.icons.rounded.EventSeat
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -41,7 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppLanguage
-import com.example.domain.SmartMatchReason
 import com.example.domain.SmartMatchedRide
 import com.example.ui.state.LocalizedCopy
 import com.example.ui.theme.SeatLowAmber
@@ -64,15 +62,6 @@ fun BestMatchRideCard(
 ) {
   val ride = smartMatch.ride
   val isFallback = smartMatch.isNearestFallback
-  val reasonLabel =
-    when (smartMatch.reason) {
-      SmartMatchReason.MOVING_NOW -> copy.smartReasonMovingNow
-      SmartMatchReason.EXACT_ROUTE -> copy.smartReasonExactCorridor
-      SmartMatchReason.FASTEST -> copy.smartReasonFastest
-      SmartMatchReason.BEST_VALUE -> copy.smartReasonBestValue
-      SmartMatchReason.CLOSEST -> copy.smartReasonClosest
-      SmartMatchReason.NEAREST_FALLBACK -> copy.smartReasonNearestFallback
-    }
   val accentColor = if (isFallback) SeatLowAmber else MaterialTheme.colorScheme.primary
   val containerBg =
     if (isFallback) SeatLowAmber.copy(alpha = 0.10f)
@@ -90,7 +79,7 @@ fun BestMatchRideCard(
       modifier = Modifier.padding(14.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      // Top badge row: Auto-Picked Best Match (or Nearest Off-Path Fallback) + Score/Detour pill
+      // Top badge row: Best / Nearest + compact score or detour
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -102,15 +91,15 @@ fun BestMatchRideCard(
           border = if (isFallback) BorderStroke(1.dp, SeatLowAmber.copy(alpha = 0.6f)) else null,
         ) {
           Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
           ) {
             Icon(
               imageVector = if (isFallback) Icons.AutoMirrored.Rounded.AltRoute else Icons.Rounded.AutoAwesome,
               contentDescription = null,
               tint = if (isFallback) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary,
-              modifier = Modifier.size(14.dp),
+              modifier = Modifier.size(13.dp),
             )
             Text(
               text = if (isFallback) copy.nearestFallbackBestMatchBadge else copy.smartBestMatchBadge,
@@ -129,11 +118,11 @@ fun BestMatchRideCard(
           Text(
             text =
               if (isFallback) copy.offPathDetourBadge(smartMatch.offPathDetourKm)
-              else "${smartMatch.score}% ${copy.smartMatchScoreSuffix}",
+              else "${smartMatch.score}%",
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.ExtraBold,
             color = if (isFallback) MaterialTheme.colorScheme.onSurface else VerifiedBadgeFg,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
           )
         }
       }
@@ -144,7 +133,7 @@ fun BestMatchRideCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
           Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -162,7 +151,7 @@ fun BestMatchRideCard(
                 imageVector = Icons.Rounded.Verified,
                 contentDescription = null,
                 tint = VerifiedBadgeFg,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(15.dp),
               )
             }
           }
@@ -174,68 +163,52 @@ fun BestMatchRideCard(
             overflow = TextOverflow.Ellipsis,
           )
         }
-        Column(horizontalAlignment = Alignment.End) {
-          Text(
-            text = "₹${ride.pricePerSeat}",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.ExtraBold,
-            color = MaterialTheme.colorScheme.primary,
-          )
-          if (ride.isInProgress) {
+        Text(
+          text = "₹${ride.pricePerSeat}",
+          style = MaterialTheme.typography.headlineSmall,
+          fontWeight = FontWeight.ExtraBold,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      }
+
+      // Single clean route line (only show segment sub-line if meaningfully different from full route)
+      val fullRouteLabel =
+        "${ride.pickupLocation.displayName(language)} → ${ride.dropLocation.displayName(language)}"
+      val distinctSegment =
+        smartMatch.matchedSegmentLabel?.takeIf { !it.equals(fullRouteLabel, ignoreCase = true) }
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = fullRouteLabel,
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurface,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        if (distinctSegment != null) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Route,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(13.dp),
+            )
             Text(
-              text = copy.smartTripLiveBadge,
+              text = distinctSegment,
               style = MaterialTheme.typography.labelSmall,
-              fontWeight = FontWeight.Bold,
-              color = VerifiedBadgeFg,
+              fontWeight = FontWeight.Medium,
+              color = MaterialTheme.colorScheme.primary,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
         }
       }
 
-      // Route endpoints + matched intermediate segment
-      Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Column(
-          modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          Text(
-            text = "${ride.pickupLocation.displayName(language)} → ${ride.dropLocation.displayName(language)}",
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-          smartMatch.matchedSegmentLabel?.let { segment ->
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Route,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(14.dp),
-              )
-              Text(
-                text = "${copy.smartAlongSegmentPrefix} $segment",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
-        }
-      }
-
-      // Objective auto-calculated metrics: ETA, distance, speed, seats, reason
+      // Minimal single-row metrics: ETA, distance, seats
       FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -243,33 +216,29 @@ fun BestMatchRideCard(
       ) {
         SmartMetricChip(
           icon = Icons.Rounded.Schedule,
-          text = "${copy.smartEtaPickupPrefix}: ${smartMatch.formattedEtaLabel(language)}",
+          text = smartMatch.formattedEtaLabel(language),
         )
         SmartMetricChip(
           icon = Icons.Rounded.NearMe,
           text = distanceLabel,
         )
-        if ((ride.driverSpeedKmh ?: 0.0) >= 5.0) {
-          SmartMetricChip(
-            icon = Icons.Rounded.Speed,
-            text = smartMatch.formattedSpeedLabel(language, copy.smartStationaryLabel),
-          )
-        }
         SmartMetricChip(
           icon = Icons.Rounded.EventSeat,
           text = "${ride.availableSeats}/${ride.totalSeats}",
         )
-        Surface(
-          shape = RoundedCornerShape(8.dp),
-          color = MaterialTheme.colorScheme.secondaryContainer,
-        ) {
-          Text(
-            text = reasonLabel,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-          )
+        if (ride.isInProgress) {
+          Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = VerifiedBadgeBg,
+          ) {
+            Text(
+              text = copy.smartTripLiveBadge,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              color = VerifiedBadgeFg,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+          }
         }
       }
 

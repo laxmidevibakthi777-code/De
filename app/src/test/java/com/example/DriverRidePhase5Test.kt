@@ -388,7 +388,7 @@ class DriverRidePhase5Test {
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("active_ride_hero_card").assertIsDisplayed()
-    composeTestRule.onNodeWithText("Live on Map").assertIsDisplayed()
+    composeTestRule.onNodeWithText(localizedCopy(AppLanguage.ENGLISH).liveOnMapBadge).assertIsDisplayed()
 
     composeTestRule
       .onNodeWithTag("driver_dashboard_list")

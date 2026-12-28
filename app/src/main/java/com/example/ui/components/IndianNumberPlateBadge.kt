@@ -29,7 +29,7 @@ private val IndStripBlue = Color(0xFF0D47A1)
 @Composable
 fun IndianNumberPlateBadge(
   vehicleNumber: String,
-  vehicleType: VehicleType,
+  vehicleType: VehicleType = VehicleType.AUTO,
   modifier: Modifier = Modifier,
 ) {
   val isCommercial = vehicleType != VehicleType.BIKE

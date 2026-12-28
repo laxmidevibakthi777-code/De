@@ -437,9 +437,9 @@ interface LocalizedCopy {
   fun routeDurationSummary(distanceKm: Double, minutes: Int): String {
     val kmStr = "%.1f".format(distanceKm)
     return if (language == AppLanguage.HINDI) {
-      "$kmStr किमी • लगभग $minutes मिनट"
+      "$kmStr किमी • $minutes मि"
     } else {
-      "$kmStr km • approx $minutes min"
+      "$kmStr km • $minutes min"
     }
   }
 
@@ -628,6 +628,24 @@ interface LocalizedCopy {
   val tripStepAccepted: String
   val tripStepOnboard: String
   val driverStepPostHint: String
+  // Driver Online/Offline Duty Mode (30 km dispatch)
+  val dutyOnlineLabel: String
+  val dutyOfflineLabel: String
+  val dutyOfflineTitle: String
+  val dutyOfflineSubtitle: String
+  val dutyGoOnlineButton: String
+  val dutyPostRouteSecondary: String
+  val dutyRadarStripLabel: String
+  val dutyWaitingTitle: String
+  val dutyWaitingSubtitle: String
+  val dutyRequestsHeader: String
+  val dutyOnRouteRequestsHeader: String
+  val dutyAcceptButton: String
+  val dutySkipButton: String
+  val dutyGoOfflineConfirmTitle: String
+  val dutyGoOfflineConfirmBody: String
+  val dutyGoOfflineConfirmAction: String
+  val dutyAdminShortcutCd: String
 
   fun driverAcceptTimerLabel(seconds: Int): String =
     if (language == AppLanguage.HINDI) {
@@ -699,23 +717,23 @@ interface LocalizedCopy {
 
   fun autoStopsCountBadge(count: Int): String =
     if (language == AppLanguage.HINDI) {
-      "$count स्टॉप अपने-आप सहेजे गए"
+      "$count स्टॉप"
     } else {
-      "$count stops saved automatically"
+      "$count stops"
     }
 
   fun alreadyBookedSummary(bookedSeats: Int, remainingSeats: Int): String =
     if (language == AppLanguage.HINDI) {
-      "आपने पहले $bookedSeats सीट बुक की है • $remainingSeats और खाली हैं"
+      "$bookedSeats बुक • $remainingSeats खाली"
     } else {
-      "You already booked $bookedSeats seat(s) • $remainingSeats more open"
+      "$bookedSeats booked • $remainingSeats open"
     }
 
   fun driverOpenSeatsBanner(bookedSeats: Int, totalSeats: Int, availableSeats: Int): String =
     if (language == AppLanguage.HINDI) {
-      "$bookedSeats/$totalSeats सीटें बुक • $availableSeats सीटें अभी खुली हैं। यात्रा शुरू होने के बाद भी रास्ते के यात्री सीट बुक कर सकते हैं।"
+      "$availableSeats सीट खाली"
     } else {
-      "$bookedSeats/$totalSeats booked • $availableSeats seats still open. Riders along your route can still book after Start Trip."
+      "$availableSeats seats open"
     }
 
   fun startTripConfirmBody(availableSeats: Int): String =
@@ -735,24 +753,14 @@ interface LocalizedCopy {
 
   fun completeTripUnboardedWarning(unboardedCount: Int): String =
     if (language == AppLanguage.HINDI) {
-      "चेतावनी: $unboardedCount यात्री अभी बोर्ड (सवार) नहीं हुए हैं — यात्रा पूरी करने पर उनकी बुकिंग रद्द हो जाएगी।"
+      "$unboardedCount यात्री बोर्ड नहीं हुए हैं — रद्द हो जाएँगे।"
     } else {
-      "Warning: $unboardedCount booking(s) are not marked onboard yet and will be cancelled if you complete the trip now."
+      "$unboardedCount unboarded booking(s) will be cancelled."
     }
 
-  fun liveDriverDistanceText(distanceLabel: String): String =
-    if (language == AppLanguage.HINDI) {
-      "लाइव ड्राइवर: $distanceLabel दूर"
-    } else {
-      "Live driver: $distanceLabel away"
-    }
+  fun liveDriverDistanceText(distanceLabel: String): String = distanceLabel
 
-  fun standDistanceText(distanceLabel: String): String =
-    if (language == AppLanguage.HINDI) {
-      "स्टैंड दूरी: $distanceLabel"
-    } else {
-      "Stand: $distanceLabel away"
-    }
+  fun standDistanceText(distanceLabel: String): String = distanceLabel
 
   fun riderDistanceAwayEtaText(distanceLabel: String, etaMinutes: Int): String =
     if (language == AppLanguage.HINDI) {
@@ -940,13 +948,13 @@ private object HindiCopy : LocalizedCopy {
   override val kycDriverNameLabel = "ड्राइवर का पूरा नाम"
   override val kycVillageLabel = "गाँव / चौक"
   override val kycVehicleTypeLabel = "वाहन चुनें"
-  override val kycVehicleNumberLabel = "गाड़ी नंबर (BR-32 ER 4108)"
-  override val kycVehicleNumberHint = "BR-32 ER 4108"
-  override val kycLicenseNumberLabel = "लाइसेंस / ID नंबर"
+  override val kycVehicleNumberLabel = "गाड़ी नंबर (BR-32 AB 1234)"
+  override val kycVehicleNumberHint = "BR-32 AB 1234"
+  override val kycLicenseNumberLabel = "ड्राइविंग लाइसेंस (BR32 20200012345)"
   override val kycPhotoSectionTitle = "3 ज़रूरी फ़ोटो"
   override val kycSelfieLabel = "1. ड्राइवर सेल्फ़ी"
   override val kycPlatePhotoLabel = "2. गाड़ी नंबर प्लेट"
-  override val kycIdPhotoLabel = "3. ड्राइविंग लाइसेंस / ID"
+  override val kycIdPhotoLabel = "3. ड्राइविंग लाइसेंस फ़ोटो"
   override val kycSelectPhotoButton = "गैलरी"
   override val kycCameraPhotoButton = "कैमरा"
   override val kycRetakeButton = "बदलें / Retake"
@@ -971,10 +979,10 @@ private object HindiCopy : LocalizedCopy {
   override val adminRejectedToast = "आवेदन अस्वीकार।"
   override val driverOpenDashboardButton = "ड्राइवर डैशबोर्ड"
   override val driverPostRideButton = "नई सवारी पोस्ट करें"
-  override val driverDashboardTitle = "ड्राइवर डैशबोर्ड"
-  override val driverDashboardSubtitle = "लाइव सवारी और यात्री सूची"
-  override val liveOnMapBadge = "मैप पर लाइव"
-  override val tripInProgressBadge = "यात्रा जारी"
+  override val driverDashboardTitle = "मेरी सवारी"
+  override val driverDashboardSubtitle = "सवारी और यात्री"
+  override val liveOnMapBadge = "लाइव"
+  override val tripInProgressBadge = "जारी"
   override val noActiveRideTitle = "कोई लाइव सवारी नहीं"
   override val noActiveRideSubtitle = "नई सवारी पोस्ट करें और सीधे नकद/UPI किराया लें।"
   override val activeRideAlreadyExistsWarning = "आपकी एक सवारी पहले से लाइव है। नई पोस्ट करने से पहले उसे पूरा या रद्द करें।"
@@ -1311,29 +1319,29 @@ private object HindiCopy : LocalizedCopy {
   override val requestAcceptedToast = "राइड स्वीकार हुई! यात्री को PIN से सत्यापित करें।"
   override val requestAlreadyTakenToast = "यह राइड किसी अन्य ड्राइवर ने ले ली है।"
   override val noNearbyRequestsHint = "अभी आसपास कोई नई राइड रिक्वेस्ट नहीं है।"
-  override val openGoogleMapsRouteButton = "Google Maps में पूरा रूट"
+  override val openGoogleMapsRouteButton = "मैप खोलें"
   override val navigateDropButton = "ड्रॉप रास्ता"
   override val welcomeBackMapsTitle = "Google Maps से वापसी"
   override val welcomeBackPickupAction = "PIN सत्यापित करें"
   override val welcomeBackDropAction = "यात्रा पूरी करें"
   override val dismissBannerButton = "बंद करें"
-  override val alongRouteStopsHint = "छोटे स्टॉप और बीच के इलाके भी शामिल हैं"
-  override val autoStopsFindingLabel = "रास्ते के गांव और स्टॉप खोज रहे हैं..."
-  override val autoStopsEmptyHint = "पिकअप और ड्रॉप चुनें — बीच के स्टॉप अपने-आप सहेजे जाएँगे।"
-  override val autoStopsSectionTitle = "रास्ते के ऑटो-डिटेक्ट स्टॉप"
-  override val smartBestMatchBadge = "सबसे बेहतर ड्राइवर"
-  override val smartMatchScoreSuffix = "मैच"
-  override val smartBookBestMatchButton = "बेस्ट सवारी बुक करें"
-  override val smartRankedRidesHeader = "अन्य शेयर्ड सवारियाँ (रैंक अनुसार)"
-  override val smartReasonClosest = "सबसे नज़दीक"
-  override val smartReasonFastest = "सबसे तेज़ ETA"
-  override val smartReasonMovingNow = "चल रही है"
+  override val alongRouteStopsHint = "रास्ते के स्टॉप शामिल हैं"
+  override val autoStopsFindingLabel = "स्टॉप खोज रहे हैं..."
+  override val autoStopsEmptyHint = "पिकअप व ड्रॉप चुनें।"
+  override val autoStopsSectionTitle = "स्टॉप"
+  override val smartBestMatchBadge = "बेस्ट"
+  override val smartMatchScoreSuffix = ""
+  override val smartBookBestMatchButton = "बुक करें"
+  override val smartRankedRidesHeader = "अन्य सवारियाँ"
+  override val smartReasonClosest = "नज़दीक"
+  override val smartReasonFastest = "तेज़"
+  override val smartReasonMovingNow = "जारी"
   override val smartReasonBestValue = "किफ़ायती"
   override val smartReasonExactCorridor = "सही रूट"
-  override val smartEtaPickupPrefix = "पहुँचने में"
-  override val smartTripLiveBadge = "लाइव • सीट खुली"
-  override val smartStationaryLabel = "स्टैंड पर"
-  override val smartAlongSegmentPrefix = "रूट हिस्सा:"
+  override val smartEtaPickupPrefix = "ETA"
+  override val smartTripLiveBadge = "लाइव"
+  override val smartStationaryLabel = "स्टैंड"
+  override val smartAlongSegmentPrefix = "रास्ता:"
   override val nearestFallbackBannerTitle = "इस रास्ते पर सीधी सवारी नहीं मिली"
   override val nearestFallbackBannerBody =
     "खाली सीट वाले सबसे नज़दीकी ड्राइवर दिखाए जा रहे हैं। ड्राइवर को साफ़ सूचना मिलेगी कि आपकी बुकिंग उनके रास्ते से अलग है।"
@@ -1360,6 +1368,23 @@ private object HindiCopy : LocalizedCopy {
   override val tripStepAccepted = "मंज़ूर"
   override val tripStepOnboard = "सवार"
   override val driverStepPostHint = "1. रास्ता चुनें  •  2. किराया व समय  •  3. पब्लिश करें"
+  override val dutyOnlineLabel = "ऑनलाइन"
+  override val dutyOfflineLabel = "ऑफलाइन"
+  override val dutyOfflineTitle = "आप ऑफलाइन हैं"
+  override val dutyOfflineSubtitle = "30 किमी में सवारी पाने के लिए ऑनलाइन हों"
+  override val dutyGoOnlineButton = "ऑनलाइन हों"
+  override val dutyPostRouteSecondary = "रास्ता डालें"
+  override val dutyRadarStripLabel = "ऑनलाइन • 30 किमी • लाइव GPS"
+  override val dutyWaitingTitle = "सवारी का इंतज़ार है"
+  override val dutyWaitingSubtitle = "30 किमी के अंदर सभी नई रिक्वेस्ट यहाँ दिखेंगी"
+  override val dutyRequestsHeader = "आस-पास की सवारियाँ"
+  override val dutyOnRouteRequestsHeader = "रास्ते की नई रिक्वेस्ट"
+  override val dutyAcceptButton = "स्वीकार करें"
+  override val dutySkipButton = "छोड़ें"
+  override val dutyGoOfflineConfirmTitle = "ऑफलाइन जाएँ?"
+  override val dutyGoOfflineConfirmBody = "आपकी चल रही सवारी जारी रहेगी, पर नई रिक्वेस्ट रुक जाएँगी।"
+  override val dutyGoOfflineConfirmAction = "ऑफलाइन हों"
+  override val dutyAdminShortcutCd = "एडमिन अप्रूवल"
 }
 
 private object EnglishCopy : LocalizedCopy {
@@ -1503,13 +1528,13 @@ private object EnglishCopy : LocalizedCopy {
   override val kycDriverNameLabel = "Driver Full Name"
   override val kycVillageLabel = "Village / Chowk"
   override val kycVehicleTypeLabel = "Vehicle Type"
-  override val kycVehicleNumberLabel = "Vehicle Plate (BR-32 ER 4108)"
-  override val kycVehicleNumberHint = "BR-32 ER 4108"
-  override val kycLicenseNumberLabel = "License / ID Number"
+  override val kycVehicleNumberLabel = "Vehicle Plate (BR-32 AB 1234)"
+  override val kycVehicleNumberHint = "BR-32 AB 1234"
+  override val kycLicenseNumberLabel = "Driving Licence (BR32 20200012345)"
   override val kycPhotoSectionTitle = "3 Required Photos"
   override val kycSelfieLabel = "1. Driver Selfie"
   override val kycPlatePhotoLabel = "2. Vehicle Plate"
-  override val kycIdPhotoLabel = "3. License / ID"
+  override val kycIdPhotoLabel = "3. Driving Licence Photo"
   override val kycSelectPhotoButton = "Gallery"
   override val kycCameraPhotoButton = "Camera"
   override val kycRetakeButton = "Retake / बदलें"
@@ -1534,10 +1559,10 @@ private object EnglishCopy : LocalizedCopy {
   override val adminRejectedToast = "Application rejected."
   override val driverOpenDashboardButton = "Driver Dashboard"
   override val driverPostRideButton = "Post Ride"
-  override val driverDashboardTitle = "Driver Dashboard"
-  override val driverDashboardSubtitle = "Active ride & passengers"
-  override val liveOnMapBadge = "Live on Map"
-  override val tripInProgressBadge = "Trip In Progress"
+  override val driverDashboardTitle = "My Ride"
+  override val driverDashboardSubtitle = "Ride & passengers"
+  override val liveOnMapBadge = "Live"
+  override val tripInProgressBadge = "Active"
   override val noActiveRideTitle = "No Active Ride"
   override val noActiveRideSubtitle = "Post a ride and collect Cash or UPI directly."
   override val activeRideAlreadyExistsWarning = "Complete or cancel your active ride before posting a new one."
@@ -1874,29 +1899,29 @@ private object EnglishCopy : LocalizedCopy {
   override val requestAcceptedToast = "Ride accepted! Verify the rider's 4-digit PIN on arrival."
   override val requestAlreadyTakenToast = "Another driver already accepted this request."
   override val noNearbyRequestsHint = "No matching nearby ride requests right now."
-  override val openGoogleMapsRouteButton = "Full Route in Maps"
+  override val openGoogleMapsRouteButton = "Open Map"
   override val navigateDropButton = "Navigate Drop"
   override val welcomeBackMapsTitle = "Back from Google Maps"
   override val welcomeBackPickupAction = "Verify PIN"
   override val welcomeBackDropAction = "Complete Trip"
   override val dismissBannerButton = "Dismiss"
-  override val alongRouteStopsHint = "Matches small stops & regions along the route"
-  override val autoStopsFindingLabel = "Finding stops along your route..."
-  override val autoStopsEmptyHint = "Select Pickup & Drop to auto-detect and save stops along the road."
-  override val autoStopsSectionTitle = "Auto-Detected Route Stops"
-  override val smartBestMatchBadge = "Best Match (Auto-Picked)"
-  override val smartMatchScoreSuffix = "Match"
-  override val smartBookBestMatchButton = "Book Best Match"
-  override val smartRankedRidesHeader = "More Ranked Shared Rides"
-  override val smartReasonClosest = "Closest"
-  override val smartReasonFastest = "Fastest ETA"
-  override val smartReasonMovingNow = "Moving Now"
+  override val alongRouteStopsHint = "Includes stops along the route"
+  override val autoStopsFindingLabel = "Finding stops..."
+  override val autoStopsEmptyHint = "Select Pickup & Drop."
+  override val autoStopsSectionTitle = "Stops"
+  override val smartBestMatchBadge = "Best"
+  override val smartMatchScoreSuffix = ""
+  override val smartBookBestMatchButton = "Book"
+  override val smartRankedRidesHeader = "More Rides"
+  override val smartReasonClosest = "Nearby"
+  override val smartReasonFastest = "Fastest"
+  override val smartReasonMovingNow = "Live"
   override val smartReasonBestValue = "Best Value"
-  override val smartReasonExactCorridor = "Exact Route"
-  override val smartEtaPickupPrefix = "Pickup ETA"
-  override val smartTripLiveBadge = "Live • Open Seats"
-  override val smartStationaryLabel = "At stand"
-  override val smartAlongSegmentPrefix = "Segment:"
+  override val smartReasonExactCorridor = "On Route"
+  override val smartEtaPickupPrefix = "ETA"
+  override val smartTripLiveBadge = "Live"
+  override val smartStationaryLabel = "Stand"
+  override val smartAlongSegmentPrefix = "Via:"
   override val nearestFallbackBannerTitle = "No exact route match right now"
   override val nearestFallbackBannerBody =
     "Showing nearest driver(s) with open seats. Your driver will be clearly notified that this trip is off their route."
@@ -1923,6 +1948,23 @@ private object EnglishCopy : LocalizedCopy {
   override val tripStepAccepted = "Accepted"
   override val tripStepOnboard = "Onboard"
   override val driverStepPostHint = "1. Route  •  2. Fare & Time  •  3. Publish"
+  override val dutyOnlineLabel = "Online"
+  override val dutyOfflineLabel = "Offline"
+  override val dutyOfflineTitle = "You are Offline"
+  override val dutyOfflineSubtitle = "Go online to get rides within 30 km"
+  override val dutyGoOnlineButton = "Go Online"
+  override val dutyPostRouteSecondary = "Post Route"
+  override val dutyRadarStripLabel = "Online • 30 km • Live GPS"
+  override val dutyWaitingTitle = "Waiting for rides"
+  override val dutyWaitingSubtitle = "New ride requests within 30 km will appear here"
+  override val dutyRequestsHeader = "Nearby Requests"
+  override val dutyOnRouteRequestsHeader = "Along Route Requests"
+  override val dutyAcceptButton = "Accept"
+  override val dutySkipButton = "Skip"
+  override val dutyGoOfflineConfirmTitle = "Go Offline?"
+  override val dutyGoOfflineConfirmBody = "Your active trip will continue, but new ride requests will pause."
+  override val dutyGoOfflineConfirmAction = "Go Offline"
+  override val dutyAdminShortcutCd = "Admin Approvals"
 }
 
 fun localizedCopy(language: AppLanguage): LocalizedCopy =

@@ -115,6 +115,7 @@ fun RiderHomeScreen(
   onSwitchGoogleAccount: (() -> Unit)? = null,
   onUpgradeToDriver: (() -> Unit)? = null,
   onSecretAdminTrigger: (() -> Unit)? = null,
+  onOpenComplaints: (() -> Unit)? = null,
   onRefreshGpsLocation: (Boolean) -> Unit = {},
   onRecenterMap: () -> Unit = {},
   onOpenSearchSheet: (SearchFieldTarget) -> Unit = {},
@@ -680,10 +681,13 @@ fun RiderHomeScreen(
                   if (smart.isNearestFallback) {
                     "${copy.offPathDetourBadge(smart.offPathDetourKm)} • ${smart.formattedEtaLabel(language)}"
                   } else {
-                    val scoreTag = "${smart.score}% ${copy.smartMatchScoreSuffix} • ${smart.formattedEtaLabel(language)}"
-                    smart.matchedSegmentLabel?.let { "$scoreTag • $it" }
-                      ?: matched.formattedRouteMatchBadge(language)?.let { "$scoreTag • $it" }
-                      ?: scoreTag
+                    val suffix = copy.smartMatchScoreSuffix.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+                    val scoreTag = "${smart.score}%$suffix • ${smart.formattedEtaLabel(language)}"
+                    val fullRouteLabel =
+                      "${matched.ride.pickupLocation.displayName(language)} → ${matched.ride.dropLocation.displayName(language)}"
+                    val distinctSeg =
+                      smart.matchedSegmentLabel?.takeIf { !it.equals(fullRouteLabel, ignoreCase = true) }
+                    distinctSeg?.let { "$scoreTag • $it" } ?: scoreTag
                   }
                 RideCard(
                   ride = matched.ride,
@@ -731,6 +735,7 @@ fun RiderHomeScreen(
           initialCenter =
             if (uiState.mapPickTarget != null) uiState.mapPickerCenter
             else uiState.userGpsLocation,
+          onlineDrivers = uiState.nearbyOnlineDrivers(),
           isDarkTheme = uiState.isDarkTheme,
           modifier = Modifier.fillMaxSize(),
         )
@@ -901,6 +906,7 @@ fun RiderHomeScreen(
       onAddEmergencyContact = onAddEmergencyContact,
       onRemoveEmergencyContact = onRemoveEmergencyContact,
       userGpsLocation = uiState.userGpsLocation,
+      language = language,
       copy = copy,
       onDismiss = { showProfileDialog = false },
       onLogoutRebindSim = {
@@ -923,6 +929,13 @@ fun RiderHomeScreen(
         },
       onSecretAdminTrigger =
         onSecretAdminTrigger?.let { action ->
+          {
+            showProfileDialog = false
+            action()
+          }
+        },
+      onOpenComplaints =
+        onOpenComplaints?.let { action ->
           {
             showProfileDialog = false
             action()

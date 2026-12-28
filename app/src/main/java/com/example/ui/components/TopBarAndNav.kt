@@ -128,6 +128,7 @@ fun DesiRideTopAppBar(
   onSwitchGoogleAccount: (() -> Unit)? = null,
   onUpgradeToDriver: (() -> Unit)? = null,
   onSecretAdminTrigger: (() -> Unit)? = null,
+  onOpenComplaints: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val toggleCd = stringResource(R.string.cd_language_toggle)
@@ -257,6 +258,13 @@ fun DesiRideTopAppBar(
             action()
           }
         },
+      onOpenComplaints =
+        onOpenComplaints?.let { action ->
+          {
+            showProfileDialog = false
+            action()
+          }
+        },
     )
   }
 }
@@ -360,6 +368,7 @@ fun SessionProfileDialog(
   onSwitchGoogleAccount: (() -> Unit)? = null,
   onUpgradeToDriver: (() -> Unit)? = null,
   onSecretAdminTrigger: (() -> Unit)? = null,
+  onOpenComplaints: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val hasNotificationPermission = RideNotificationCenter.hasNotificationPermission(context)
@@ -648,6 +657,25 @@ fun SessionProfileDialog(
           Icon(imageVector = Icons.Rounded.ReportProblem, contentDescription = null, tint = MaterialTheme.colorScheme.onError)
           Spacer(modifier = Modifier.width(8.dp))
           Text(text = copy.sosButtonLabel, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onError)
+        }
+
+        if (onOpenComplaints != null) {
+          OutlinedButton(
+            onClick = onOpenComplaints,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("profile_complaints_button"),
+          ) {
+            Icon(imageVector = Icons.Rounded.ReportProblem, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              text =
+                if (language == AppLanguage.HINDI) "शिकायत / यात्रा की रिपोर्ट करें"
+                else "Complaints / Report Ride Issue",
+              fontWeight = FontWeight.Bold,
+            )
+          }
         }
 
         if (showSosDialog) {

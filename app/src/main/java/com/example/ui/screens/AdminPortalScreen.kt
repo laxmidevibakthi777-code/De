@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ReportProblem
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SpaceDashboard
@@ -81,6 +82,9 @@ import com.example.ui.theme.SeatAvailableGreen
 import com.example.ui.theme.SeatLowAmber
 import com.example.ui.theme.VerifiedBadgeBg
 import com.example.ui.theme.VerifiedBadgeFg
+import com.example.data.model.ComplaintDoc
+import com.example.data.model.ComplaintStatus
+import com.example.ui.viewmodel.AdminComplaintFilter
 import com.example.ui.viewmodel.AdminFilterTab
 import com.example.ui.viewmodel.AdminPortalTab
 import com.example.ui.viewmodel.AdminPortalUiState
@@ -109,6 +113,9 @@ fun AdminPortalScreen(
   onUpdateUserRole: (AdminUserDoc, String, String) -> Unit,
   currentAdminUid: String = "",
   onBlockOrUnblockUser: (AdminUserDoc, Boolean, String) -> Unit = { _, _, _ -> },
+  onComplaintFilterChange: (AdminComplaintFilter) -> Unit = {},
+  onComplaintSearchChange: (String) -> Unit = {},
+  onUpdateComplaintStatus: (ComplaintDoc, ComplaintStatus, String) -> Unit = { _, _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   BackHandler { onLockAndExit() }
@@ -208,6 +215,14 @@ fun AdminPortalScreen(
                   if (pendingKycCount > 0) "KYC ($pendingKycCount)" else "KYC"
                 AdminPortalTab.RIDES -> if (isHindi) "सवारियाँ" else "Rides"
                 AdminPortalTab.USERS -> if (isHindi) "यूज़र्स" else "Users"
+                AdminPortalTab.COMPLAINTS -> {
+                  val open = portalState.openComplaintsCount
+                  if (isHindi) {
+                    if (open > 0) "शिकायत ($open)" else "शिकायत"
+                  } else {
+                    if (open > 0) "Reports ($open)" else "Reports"
+                  }
+                }
               }
             val icon =
               when (tab) {
@@ -215,6 +230,7 @@ fun AdminPortalScreen(
                 AdminPortalTab.KYC -> Icons.Rounded.VerifiedUser
                 AdminPortalTab.RIDES -> Icons.Rounded.DirectionsCar
                 AdminPortalTab.USERS -> Icons.Rounded.People
+                AdminPortalTab.COMPLAINTS -> Icons.Rounded.ReportProblem
               }
             Tab(
               selected = selected,
@@ -316,6 +332,21 @@ fun AdminPortalScreen(
             onRequestBlockToggle = { user, shouldBlock ->
               blockReasonDraft = ""
               pendingBlockAction = user to shouldBlock
+            },
+          )
+
+        AdminPortalTab.COMPLAINTS ->
+          AdminComplaintsTab(
+            portalState = portalState,
+            language = language,
+            isHindi = isHindi,
+            onFilterChange = onComplaintFilterChange,
+            onSearchChange = onComplaintSearchChange,
+            onUpdateStatus = onUpdateComplaintStatus,
+            onJumpToUsersForPhone = { phone ->
+              onUserFilterChange(AdminUserFilter.ALL)
+              onUserSearchChange(phone)
+              onSelectTab(AdminPortalTab.USERS)
             },
           )
       }
@@ -594,6 +625,23 @@ private fun AdminOverviewTab(
             modifier = Modifier.weight(1f).testTag("kpi_fare_volume"),
           )
         }
+      }
+
+      item {
+        KpiStatCard(
+          title = if (isHindi) "सुरक्षा शिकायतें" else "Safety Complaints",
+          value = "${portalState.openComplaintsCount}",
+          subtitle =
+            if (isHindi) {
+              "${portalState.urgentComplaintsCount} अति आवश्यक • कुल ${portalState.complaints.size}"
+            } else {
+              "${portalState.urgentComplaintsCount} urgent • ${portalState.complaints.size} total"
+            },
+          icon = Icons.Rounded.ReportProblem,
+          highlight = portalState.openComplaintsCount > 0,
+          onClick = { onJumpTab(AdminPortalTab.COMPLAINTS) },
+          modifier = Modifier.fillMaxWidth().testTag("kpi_complaints"),
+        )
       }
 
       item {

@@ -428,10 +428,64 @@ private fun AdminKycApplicationCard(
         }
       }
 
-      IndianNumberPlateBadge(
-        vehicleNumber = application.vehicleNumber,
-        vehicleType = application.resolvedVehicleType(),
-      )
+      val autoCheck = remember(application) {
+        com.example.domain.KycValidationRules.validateAllFields(
+          driverName = application.driverName,
+          villageName = application.villageName,
+          vehicleType = application.resolvedVehicleType(),
+          vehicleNumber = application.vehicleNumber,
+          licenseNumber = application.licenseNumber,
+        )
+      }
+      val photosDistinct = remember(application) {
+        application.selfiePhotoData != application.vehiclePlatePhotoData &&
+          application.selfiePhotoData != application.idCardPhotoData &&
+          application.vehiclePlatePhotoData != application.idCardPhotoData &&
+          com.example.domain.KycValidationRules.isValidJpegBase64Prefix(application.selfiePhotoData) &&
+          com.example.domain.KycValidationRules.isValidJpegBase64Prefix(application.vehiclePlatePhotoData) &&
+          com.example.domain.KycValidationRules.isValidJpegBase64Prefix(application.idCardPhotoData)
+      }
+      val allChecksPassed = autoCheck.isAllValid && photosDistinct
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        IndianNumberPlateBadge(
+          vehicleNumber = application.vehicleNumber,
+          vehicleType = application.resolvedVehicleType(),
+        )
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = if (allChecksPassed) VerifiedBadgeBg else MaterialTheme.colorScheme.errorContainer,
+          modifier = Modifier.testTag("admin_auto_check_${application.verifiedPhoneNumber}"),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Icon(
+              imageVector = if (allChecksPassed) Icons.Rounded.CheckCircle else Icons.Rounded.Close,
+              contentDescription = null,
+              tint = if (allChecksPassed) VerifiedBadgeFg else MaterialTheme.colorScheme.error,
+              modifier = Modifier.size(14.dp),
+            )
+            Text(
+              text = when {
+                allChecksPassed && language == AppLanguage.HINDI -> "नियम पास"
+                allChecksPassed -> "Checks Passed"
+                language == AppLanguage.HINDI -> "जाँचें (अमान्य डेटा)"
+                else -> "Flagged"
+              },
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              color = if (allChecksPassed) VerifiedBadgeFg else MaterialTheme.colorScheme.error,
+            )
+          }
+        }
+      }
 
       if (!application.rejectionReason.isNullOrBlank()) {
         Surface(

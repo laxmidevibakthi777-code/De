@@ -154,7 +154,22 @@ data class DesiRideUiState(
   val isAutoReassigning: Boolean = false,
   val autoReassignNotice: AutoReassignNotice? = null,
   val autoReassignEventId: Int = 0,
+  // Live online idle drivers visible on rider map (within 30 km, <= 5 min fresh)
+  val onlineDrivers: List<com.example.data.repository.DriverPresenceDoc> = emptyList(),
 ) {
+  fun nearbyOnlineDrivers(nowMs: Long = System.currentTimeMillis()): List<com.example.data.repository.DriverPresenceDoc> =
+    onlineDrivers.filter { driver ->
+      val pt = driver.point() ?: return@filter false
+      driver.isOnline &&
+        driver.isFresh(nowMs) &&
+        (vehicleTypeFilter == null || driver.resolvedVehicleType() == vehicleTypeFilter) &&
+        RideMatcherAlgorithm.haversineKm(
+          userGpsLocation.latitude,
+          userGpsLocation.longitude,
+          pt.latitude,
+          pt.longitude,
+        ) <= RideMatcherAlgorithm.DEFAULT_ONLINE_PRESENCE_RADIUS_KM
+    }
   val routeMatchedRides: List<MatchedRide>
     get() =
       RideMatcherAlgorithm.matchAndRankRides(
@@ -220,6 +235,7 @@ class MainViewModel(
   private val routingGateway: RoutingGateway = OsrmRoutingService,
   private val rideGateway: RideGateway? = null,
   private val rideRequestGateway: RideRequestGateway? = null,
+  private val presenceGateway: com.example.data.repository.DriverPresenceGateway? = null,
   private val dispatchPinStore: DispatchPinStore? = null,
   private val notificationPreferencesStore: NotificationPreferencesStore? = null,
   private val searchDebounceMs: Long = 400L,
@@ -286,6 +302,7 @@ class MainViewModel(
   private var reverseGeocodeJob: Job? = null
   private var gpsRefreshJob: Job? = null
   private var liveRidesJob: Job? = null
+  private var onlineDriversJob: Job? = null
   private var myBookingsJob: Job? = null
   private var bookingTimerJob: Job? = null
   private var myRideRequestJob: Job? = null
@@ -594,6 +611,26 @@ class MainViewModel(
                   keepSelected?.routePolylinePoints.orEmpty(),
               )
             }
+          }
+      }
+  }
+
+  fun startObservingOnlineDrivers() {
+    val gateway = presenceGateway ?: return
+    if (onlineDriversJob?.isActive == true) return
+    onlineDriversJob =
+      viewModelScope.launch {
+        gateway
+          .observeOnlineDrivers()
+          .catch { error ->
+            val fsError =
+              generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fsError == null && error is CancellationException) throw error
+          }
+          .collect { drivers ->
+            _uiState.update { it.copy(onlineDrivers = drivers) }
           }
       }
   }
@@ -2201,6 +2238,7 @@ class MainViewModel(
 
   override fun onCleared() {
     liveRidesJob?.cancel()
+    onlineDriversJob?.cancel()
     myBookingsJob?.cancel()
     bookingTimerJob?.cancel()
     myRideRequestJob?.cancel()
@@ -2219,6 +2257,7 @@ class MainViewModel(
           return MainViewModel(
             rideGateway = com.example.data.repository.RideRepository(appContext),
             rideRequestGateway = RideRequestRepository(appContext, pinStore),
+            presenceGateway = com.example.data.repository.DriverPresenceRepository(appContext),
             dispatchPinStore = pinStore,
             notificationPreferencesStore = DataStoreNotificationPreferencesStore(appContext),
             freshLocationFetcher = { ctx, forceFresh ->

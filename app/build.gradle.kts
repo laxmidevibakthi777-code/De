@@ -16,14 +16,14 @@ android {
     applicationId = "com.desiride"
     minSdk = 24
     targetSdk = 37
-    val ciVersionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull()?.takeIf { it > 0 } ?: 2
-    val ciVersionName = (project.findProperty("appVersionName") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "1.1.0"
+    val ciVersionCode = (project.findProperty("appVersionCode") as? String)?.toIntOrNull()?.takeIf { it > 0 } ?: 3
+    val ciVersionName = (project.findProperty("appVersionName") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "1.2.0"
     val updateManifestUrl =
       ((project.findProperty("updateManifestUrl") as? String)?.trim().orEmpty())
         .replace("\\", "\\\\")
         .replace("\"", "\\\"")
 
-    // UPDATE RULE: Before every new PhonePe Appstore release, bump versionCode = 2 (and versionName = "1.1.0") in app/build.gradle.kts, increasing versionCode by +1 for each subsequent release.
+    // UPDATE RULE: Before every new PhonePe Appstore release, bump versionCode (currently 3) by +1 and update versionName (currently "1.2.0") in app/build.gradle.kts.
     versionCode = ciVersionCode
     versionName = ciVersionName
     buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateManifestUrl\"")
@@ -116,7 +116,7 @@ dependencies {
   // implementation(libs.androidx.navigation.compose)
   // implementation(libs.androidx.room.ktx)
   // implementation(libs.androidx.room.runtime)
-  // implementation(libs.coil.compose)
+  implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)

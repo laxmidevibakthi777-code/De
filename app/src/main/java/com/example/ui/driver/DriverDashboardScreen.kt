@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AddCircle
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.ReportProblem
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.TripOrigin
@@ -145,6 +147,14 @@ fun DriverDashboardScreen(
   onNavigationUnavailable: (() -> Unit)? = null,
   onMapsNavigationLaunched: (rideId: String, bookingId: String?, phase: MapsReturnPhase, label: String) -> Unit = { _, _, _, _ -> },
   onDismissMapsReturnBanner: () -> Unit = {},
+  driverUserId: String = "",
+  isAdmin: Boolean = false,
+  onOpenAdminApproval: (() -> Unit)? = null,
+  onSetDutyOnline: ((Boolean) -> Unit)? = null,
+  onAcceptIncomingRequest: ((com.example.data.model.RideRequestDoc) -> Unit)? = null,
+  onSkipIncomingRequest: ((String) -> Unit)? = null,
+  onOpenComplaints: () -> Unit = {},
+  onReportPassenger: (rideId: String, passengerUserId: String) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -156,8 +166,29 @@ fun DriverDashboardScreen(
   var showStartTripDialog by remember { mutableStateOf(false) }
   var showCompleteDialog by remember { mutableStateOf(false) }
   var showCancelDialog by remember { mutableStateOf(false) }
+  var showGoOfflineDialog by remember { mutableStateOf(false) }
   var qrDialogAmount by remember { mutableStateOf<Int?>(null) }
   var qrDialogSubtitle by remember { mutableStateOf("") }
+  val matchedRequests =
+    remember(
+      uiState.isDutyOnline,
+      uiState.incomingRequests,
+      uiState.skippedRequestIds,
+      uiState.activeRide,
+      uiState.userGpsLocation,
+      uiState.hasRealGpsFix,
+      driverUserId,
+      vehicleType,
+    ) {
+      uiState.matchedIncomingRequests(driverUserId = driverUserId.ifBlank { null }, vehicleType = vehicleType)
+    }
+  var radarNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+  LaunchedEffect(matchedRequests.isNotEmpty()) {
+    while (matchedRequests.isNotEmpty()) {
+      radarNowMs = System.currentTimeMillis()
+      delay(1_000L)
+    }
+  }
 
   Box(
     modifier = modifier.fillMaxSize().testTag("driver_dashboard_screen"),
@@ -189,12 +220,51 @@ fun DriverDashboardScreen(
             overflow = TextOverflow.Ellipsis,
           )
           Text(
-            text = "$driverName • ${vehicleType.shortChipLabel(language)}",
+            text = "$driverName • $vehicleNumber",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
           )
         }
-        IndianNumberPlateBadge(vehicleNumber = vehicleNumber, vehicleType = vehicleType)
+        IconButton(
+          onClick = onOpenComplaints,
+          modifier = Modifier.testTag("driver_dashboard_complaints_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.ReportProblem,
+            contentDescription = if (language == AppLanguage.HINDI) "शिकायत दर्ज करें" else "Report issue",
+            tint = MaterialTheme.colorScheme.error,
+          )
+        }
+        if (isAdmin && onOpenAdminApproval != null) {
+          IconButton(
+            onClick = onOpenAdminApproval,
+            modifier = Modifier.testTag("driver_dashboard_admin_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.AdminPanelSettings,
+              contentDescription = copy.dutyAdminShortcutCd,
+              tint = MaterialTheme.colorScheme.primary,
+            )
+          }
+        }
+        if (onSetDutyOnline != null) {
+          DriverDutyPillSwitch(
+            isOnline = uiState.isDutyOnline,
+            isUpdating = uiState.isTogglingDuty,
+            copy = copy,
+            onToggle = {
+              if (uiState.isDutyOnline && uiState.activeRide != null) {
+                showGoOfflineDialog = true
+              } else {
+                onSetDutyOnline(!uiState.isDutyOnline)
+              }
+            },
+          )
+        } else {
+          IndianNumberPlateBadge(vehicleNumber = vehicleNumber, vehicleType = vehicleType)
+        }
       }
 
       if (uiState.isLoadingActiveRide && uiState.activeRide == null) {
@@ -236,8 +306,55 @@ fun DriverDashboardScreen(
           }
 
           if (activeRide == null) {
-            item(key = "empty_active_ride") {
-              NoActiveRideCard(copy = copy, onPostRide = onOpenPostRide)
+            if (!uiState.isDutyOnline && onSetDutyOnline != null) {
+              item(key = "driver_offline_state") {
+                DriverOfflineStateCard(
+                  vehicleType = vehicleType,
+                  copy = copy,
+                  onGoOnline = { onSetDutyOnline(true) },
+                  onPostRoute = onOpenPostRide,
+                )
+              }
+            } else if (onSetDutyOnline != null) {
+              item(key = "online_radar_strip") {
+                DriverOnlineRadarStrip(
+                  copy = copy,
+                  requestCount = matchedRequests.size,
+                )
+              }
+              if (matchedRequests.isEmpty()) {
+                item(key = "online_waiting_card") {
+                  DriverOnlineWaitingCard(
+                    copy = copy,
+                    onPostRoute = onOpenPostRide,
+                  )
+                }
+              } else {
+                item(key = "nearby_requests_header") {
+                  Text(
+                    text = "${copy.dutyRequestsHeader} (${matchedRequests.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                  )
+                }
+                items(items = matchedRequests, key = { "req_${it.request.requestId}" }) { reqMatch ->
+                  IncomingRideRequestCard(
+                    match = reqMatch,
+                    isAccepting = uiState.acceptingRequestId == reqMatch.request.requestId,
+                    nowMs = radarNowMs,
+                    language = language,
+                    copy = copy,
+                    onAccept = { onAcceptIncomingRequest?.invoke(reqMatch.request) },
+                    onSkip = { onSkipIncomingRequest?.invoke(reqMatch.request.requestId) },
+                  )
+                }
+              }
+            } else {
+              item(key = "empty_active_ride") {
+                NoActiveRideCard(copy = copy, onPostRide = onOpenPostRide)
+              }
             }
           } else {
             item(key = "active_ride_summary") {
@@ -409,6 +526,32 @@ fun DriverDashboardScreen(
                     enteredPin = ""
                     pinDialogBooking = booking
                   },
+                  onReportPassengerClick = {
+                    onReportPassenger(activeRide.rideId, booking.passengerUserId)
+                  },
+                )
+              }
+            }
+
+            if (matchedRequests.isNotEmpty() && activeRide.availableSeats > 0 && onAcceptIncomingRequest != null) {
+              item(key = "on_route_requests_header") {
+                Text(
+                  text = "${copy.dutyOnRouteRequestsHeader} (${matchedRequests.size})",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = VerifiedBadgeFg,
+                  modifier = Modifier.padding(top = 8.dp),
+                )
+              }
+              items(items = matchedRequests, key = { "corridor_req_${it.request.requestId}" }) { reqMatch ->
+                IncomingRideRequestCard(
+                  match = reqMatch,
+                  isAccepting = uiState.acceptingRequestId == reqMatch.request.requestId,
+                  nowMs = radarNowMs,
+                  language = language,
+                  copy = copy,
+                  onAccept = { onAcceptIncomingRequest(reqMatch.request) },
+                  onSkip = { onSkipIncomingRequest?.invoke(reqMatch.request.requestId) },
                 )
               }
             }
@@ -728,6 +871,33 @@ fun DriverDashboardScreen(
     )
   }
 
+  if (showGoOfflineDialog && onSetDutyOnline != null) {
+    AlertDialog(
+      onDismissRequest = { showGoOfflineDialog = false },
+      title = { Text(copy.dutyGoOfflineConfirmTitle, fontWeight = FontWeight.Bold) },
+      text = { Text(copy.dutyGoOfflineConfirmBody) },
+      confirmButton = {
+        Button(
+          onClick = {
+            showGoOfflineDialog = false
+            onSetDutyOnline(false)
+          },
+          modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_go_offline_button"),
+        ) {
+          Text(copy.dutyGoOfflineConfirmAction, fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { showGoOfflineDialog = false },
+          modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+          Text(copy.dialogCancel)
+        }
+      },
+    )
+  }
+
   val targetDecline = declineDialogBooking
   if (targetDecline != null) {
     AlertDialog(
@@ -962,25 +1132,23 @@ private fun ActiveRideHeroCard(
       }
 
       if (ride.stopLocations.isNotEmpty()) {
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          modifier = Modifier.fillMaxWidth().testTag("driver_saved_stops_strip"),
-        ) {
-          Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        val stopNames = remember(ride.stopLocations) { ride.stopLocations.mapNotNull { it.name.takeIf(String::isNotBlank) } }
+        var showAllStops by remember(ride.rideId) { mutableStateOf(false) }
+        if (stopNames.isNotEmpty()) {
+          Surface(
+            onClick = { showAllStops = !showAllStops },
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("driver_saved_stops_strip"),
           ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
+            Column(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
               Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
               ) {
                 Icon(
                   imageVector = Icons.Rounded.Route,
@@ -989,48 +1157,16 @@ private fun ActiveRideHeroCard(
                   modifier = Modifier.size(15.dp),
                 )
                 Text(
-                  text = copy.autoStopsSectionTitle,
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onSurface,
-                  maxLines = 1,
+                  text =
+                    if (stopNames.size <= 2 || showAllStops) stopNames.joinToString(" • ")
+                    else "${stopNames.take(2).joinToString(" • ")} +${stopNames.size - 2}",
+                  style = MaterialTheme.typography.bodySmall,
+                  fontWeight = FontWeight.Medium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = if (showAllStops) 4 else 1,
                   overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
                 )
-              }
-              Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-              ) {
-                Text(
-                  text = copy.autoStopsCountBadge(ride.stopLocations.size),
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onPrimaryContainer,
-                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                )
-              }
-            }
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              ride.stopLocations.forEachIndexed { idx, stop ->
-                if (stop.name.isNotBlank()) {
-                  Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                  ) {
-                    Text(
-                      text = "${idx + 1}. ${stop.name}",
-                      style = MaterialTheme.typography.labelSmall,
-                      color = MaterialTheme.colorScheme.onSurface,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                  }
-                }
               }
             }
           }
@@ -1039,21 +1175,16 @@ private fun ActiveRideHeroCard(
 
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-          Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
-          Text(
-            text = DriverRideUtils.formatDepartureTime(ride.departureTimestamp, language),
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
-          )
-        }
+        Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
-          text = copy.routeDurationSummary(ride.distanceKm, ride.durationMins),
+          text = "${DriverRideUtils.formatDepartureTime(ride.departureTimestamp, language)} • ${copy.routeDurationSummary(ride.distanceKm, ride.durationMins)}",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
 
@@ -1296,6 +1427,7 @@ private fun PassengerManifestCard(
   onAcceptClick: () -> Unit,
   onDeclineClick: () -> Unit,
   onVerifyPinClick: () -> Unit,
+  onReportPassengerClick: () -> Unit = {},
 ) {
   val status = booking.resolvedStatus()
   val statusLabel =
@@ -1377,6 +1509,17 @@ private fun PassengerManifestCard(
             fontWeight = FontWeight.Bold,
             color = statusFg,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+          )
+        }
+        IconButton(
+          onClick = onReportPassengerClick,
+          modifier = Modifier.testTag("driver_report_passenger_${booking.bookingId}"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.ReportProblem,
+            contentDescription = if (language == AppLanguage.HINDI) "यात्री की शिकायत करें" else "Report passenger",
+            tint = MaterialTheme.colorScheme.error,
+            modifier = Modifier.size(19.dp),
           )
         }
       }

@@ -13,8 +13,12 @@ import com.example.data.repository.DriverKycApplicationDoc
 import com.example.data.repository.DriverKycGateway
 import com.example.data.repository.DriverKycRepository
 import com.example.data.repository.DriverKycSubmission
+import com.example.domain.KycFieldValidationResult
+import com.example.domain.KycValidationRules
 import com.example.ui.legal.LegalPolicies
 import com.example.util.ImageCompressionHelper
+import com.example.util.KycPhotoIssue
+import com.example.util.KycPhotoValidator
 import com.example.util.NetworkHelper
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -63,6 +67,13 @@ data class DriverUiState(
   val selfiePhotoBase64: String = "",
   val vehiclePlatePhotoBase64: String = "",
   val idCardPhotoBase64: String = "",
+  val selfiePhotoHash: String = "",
+  val vehiclePlatePhotoHash: String = "",
+  val idCardPhotoHash: String = "",
+  val selfiePhotoIssue: KycPhotoIssue? = null,
+  val vehiclePlatePhotoIssue: KycPhotoIssue? = null,
+  val idCardPhotoIssue: KycPhotoIssue? = null,
+  val hasAttemptedSubmit: Boolean = false,
   val termsAccepted: Boolean = false,
   val encodingSlot: KycPhotoSlot? = null,
   val isSubmitting: Boolean = false,
@@ -72,21 +83,38 @@ data class DriverUiState(
   val successEventId: Int = 0,
   val successMessageType: DriverSuccessType? = null,
 ) {
-  val isFormValid: Boolean
+  val fieldValidation: KycFieldValidationResult
     get() =
-      driverName.trim().length >= 2 &&
-        villageName.trim().length >= 2 &&
-        vehicleNumber.trim().length >= 4 &&
-        licenseNumber.trim().length >= 4 &&
-        selfiePhotoBase64.isNotBlank() &&
+      KycValidationRules.validateAllFields(
+        driverName = driverName,
+        villageName = villageName,
+        vehicleType = vehicleType,
+        vehicleNumber = vehicleNumber,
+        licenseNumber = licenseNumber,
+      )
+
+  val allPhotosValidAndUnique: Boolean
+    get() =
+      selfiePhotoBase64.isNotBlank() &&
         vehiclePlatePhotoBase64.isNotBlank() &&
         idCardPhotoBase64.isNotBlank() &&
-        termsAccepted
+        selfiePhotoIssue == null &&
+        vehiclePlatePhotoIssue == null &&
+        idCardPhotoIssue == null &&
+        selfiePhotoBase64 != vehiclePlatePhotoBase64 &&
+        selfiePhotoBase64 != idCardPhotoBase64 &&
+        vehiclePlatePhotoBase64 != idCardPhotoBase64
+
+  val isFormValid: Boolean
+    get() = fieldValidation.isAllValid && allPhotosValidAndUnique && termsAccepted
 
   val uploadedPhotoCount: Int
     get() =
-      listOf(selfiePhotoBase64, vehiclePlatePhotoBase64, idCardPhotoBase64)
-        .count { it.isNotBlank() }
+      listOf(
+        selfiePhotoBase64.isNotBlank() && selfiePhotoIssue == null,
+        vehiclePlatePhotoBase64.isNotBlank() && vehiclePlatePhotoIssue == null,
+        idCardPhotoBase64.isNotBlank() && idCardPhotoIssue == null,
+      ).count { it }
 
   val filteredAdminApplications: List<DriverKycApplicationDoc>
     get() =
@@ -117,6 +145,7 @@ class DriverViewModel(
   private var observedUserId: String? = null
   private var observedAdmin: Boolean = false
   private var prefilledFromDoc: Boolean = false
+  private var hasAutoRoutedToDashboard: Boolean = false
 
   fun startObserving(userId: String, isAdmin: Boolean) {
     if (repository == null) {
@@ -158,7 +187,16 @@ class DriverViewModel(
                 } else {
                   null
                 }
+              val autoRouteDashboard =
+                doc != null &&
+                  doc.status == "approved" &&
+                  !hasAutoRoutedToDashboard &&
+                  state.subRoute == DriverSubRoute.GATE
+              if (autoRouteDashboard) {
+                hasAutoRoutedToDashboard = true
+              }
               state.copy(
+                subRoute = if (autoRouteDashboard) DriverSubRoute.DRIVER_DASHBOARD else state.subRoute,
                 isLoadingApplication = false,
                 myApplication = doc,
                 driverName = prefill?.driverName ?: state.driverName,
@@ -170,6 +208,15 @@ class DriverViewModel(
                 vehiclePlatePhotoBase64 =
                   prefill?.vehiclePlatePhotoData ?: state.vehiclePlatePhotoBase64,
                 idCardPhotoBase64 = prefill?.idCardPhotoData ?: state.idCardPhotoBase64,
+                selfiePhotoHash =
+                  if (prefill != null) KycPhotoValidator.computeHash(prefill.selfiePhotoData)
+                  else state.selfiePhotoHash,
+                vehiclePlatePhotoHash =
+                  if (prefill != null) KycPhotoValidator.computeHash(prefill.vehiclePlatePhotoData)
+                  else state.vehiclePlatePhotoHash,
+                idCardPhotoHash =
+                  if (prefill != null) KycPhotoValidator.computeHash(prefill.idCardPhotoData)
+                  else state.idCardPhotoHash,
               )
             }
           }
@@ -325,21 +372,85 @@ class DriverViewModel(
   private fun applyEncodedPhoto(slot: KycPhotoSlot, encodedResult: Result<String>) {
     encodedResult.fold(
       onSuccess = { base64 ->
+        val stateBefore = _uiState.value
+        val otherHashes = buildSet {
+          if (slot != KycPhotoSlot.SELFIE && stateBefore.selfiePhotoHash.isNotBlank()) {
+            add(stateBefore.selfiePhotoHash)
+          }
+          if (slot != KycPhotoSlot.VEHICLE_PLATE && stateBefore.vehiclePlatePhotoHash.isNotBlank()) {
+            add(stateBefore.vehiclePlatePhotoHash)
+          }
+          if (slot != KycPhotoSlot.ID_CARD && stateBefore.idCardPhotoHash.isNotBlank()) {
+            add(stateBefore.idCardPhotoHash)
+          }
+        }
+        val quality = KycPhotoValidator.validateBase64Photo(slot, base64, otherHashes)
         _uiState.update { state ->
-          when (slot) {
-            KycPhotoSlot.SELFIE -> state.copy(selfiePhotoBase64 = base64, encodingSlot = null)
-            KycPhotoSlot.VEHICLE_PLATE ->
-              state.copy(vehiclePlatePhotoBase64 = base64, encodingSlot = null)
-            KycPhotoSlot.ID_CARD -> state.copy(idCardPhotoBase64 = base64, encodingSlot = null)
+          if (quality.isValid) {
+            when (slot) {
+              KycPhotoSlot.SELFIE ->
+                state.copy(
+                  selfiePhotoBase64 = base64,
+                  selfiePhotoHash = quality.sha256Hash,
+                  selfiePhotoIssue = null,
+                  encodingSlot = null,
+                  errorMessage = null,
+                )
+              KycPhotoSlot.VEHICLE_PLATE ->
+                state.copy(
+                  vehiclePlatePhotoBase64 = base64,
+                  vehiclePlatePhotoHash = quality.sha256Hash,
+                  vehiclePlatePhotoIssue = null,
+                  encodingSlot = null,
+                  errorMessage = null,
+                )
+              KycPhotoSlot.ID_CARD ->
+                state.copy(
+                  idCardPhotoBase64 = base64,
+                  idCardPhotoHash = quality.sha256Hash,
+                  idCardPhotoIssue = null,
+                  encodingSlot = null,
+                  errorMessage = null,
+                )
+            }
+          } else {
+            when (slot) {
+              KycPhotoSlot.SELFIE ->
+                state.copy(
+                  selfiePhotoBase64 = "",
+                  selfiePhotoHash = "",
+                  selfiePhotoIssue = quality.issue,
+                  encodingSlot = null,
+                )
+              KycPhotoSlot.VEHICLE_PLATE ->
+                state.copy(
+                  vehiclePlatePhotoBase64 = "",
+                  vehiclePlatePhotoHash = "",
+                  vehiclePlatePhotoIssue = quality.issue,
+                  encodingSlot = null,
+                )
+              KycPhotoSlot.ID_CARD ->
+                state.copy(
+                  idCardPhotoBase64 = "",
+                  idCardPhotoHash = "",
+                  idCardPhotoIssue = quality.issue,
+                  encodingSlot = null,
+                )
+            }
           }
         }
       },
       onFailure = { error ->
-        _uiState.update {
-          it.copy(
-            encodingSlot = null,
-            errorMessage = error.localizedMessage ?: "Failed to process selected image",
-          )
+        _uiState.update { state ->
+          val issue = KycPhotoIssue.INVALID_FORMAT
+          when (slot) {
+            KycPhotoSlot.SELFIE ->
+              state.copy(selfiePhotoIssue = issue, encodingSlot = null, errorMessage = error.localizedMessage)
+            KycPhotoSlot.VEHICLE_PLATE ->
+              state.copy(vehiclePlatePhotoIssue = issue, encodingSlot = null, errorMessage = error.localizedMessage)
+            KycPhotoSlot.ID_CARD ->
+              state.copy(idCardPhotoIssue = issue, encodingSlot = null, errorMessage = error.localizedMessage)
+          }
         }
       },
     )
@@ -351,7 +462,10 @@ class DriverViewModel(
 
     if (!current.isFormValid) {
       _uiState.update {
-        it.copy(errorMessage = "Please fill all details and upload all 3 photos.")
+        it.copy(
+          hasAttemptedSubmit = true,
+          errorMessage = "Please fix all highlighted details and upload 3 clear, different photos.",
+        )
       }
       return
     }

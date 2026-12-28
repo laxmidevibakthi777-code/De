@@ -62,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.ReportProblem
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -133,6 +134,8 @@ fun MyBookingsScreen(
   isAutoReassigning: Boolean = false,
   autoReassignNotice: AutoReassignNotice? = null,
   onDismissAutoReassignNotice: () -> Unit = {},
+  onOpenComplaints: () -> Unit = {},
+  onReportBooking: (UserBookingDoc) -> Unit = {},
 ) {
   val context = LocalContext.current
   var bookingToCancel by remember { mutableStateOf<UserBookingDoc?>(null) }
@@ -235,6 +238,16 @@ fun MyBookingsScreen(
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.weight(1f),
           )
+          IconButton(
+            onClick = onOpenComplaints,
+            modifier = Modifier.testTag("bookings_complaints_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.ReportProblem,
+              contentDescription = if (language == AppLanguage.HINDI) "शिकायत दर्ज करें" else "Report issue",
+              tint = MaterialTheme.colorScheme.error,
+            )
+          }
           Surface(
             onClick = onToggleLanguage,
             shape = RoundedCornerShape(20.dp),
@@ -521,6 +534,7 @@ fun MyBookingsScreen(
                 )
               },
               onRequestCancel = { bookingToCancel = booking },
+              onReportIssue = { onReportBooking(booking) },
             )
           }
         }
@@ -556,6 +570,7 @@ fun MyBookingsScreen(
               },
               onRequestCancel = {},
               onQuickRebook = { onQuickRebook(booking) },
+              onReportIssue = { onReportBooking(booking) },
             )
           }
         }
@@ -691,6 +706,7 @@ private fun BookingTrackerCard(
   onShareWhatsApp: () -> Unit,
   onRequestCancel: () -> Unit,
   onQuickRebook: () -> Unit = {},
+  onReportIssue: () -> Unit = {},
 ) {
   val status = booking.resolvedStatus()
   val isActive =
@@ -1288,33 +1304,87 @@ private fun BookingTrackerCard(
               }
             }
           }
+
+          TextButton(
+            onClick = onReportIssue,
+            shape = RoundedCornerShape(12.dp),
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("my_booking_report_${booking.bookingId}"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.ReportProblem,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.error,
+              modifier = Modifier.size(17.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text =
+                if (language == AppLanguage.HINDI) "समस्या / शिकायत दर्ज करें"
+                else "Report Issue / Complaint",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.error,
+            )
+          }
         }
       } else {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        OutlinedButton(
-          onClick = onQuickRebook,
-          shape = RoundedCornerShape(14.dp),
-          border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
-          colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
-          modifier =
-            Modifier
-              .fillMaxWidth()
-              .heightIn(min = 48.dp)
-              .testTag("quick_rebook_button_${booking.bookingId}"),
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Icon(
-            imageVector = Icons.Rounded.Replay,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text = copy.quickRebookButton,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+          OutlinedButton(
+            onClick = onQuickRebook,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+            modifier =
+              Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("quick_rebook_button_${booking.bookingId}"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Replay,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = copy.quickRebookButton,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          OutlinedButton(
+            onClick = onReportIssue,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            modifier =
+              Modifier
+                .heightIn(min = 48.dp)
+                .testTag("my_booking_report_${booking.bookingId}"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.ReportProblem,
+              contentDescription = null,
+              modifier = Modifier.size(17.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+              text = if (language == AppLanguage.HINDI) "शिकायत" else "Report",
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+            )
+          }
         }
       }
     }

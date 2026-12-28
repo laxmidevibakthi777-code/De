@@ -156,18 +156,43 @@ class DriverKycRepository(
         "Verified phone number must be E.164 format"
       }
 
-      val cleanName = submission.driverName.trim()
-      val cleanVillage = submission.villageName.trim()
-      val cleanVehicleNo = submission.vehicleNumber.trim().uppercase()
-      val cleanLicense = submission.licenseNumber.trim().uppercase()
+      val cleanName = com.example.domain.KycValidationRules.normalizeSpaces(submission.driverName)
+      val cleanVillage = com.example.domain.KycValidationRules.normalizeSpaces(submission.villageName)
+      val cleanVehicleNo = com.example.domain.KycValidationRules.normalizeVehicleNumber(submission.vehicleNumber)
+      val cleanLicense = com.example.domain.KycValidationRules.normalizeLicenseNumber(submission.licenseNumber)
 
-      require(cleanName.length in 2..80) { "Driver name must be 2–80 characters" }
-      require(cleanVillage.length in 2..80) { "Village name must be 2–80 characters" }
-      require(cleanVehicleNo.length in 4..24) { "Vehicle number must be 4–24 characters" }
-      require(cleanLicense.length in 4..32) { "License/ID number must be 4–32 characters" }
-      require(submission.selfiePhotoData.length >= 10) { "Selfie photo is required" }
-      require(submission.vehiclePlatePhotoData.length >= 10) { "Vehicle plate photo is required" }
-      require(submission.idCardPhotoData.length >= 10) { "ID/License photo is required" }
+      val validation =
+        com.example.domain.KycValidationRules.validateAllFields(
+          driverName = cleanName,
+          villageName = cleanVillage,
+          vehicleType = submission.vehicleType,
+          vehicleNumber = cleanVehicleNo,
+          licenseNumber = cleanLicense,
+        )
+      require(validation.nameError == null) { "Please enter a valid full name (letters only, min 3 characters)." }
+      require(validation.villageError == null) { "Please enter a valid village or chowk name." }
+      require(validation.vehicleTypeError == null) { "Only Auto and Bike are supported." }
+      require(validation.vehicleNumberError == null) { "Enter a valid Indian vehicle plate (e.g. BR-32 AB 1234)." }
+      require(validation.licenseNumberError == null) { "Enter a valid Indian Driving Licence (e.g. BR32 20200012345)." }
+
+      val selfie = submission.selfiePhotoData.trim()
+      val plate = submission.vehiclePlatePhotoData.trim()
+      val idPhoto = submission.idCardPhotoData.trim()
+      require(
+        com.example.domain.KycValidationRules.isValidJpegBase64Prefix(selfie) &&
+          selfie.length >= 1_500 && selfie.length <= com.example.domain.KycValidationRules.MAX_PHOTO_BASE64_LENGTH
+      ) { "A valid clear selfie JPEG photo is required." }
+      require(
+        com.example.domain.KycValidationRules.isValidJpegBase64Prefix(plate) &&
+          plate.length >= 1_500 && plate.length <= com.example.domain.KycValidationRules.MAX_PHOTO_BASE64_LENGTH
+      ) { "A valid clear vehicle number plate JPEG photo is required." }
+      require(
+        com.example.domain.KycValidationRules.isValidJpegBase64Prefix(idPhoto) &&
+          idPhoto.length >= 1_500 && idPhoto.length <= com.example.domain.KycValidationRules.MAX_PHOTO_BASE64_LENGTH
+      ) { "A valid clear Driving Licence JPEG photo is required." }
+      require(selfie != plate && selfie != idPhoto && plate != idPhoto) {
+        "All 3 KYC photos must be different."
+      }
 
       val existingSnap =
         db.collection(COLLECTION_DRIVER_KYC).whereEqualTo("userId", uid).get().await()

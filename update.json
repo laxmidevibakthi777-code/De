@@ -1,7 +1,7 @@
 {
-  "latestVersionCode": 2,
-  "latestVersionName": "1.1.0",
+  "latestVersionCode": 3,
+  "latestVersionName": "1.2.0",
   "forceUpdate": false,
   "phonepeStoreUrl": "https://www.indusappstore.com",
-  "whatsNew": "Desiride v1.1.0: Multi-seat auto bookings stay open until trip start, exact rider pickup pin & distance visibility on driver/rider phones, improved location search & map pickers, and zero-cost verification."
+  "whatsNew": "Desiride v1.2.0: Direct Driver Dashboard with Online/Offline 30km ride range, strict Driver KYC validation with photo guides, Rider/Driver Safety & Complaints system, and new animated Desiride launch screen."
 }
